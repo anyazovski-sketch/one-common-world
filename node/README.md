@@ -96,3 +96,32 @@ This is a prototype anti-entropy mechanism, not a complete trustless bootstrap:
 trusted genesis/checkpoint selection, validator-set epoch transitions, state-root
 proofs, automatic periodic sync, snapshot transfer, and production rollback
 protection remain future work.
+
+
+## State checkpoints and snapshot verification
+
+`src/ocw_node/state_checkpoint.py` creates a deterministic Merkle state root over
+the Registry, obtains a 2f+1 quorum certificate, and verifies snapshots before
+installing them. Validator votes are locked durably per epoch/height. A validator
+must verify the full commit-certificate prefix (or a previously certified checkpoint
+plus every later certificate) before signing.
+
+Example API:
+
+```python
+vote = node.create_checkpoint_vote(height=500)
+certificate = node.assemble_checkpoint_certificate(votes_from_validators)
+package = node.export_checkpoint_package(certificate)
+node.import_checkpoint_package(package)  # target Registry must be empty
+await node.synchronize_checkpoint_from_peer(peer_id, host, port, epoch, height)
+```
+
+A snapshot package contains the quorum checkpoint certificate, Registry snapshot,
+and the final commit certificate at the checkpoint height. After installation,
+ordinary anti-entropy resumes at the next height. P2P serves packages through
+`consensus.checkpoint.get`.
+
+This is a permissioned-epoch bootstrap mechanism, not a trustless proof of validator
+membership or a zero-knowledge/partial-state proof. Snapshot streaming/chunking,
+validator-set transition certificates, automatic checkpoint scheduling, and
+rollback-resistant storage remain future work.
