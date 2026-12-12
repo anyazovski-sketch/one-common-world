@@ -558,6 +558,18 @@ class GovernanceStore:
         with self._connect() as db:
             return db.execute("SELECT COUNT(*) FROM governance_proposals").fetchone()[0]
 
+    def state_hash(self) -> str:
+        """Deterministic commitment to all locally exported proposal bundles."""
+        digest = hashlib.sha256(b"OCW-GOVERNANCE-STATE-V1\\n")
+        with self._connect() as db:
+            ids = [row["proposal_id"] for row in db.execute(
+                "SELECT proposal_id FROM governance_proposals ORDER BY proposal_id")]
+        for proposal_id in ids:
+            bundle = self.get_proposal(proposal_id)
+            digest.update(rfc8785.dumps(bundle))
+            digest.update(b"\\n")
+        return digest.hexdigest()
+
     def import_proposal_bundle(self, bundle: Mapping[str, Any]) -> bool:
         if not isinstance(bundle, Mapping) or set(bundle) - {"proposal", "state", "comments", "ballots", "decision", "electorate_snapshot", "census"}:
             raise GovernanceError("malformed governance bundle")
