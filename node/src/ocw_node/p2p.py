@@ -439,17 +439,19 @@ class P2PNode:
                 raise P2PError("peer supplied invalid governance data: " + str(exc)) from exc
         return imported
 
-    async def broadcast_governance_proposal(self, proposal_id: str) -> int:
+    async def broadcast_governance_proposal(self, proposal_id: str,
+                                            peer_addresses: Mapping[str, tuple[str, int]]) -> int:
         if self.governance_store is None:
             raise P2PError("this node has no governance store configured")
         bundle = self.governance_store.get_proposal(proposal_id)
         if bundle is None:
             raise P2PError("unknown governance proposal")
-        if not self.trusted_peers:
-            return 0
+        if not isinstance(peer_addresses, Mapping):
+            raise P2PError("peer_addresses must map pinned peer IDs to host/port")
         results = await asyncio.gather(*[
-            self.request(peer_id, "", 0, "governance.proposal.publish", {"bundle": bundle})
-            for peer_id in self.trusted_peers
+            self.request(peer_id, host, port, "governance.proposal.publish", {"bundle": bundle})
+            for peer_id, (host, port) in peer_addresses.items()
+            if peer_id in self.trusted_peers
         ], return_exceptions=True)
         return sum(1 for result in results if not isinstance(result, Exception)
                    and result.get("accepted") is True)
