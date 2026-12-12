@@ -84,7 +84,7 @@ def test_duplicate_transfer_is_idempotent_and_charged_once():
     ledger, engine, key, _ = setup_wallets()
     event = signed_transfer(engine, key)
     assert engine.apply_bft_committed_transfer(event, 0, 2) is True
-    assert engine.apply_bft_committed_transfer(event, 0, 2) is False
+    assert engine.apply_bft_committed_transfer(event, 0, 3) is False
     assert engine.balance_atomic("wallet-sender") == 89949
     assert ledger.balance("TREASURY_AVAILABLE") == 26
 
