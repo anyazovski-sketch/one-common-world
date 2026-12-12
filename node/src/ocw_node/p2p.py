@@ -19,7 +19,7 @@ import rfc8785
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from .crypto import raw_public_key_bytes
+from .crypto import _check_safe_integers, raw_public_key_bytes, strict_json_loads
 from .distributed_one_id import SQLiteRegistry
 
 PROTOCOL = "ocw-p2p"
@@ -176,8 +176,9 @@ class P2PNode:
             raise P2PError("invalid P2P frame size")
         raw = await reader.readexactly(size)
         try:
-            value = json.loads(raw)
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            value = strict_json_loads(raw)
+            _check_safe_integers(value)
+        except (ValueError, UnicodeDecodeError) as exc:
             raise P2PError("invalid P2P JSON frame") from exc
         if not isinstance(value, dict):
             raise P2PError("P2P frame must contain an object")
