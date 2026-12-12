@@ -138,6 +138,7 @@ class BFTStateMachine:
         self.active = True
         self.commit_handler = commit_handler
         self.value_validator = None
+        self.admission_gate = None
         self.database = str(database)
         self.vote_store = PersistentVoteStore(database)
         with sqlite3.connect(self.database) as db:
