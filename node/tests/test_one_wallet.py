@@ -83,8 +83,8 @@ def test_wallet_transfer_settles_atomically_and_routes_fee(tmp_path):
 def test_duplicate_transfer_is_idempotent_and_charged_once():
     ledger, engine, key, _ = setup_wallets()
     event = signed_transfer(engine, key)
-    assert engine.apply_finalized_transfer(event) is True
-    assert engine.apply_finalized_transfer(event) is False
+    assert engine.apply_bft_committed_transfer(event, 0, 2) is True
+    assert engine.apply_bft_committed_transfer(event, 0, 2) is False
     assert engine.balance_atomic("wallet-sender") == 89949
     assert ledger.balance("TREASURY_AVAILABLE") == 26
 
@@ -92,7 +92,7 @@ def test_duplicate_transfer_is_idempotent_and_charged_once():
 def test_nonce_replay_across_different_transaction_is_rejected():
     ledger, engine, key, _ = setup_wallets()
     first = signed_transfer(engine, key, tx="tx-1", nonce=1)
-    engine.apply_finalized_transfer(first)
+    engine.apply_bft_committed_transfer(first, 0, 2)
     second = signed_transfer(engine, key, tx="tx-2", nonce=1)
     with pytest.raises(LedgerError, match="WALLET_NONCE_REPLAY"):
         engine.apply_bft_committed_transfer(second, 0, 3)
@@ -112,7 +112,7 @@ def test_insufficient_balance_rejects_without_partial_fee_or_transfer():
     ledger, engine, key, _ = setup_wallets()
     event = signed_transfer(engine, key, amount="100000")
     with pytest.raises(LedgerError, match="INSUFFICIENT_AVAILABLE_BALANCE"):
-        engine.apply_finalized_transfer(event)
+        engine.apply_bft_committed_transfer(event, 0, 2)
     assert ledger.balance(wallet_account_id("wallet-sender")) == 100000
     assert ledger.balance(wallet_account_id("wallet-recipient")) == 0
     assert ledger.balance("TREASURY_AVAILABLE") == 0
@@ -123,7 +123,7 @@ def test_snapshot_state_preserves_dynamic_wallet_balances(tmp_path):
     from ocw_node.treasury_snapshot import read_snapshot
     ledger, engine, key, _ = setup_wallets(tmp_path)
     event = signed_transfer(engine, key)
-    engine.apply_finalized_transfer(event)
+    engine.apply_bft_committed_transfer(event, 0, 2)
     # Snapshot writer requires a non-empty certificate; the test verifies the serialized state.
     path = tmp_path / "snapshot.json"
     ledger.create_snapshot(path, {"test": "certificate"})
@@ -157,7 +157,7 @@ def test_bft_submission_does_not_mutate_balance_before_finality():
 def test_wallet_transfer_state_recovers_from_durable_journal(tmp_path):
     ledger, engine, key, records = setup_wallets(tmp_path)
     event = signed_transfer(engine, key)
-    engine.apply_finalized_transfer(event)
+    engine.apply_bft_committed_transfer(event, 0, 2)
     recovered = TreasuryLedger(
         storage_path=tmp_path / "treasury.jsonl",
         wallet_transfer_validator=engine.authorization_policy.verify_payload,
