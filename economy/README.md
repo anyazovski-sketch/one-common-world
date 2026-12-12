@@ -28,6 +28,7 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 - [ONE Autonomous Allocation Algorithm](ONE-AUTONOMOUS-ALLOCATION-ALGORITHM.md)
 - [ONE Treasury Ledger Specification](ONE-TREASURY-LEDGER-SPEC.md)
 - [ONE Treasury Snapshot & Disaster Recovery Protocol](ONE-TREASURY-SNAPSHOT-DISASTER-RECOVERY.md)
+- [ONE Treasury Distributed Replication & Consensus Protocol](ONE-TREASURY-DISTRIBUTED-REPLICATION-CONSENSUS.md)
 - [OCW 0.1 Technical Specification](../docs/OCW-0.1-TECHNICAL-SPECIFICATION.md)
 
 ## Reward policy recorded by the project
