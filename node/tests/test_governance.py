@@ -140,3 +140,39 @@ def test_accepted_validator_proposal_builds_epoch_transition_certificate(tmp_pat
     tampered["activation_height"] = 21
     with pytest.raises(GovernanceError, match="does not exactly match"):
         governance.verify_governed_validator_transition(package["governance_bundle"], tampered)
+
+
+def test_referendum_is_an_explicit_governance_proposal_kind(tmp_path):
+    registry = SQLiteRegistry(tmp_path / "registry.sqlite")
+    voter, voter_key = participant(registry, "human")
+    governance = GovernanceStore(tmp_path / "governance.sqlite", registry, allow_legacy_electorate=True)
+    proposal = governance.create_proposal(
+        voter["one_id"], voter_key, "referendum", "Network referendum",
+        "A formal network referendum.", {"question": "Adopt the proposal?"}, now=1)
+    governance.start_voting(proposal["proposal_id"], [voter["one_id"]], now=2)
+    governance.cast_vote(proposal["proposal_id"], voter["one_id"], voter_key, "yes", now=3)
+    decision = governance.close_voting(proposal["proposal_id"], now=4)
+    assert decision["state"] == "accepted"
+    assert governance.get_proposal(proposal["proposal_id"])["proposal"]["kind"] == "referendum"
+
+
+def test_initiative_records_registered_coauthors_at_submission_and_rejects_unregistered(tmp_path):
+    registry = SQLiteRegistry(tmp_path / "registry.sqlite")
+    author, author_key = participant(registry, "human")
+    coauthor, _ = participant(registry, "ai_agent")
+    governance = GovernanceStore(tmp_path / "governance.sqlite", registry, allow_legacy_electorate=True)
+    proposal = governance.create_proposal(
+        author["one_id"], author_key, "initiative", "Community initiative",
+        "A public initiative submitted by its original author.",
+        {"text": "Initiative text", "registered_coauthor_one_ids": [coauthor["one_id"]]},
+        now=1)
+    stored = governance.get_proposal(proposal["proposal_id"])["proposal"]
+    assert stored["signer_one_id"] == author["one_id"]
+    assert stored["payload"]["registered_coauthor_one_ids"] == [coauthor["one_id"]]
+
+    with pytest.raises(GovernanceError, match="not registered at submission"):
+        governance.create_proposal(
+            author["one_id"], author_key, "initiative", "Invalid initiative",
+            "Contains an unregistered co-author.",
+            {"text": "Initiative text", "registered_coauthor_one_ids": ["oneid-not-registered"]},
+            now=2)
