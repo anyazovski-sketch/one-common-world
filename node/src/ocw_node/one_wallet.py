@@ -75,7 +75,8 @@ class WalletAuthorizationPolicy:
             if not isinstance(signature_text, str):
                 return False
             signature = base64.urlsafe_b64decode(signature_text + "=" * (-len(signature_text) % 4))
-            if len(signature) != 64:
+            if (len(signature) != 64
+                    or base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=") != signature_text):
                 return False
             Ed25519PublicKey.from_public_bytes(public_key).verify(
                 signature, self.signing_message(payload))
