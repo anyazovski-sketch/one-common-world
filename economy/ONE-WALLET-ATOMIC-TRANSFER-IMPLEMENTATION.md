@@ -38,7 +38,7 @@ Validators must configure the same trusted registry view and authorization polic
 
 ## BFT flow
 
-`ONEWalletEngine.submit_transfer` prepares the event and calls `P2PNode.submit_treasury_event` (or an equivalent submitter). It does not mutate balances at proposal time. The existing BFT command path validates and applies `economy.wallet.transfer.settled.v1` only after finality. The same Ledger event handler is used for replay and observer synchronization.
+`ONEWalletEngine.submit_transfer` prepares the event and calls `P2PNode.submit_treasury_event` (or an equivalent submitter). It does not mutate balances at proposal time. The existing BFT command path validates and applies `economy.wallet.transfer.settled.v1` only after finality. The same Ledger event handler is used for replay and observer synchronization. The convenience application methods require the caller to supply the committed BFT epoch/height and are intended only after the P2P layer has verified the commit certificate.
 
 The current P2P integration continues to require the node's Treasury integrity monitor and bootstrap readiness. Each validator must have the wallet authorization verifier configured before accepting the event.
 
