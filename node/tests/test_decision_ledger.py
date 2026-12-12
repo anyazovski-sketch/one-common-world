@@ -2,7 +2,7 @@ from collections import deque
 
 import pytest
 
-from ocw_node.bft import BFTStateMachine, value_digest
+from ocw_node.bft import BFTError, BFTStateMachine, value_digest
 from ocw_node.commit_sync import CommitCertificateStore
 from ocw_node.consensus import ValidatorSet
 from ocw_node.crypto import generate_keypair
@@ -55,6 +55,11 @@ def test_decision_is_not_finalized_until_bft_commit_and_certificate(tmp_path):
         stores[name] = node.certificate_store
 
     assert all(ledgers[name].get(bundle["proposal"]["proposal_id"]) is None for name in nodes)
+    tampered_bundle = dict(bundle)
+    tampered_bundle["decision"] = {**bundle["decision"], "yes": 999}
+    with pytest.raises(BFTError, match="rejected before PREPARE"):
+        nodes["v0"].consensus_engine.propose(
+            6, {"operation": "governance.decision", "proposal_bundle": tampered_bundle})
     queue = deque(("v0", message) for message in nodes["v0"].consensus_engine.propose(7, command))
     steps = 0
     while queue:
@@ -75,6 +80,29 @@ def test_decision_is_not_finalized_until_bft_commit_and_certificate(tmp_path):
         certificate = stores[name].build_local(7)
         assert stores[name].verify(certificate)
         assert certificate["value"] == command
+
+    # A non-validator node can recover the same decision from its neighbor's
+    # archived Commit Certificate and independently re-apply the bundle.
+    source = nodes["v0"]
+    target_registry = SQLiteRegistry(tmp_path / "sync-target-registry.sqlite")
+    target_registry.register_genesis(source_registry.get_current(bundle["proposal"]["signer_one_id"]))
+    target_governance = GovernanceStore(tmp_path / "sync-target-governance.sqlite", target_registry)
+    target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "sync-target-bft.sqlite")
+    target = P2PNode(keys["v3"], {source.node_id: keys["v0"].public_key()},
+                     target_registry, tmp_path / "sync-target-p2p.sqlite",
+                     consensus_engine=target_engine, governance_store=target_governance)
+    source.trusted_peers[target.node_id] = keys["v3"].public_key()
+    async def synchronize():
+        host, port = await source.start("127.0.0.1", 0)
+        try:
+            count = await target.synchronize_decision_ledger_from_peer(
+                source.node_id, host, port, start_height=7)
+            assert count == 1
+        finally:
+            await source.close()
+    import asyncio
+    asyncio.run(synchronize())
+    assert target.decision_ledger.get(proposal_id) is not None
 
 
 def test_decision_ledger_rejects_tampered_bundle_before_bft(tmp_path):
