@@ -83,6 +83,10 @@ class GovernanceStore:
         self.approval_numerator, self.approval_denominator = approval_numerator, approval_denominator
         self.census_manager = census_manager
         self.rules_engine = rules_engine
+        if self.rules_engine is not None and (
+            self.census_manager is None or self.census_manager.rules_engine is not self.rules_engine
+        ):
+            raise GovernanceError("Governance and Constitutional Census must share the same Rules Engine")
         if self.rules_engine is not None:
             try:
                 active = self.rules_engine.active()["rules"]["governance"]
