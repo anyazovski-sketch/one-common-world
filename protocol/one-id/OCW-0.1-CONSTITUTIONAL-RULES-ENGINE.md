@@ -116,3 +116,21 @@ the genesis ruleset and genesis validator set remains an explicit operator
 trust anchor. The procedure does not protect against a maliciously configured
 genesis anchor or a quorum that colludes to certify invalid constitutional
 decisions.
+
+
+### Current-head agreement requirement
+
+A joining node MUST NOT treat one peer's `has_more=false` response as proof
+that the history is current. The P2P bootstrap implementation queries configured
+active validator peers and requires at least 2f+1 matching reports of the
+current `head_revision` and `head_hash` before importing. The history pages
+are bound to that agreed head; completion requires the local head to match it
+exactly. A response envelope must be signed by the exact requested peer.
+
+For this implementation, validator P2P identity keys are pinned to the same
+Ed25519 public keys as the validator-set keys, and `consensus_peers` maps
+validator IDs to peer addresses. If the node cannot reach a matching validator
+quorum, it fails closed and does not complete bootstrap. This is a quorum
+agreement on the head, not a proof against a Byzantine quorum: the protocol
+retains the standard BFT assumption that fewer than one third of validators
+are Byzantine.
