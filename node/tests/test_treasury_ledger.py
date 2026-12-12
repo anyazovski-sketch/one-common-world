@@ -133,3 +133,77 @@ def test_event_handler_accepts_registered_genesis_event():
         "idempotency_key":"g-key", "payload":{"amount_atomic":"250"},
     })
     assert ledger.available_atomic == 250
+
+
+def test_concurrent_reservations_never_overdraw_available_balance():
+    from concurrent.futures import ThreadPoolExecutor
+
+    ledger = funded("5000")
+
+    def attempt(index):
+        try:
+            return ledger.reserve(
+                reservation_id=f"parallel-{index}", award_id=f"award-{index}",
+                beneficiary_one_id=f"oneid-{index}", destination_wallet=f"wallet-{index}",
+                amount_atomic="1000", event_id=f"parallel-event-{index}",
+                idempotency_key=f"parallel-key-{index}",
+            )
+        except LedgerError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(attempt, range(12)))
+
+    assert sum(results) == 5
+    assert ledger.available_atomic == 0
+    assert ledger.reserved_atomic == 5000
+    assert len(ledger.journal) == 6
+    assert ledger.verify_hash_chain()
+
+
+def test_event_replay_is_idempotent_and_does_not_append():
+    ledger = TreasuryLedger()
+    event = {
+        "event_id": "genesis-replay",
+        "event_type": "treasury.genesis.funded.v1",
+        "idempotency_key": "genesis-replay-key",
+        "payload": {"amount_atomic": "500"},
+    }
+    assert ledger.process_event(event)
+    before_hash = ledger.last_hash
+    assert not ledger.process_event(event)
+    assert ledger.available_atomic == 500
+    assert len(ledger.journal) == 1
+    assert ledger.last_hash == before_hash
+
+
+def test_replayed_event_id_with_changed_payload_is_rejected():
+    ledger = TreasuryLedger()
+    first = {
+        "event_id": "genesis-replay",
+        "event_type": "treasury.genesis.funded.v1",
+        "idempotency_key": "same-key",
+        "payload": {"amount_atomic": "500"},
+    }
+    ledger.process_event(first)
+    changed = {**first, "payload": {"amount_atomic": "900"}}
+    with pytest.raises(LedgerError, match="IDEMPOTENCY_DUPLICATE"):
+        ledger.process_event(changed)
+    assert ledger.available_atomic == 500
+    assert len(ledger.journal) == 1
+
+
+def test_hash_chain_detects_modified_posting_and_hash():
+    ledger = funded()
+    assert ledger.verify_hash_chain()
+    entry = ledger._journal[0]
+    object.__setattr__(entry, "event_hash", "sha256:" + "f" * 64)
+    assert not ledger.verify_hash_chain()
+
+
+def test_jcs_hashing_is_deterministic_and_rejects_float_values():
+    from ocw_node.treasury_ledger import canonical_bytes
+
+    assert canonical_bytes({"b": 2, "a": 1}) == canonical_bytes({"a": 1, "b": 2})
+    with pytest.raises(LedgerError, match="AMOUNT_INVALID"):
+        canonical_bytes({"amount": 1.25})
