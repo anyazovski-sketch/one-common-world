@@ -20,14 +20,14 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from .crypto import _check_safe_integers, raw_public_key_bytes, strict_json_loads
-from .distributed_one_id import SQLiteRegistry
+from .distributed_one_id import SQLiteRegistry\nfrom .commit_sync import CommitCertificateStore, CommitCertificateError, async_sync_from_peer
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request"}
 
 
 class P2PError(ValueError):
@@ -156,9 +156,15 @@ class P2PNode:
         self.client_ssl_context = client_ssl_context
         self.consensus_engine = consensus_engine
         self.consensus_peers = dict(consensus_peers or {})
+        self.certificate_store = None
         if self.consensus_engine is not None:
+            self.certificate_store = CommitCertificateStore(
+                str(state_db) + ".certificates.sqlite3", self.consensus_engine, self.registry
+            )
             previous_commit_handler = self.consensus_engine.commit_handler
             def apply_finalized_command(height, value, digest):
+                certificate = self.certificate_store.build_local(height)
+                self.certificate_store.store(certificate)
                 self.registry.apply_consensus_command(
                     self.consensus_engine.members.epoch, height, value, digest
                 )
@@ -296,6 +302,16 @@ class P2PNode:
                     await self.broadcast(self.consensus_peers, "consensus.message",
                                          {"message": item})
             return {"accepted": True, "outbound_count": len(outbound)}
+        if message_type == "consensus.sync.request":
+            if self.certificate_store is None:
+                raise P2PError("this node has no BFT certificate archive configured")
+            start, limit = payload.get("start_height"), payload.get("limit", 100)
+            if isinstance(start, bool) or not isinstance(start, int) or start < 0:
+                raise P2PError("sync request requires a non-negative start_height")
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+                raise P2PError("sync limit must be between 1 and 100")
+            certificates = self.certificate_store.export_range(start, limit)
+            return {"certificates": certificates, "epoch": self.consensus_engine.members.epoch}
         raise P2PError("unsupported P2P message")
 
     async def request(self, peer_id: str, host: str, port: int,
@@ -318,6 +334,17 @@ class P2PNode:
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def synchronize_from_peer(self, peer_id: str, host: str, port: int,
+                                     start_height: int | None = None, limit: int = 100) -> int:
+        if self.certificate_store is None:
+            raise P2PError("this node has no BFT certificate archive configured")
+        try:
+            return await async_sync_from_peer(
+                self.certificate_store, self, peer_id, host, port, start_height, limit
+            )
+        except CommitCertificateError as exc:
+            raise P2PError("verified anti-entropy failed: " + str(exc)) from exc
 
     async def broadcast(self, peers: Mapping[str, tuple[str, int]],
                         message_type: str, payload: Mapping[str, Any], timeout: float = 10):
