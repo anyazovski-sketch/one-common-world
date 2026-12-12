@@ -162,7 +162,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -199,6 +199,8 @@ class P2PNode:
         self.consensus_peers = dict(consensus_peers or {})
         self.epoch_store = epoch_store
         self.governance_store = governance_store
+        self.governance_reward_bridge = governance_reward_bridge
+        self._governance_reward_task = None
         self.rules_engine = rules_engine
         if not isinstance(allow_legacy_rules, bool):
             raise P2PError("allow_legacy_rules must be boolean")
@@ -219,9 +221,20 @@ class P2PNode:
                 raise P2PError("Constitutional Census must use the same Constitutional Rules Engine")
             governance_store.admission_gate = self._require_bootstrap_ready
             governance_store.census_manager.admission_gate = self._require_bootstrap_ready
-        self.decision_ledger = (ConstitutionalDecisionLedger(
-            str(state_db) + ".decision-ledger.sqlite3", governance_store)
-            if governance_store is not None else None)
+        if decision_ledger is not None and (
+            governance_store is None or getattr(decision_ledger, "governance_store", None) is not governance_store
+        ):
+            raise P2PError("injected Decision Ledger must use this node's Governance Store")
+        self.decision_ledger = (
+            decision_ledger if decision_ledger is not None else
+            (ConstitutionalDecisionLedger(
+                str(state_db) + ".decision-ledger.sqlite3", governance_store)
+             if governance_store is not None else None)
+        )
+        if governance_reward_bridge is not None and (
+            self.decision_ledger is None or self.treasury_ledger is None or governance_store is None
+        ):
+            raise P2PError("automatic Governance rewards require Governance, Decision and Treasury Ledgers")
         if self.consensus_engine is not None:
             self.consensus_engine.admission_gate = self._require_bootstrap_ready
             previous_value_validator = self.consensus_engine.value_validator
@@ -266,7 +279,7 @@ class P2PNode:
         self._bootstrap_in_progress = False
         self.certificate_db = str(state_db) + ".certificates.sqlite3"
         self.checkpoint_db = str(state_db) + ".checkpoints.sqlite3"
-        self.certificate_store = None
+        self.certificate_store = certificate_store
         if self.consensus_engine is not None:
             def apply_synced_application_command(epoch, height, value, digest):
                 if value.get("operation") == "governance.decision":
@@ -285,10 +298,15 @@ class P2PNode:
                     return self.treasury_ledger.apply_consensus_command(epoch, height, value, digest)
                 return None
 
-            self.certificate_store = CommitCertificateStore(
-                self.certificate_db, self.consensus_engine, self.registry,
-                command_handler=apply_synced_application_command
-            )
+            if self.certificate_store is None:
+                self.certificate_store = CommitCertificateStore(
+                    self.certificate_db, self.consensus_engine, self.registry,
+                    command_handler=apply_synced_application_command
+                )
+            else:
+                if getattr(self.certificate_store, "engine", None) is not self.consensus_engine:
+                    raise P2PError("injected certificate archive must use this BFT engine")
+                self.certificate_store.command_handler = apply_synced_application_command
             previous_commit_handler = self.consensus_engine.commit_handler
             def apply_finalized_command(height, value, digest):
                 certificate = self.certificate_store.build_local(height)
@@ -318,6 +336,13 @@ class P2PNode:
             # Close the crash window between BFT finality, certificate archival,
             # and local Registry application.
             self.certificate_store.recover_after_restart()
+            if self.governance_reward_bridge is not None:
+                try:
+                    self.governance_reward_bridge.bind(
+                        node=self, decision_ledger=self.decision_ledger,
+                        governance_store=governance_store, treasury_ledger=self.treasury_ledger)
+                except Exception as exc:
+                    raise P2PError("automatic Governance reward bridge configuration failed: " + str(exc)) from exc
             self.checkpoint_manager = StateCheckpointManager(
                 self.checkpoint_db, self.consensus_engine,
                 self.registry, self.certificate_store,
@@ -377,9 +402,19 @@ class P2PNode:
             self._attestation_task = asyncio.create_task(
                 self.state_attestation_service.run_forever(
                     lambda: self.consensus_engine.members.epoch))
+        if self.governance_reward_bridge is not None and self._governance_reward_task is None:
+            self._governance_reward_task = asyncio.create_task(
+                self.governance_reward_bridge.run_forever())
         return self.server.sockets[0].getsockname()
 
     async def close(self):
+        if self._governance_reward_task is not None:
+            self._governance_reward_task.cancel()
+            try:
+                await self._governance_reward_task
+            except asyncio.CancelledError:
+                pass
+            self._governance_reward_task = None
         if self._treasury_snapshot_task is not None:
             stop = getattr(self.treasury_snapshot_scheduler, "stop", None)
             if callable(stop):
