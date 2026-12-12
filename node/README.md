@@ -1,10 +1,10 @@
 # Node
 
 Reference node implementation area. The initial stage will define the HTTP API, peer discovery, event validation, replication, storage, and node capability reporting.
+
 ## Automated tests
 
-GitHub Actions runs the Python test suite for changes under `node/`,
-`protocol/schemas/`, and `tests/vectors/`.
+GitHub Actions runs the Python test suite for changes under `node/`, `protocol/schemas/`, and `tests/vectors/`.
 
 ## ONE ID Core
 
@@ -12,9 +12,21 @@ The identity module is in `src/ocw_node/one_id.py`. It supports:
 
 - `create_one_id(...)` — create a stable random ONE ID and its initial signed document.
 - `verify_one_id(document)` — validate a document's self-signature and basic structure.
-- `rotate_controller_key(previous, old_private_key, new_private_key)` — rotate the controller key while preserving the identifier.
-- `verify_one_id_transition(previous, current)` — independently verify the adjacent revision and its old-key or guardian authorization proof.
+- `rotate_controller_key(...)` and `verify_one_id_transition(...)` — key rotation and adjacent revision verification.
 - `create_recovery_approvals(...)` and `recover_one_id(...)` — threshold-based key recovery.
 - `encrypt_private_key(...)` and `decrypt_private_key(...)` — password-encrypted PKCS#8 private-key serialization.
 
-See `../protocol/one-id/OCW-0.1-ONE-ID-CORE.md` for the protocol baseline and security limitations.
+See `../protocol/one-id/OCW-0.1-ONE-ID-CORE.md`.
+
+## Distributed ONE ID infrastructure
+
+The first reference components are in `src/ocw_node/distributed_one_id.py`:
+
+- `GuardianNode` validates a recovery request, checks its pinned guardian membership, and signs an approval.
+- `sign_recovery_request(...)` creates proof of possession from the proposed replacement controller key.
+- `SQLiteRegistry` atomically registers genesis documents, advances adjacent revisions, stores history, and durably consumes recovery request IDs to prevent replay.
+- `validate_recovery_request(...)` enforces protocol version, request ID shape, signature, clock skew, and fixed one-hour validity.
+
+Example storage is SQLite and is intentionally a single-node reference adapter. It is not a distributed consensus implementation. Production nodes require replicated state, quorum finality, fork quarantine/resolution, peer authentication, and independent security review.
+
+See `../protocol/one-id/OCW-0.1-DISTRIBUTED-INFRASTRUCTURE.md` for the protocol and security requirements.
