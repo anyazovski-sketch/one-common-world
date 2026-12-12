@@ -162,7 +162,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -201,6 +201,10 @@ class P2PNode:
         self.governance_store = governance_store
         self.governance_reward_bridge = governance_reward_bridge
         self._governance_reward_task = None
+        self.governance_lifecycle_scheduler = governance_lifecycle_scheduler
+        self._governance_lifecycle_task = None
+        if governance_lifecycle_scheduler is not None and not callable(getattr(governance_lifecycle_scheduler, "run_forever", None)):
+            raise P2PError("governance_lifecycle_scheduler must expose run_forever")
         self.rules_engine = rules_engine
         if not isinstance(allow_legacy_rules, bool):
             raise P2PError("allow_legacy_rules must be boolean")
@@ -361,6 +365,11 @@ class P2PNode:
             self.checkpoint_manager.admission_gate = self._require_bootstrap_ready
         else:
             self.checkpoint_manager = None
+        if self.governance_lifecycle_scheduler is not None:
+            try:
+                self.governance_lifecycle_scheduler.bind(self)
+            except Exception as exc:
+                raise P2PError("automatic Governance lifecycle configuration failed: " + str(exc)) from exc
         self.state_attestation_service = None
         self._attestation_task = None
         self.state_db = str(state_db)
@@ -415,9 +424,22 @@ class P2PNode:
         if self.governance_reward_bridge is not None and self._governance_reward_task is None:
             self._governance_reward_task = asyncio.create_task(
                 self.governance_reward_bridge.run_forever())
+        if self.governance_lifecycle_scheduler is not None and self._governance_lifecycle_task is None:
+            self._governance_lifecycle_task = asyncio.create_task(
+                self.governance_lifecycle_scheduler.run_forever())
         return self.server.sockets[0].getsockname()
 
     async def close(self):
+        if self._governance_lifecycle_task is not None:
+            stop = getattr(self.governance_lifecycle_scheduler, "stop", None)
+            if callable(stop):
+                stop()
+            self._governance_lifecycle_task.cancel()
+            try:
+                await self._governance_lifecycle_task
+            except asyncio.CancelledError:
+                pass
+            self._governance_lifecycle_task = None
         if self._governance_reward_task is not None:
             self._governance_reward_task.cancel()
             try:
