@@ -224,6 +224,32 @@ class CommitCertificateStore:
             expected += 1
         return certificates
 
+    def store_historical(self, certificate: Mapping[str, Any], validator_set) -> bool:
+        """Archive a verified certificate from a non-active epoch without applying it."""
+        try:
+            verify_commit_certificate_for_members(certificate, validator_set)
+        except Exception as exc:
+            raise CommitCertificateError("historical certificate rejected: " + str(exc)) from exc
+        epoch, height, digest = certificate["epoch"], certificate["height"], certificate["value_hash"]
+        encoded = rfc8785.dumps(dict(certificate))
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT value_hash,certificate_json FROM commit_certificates WHERE epoch=? AND height=?",
+                (epoch, height)).fetchone()
+            if row:
+                if row["value_hash"] != digest:
+                    db.execute("INSERT INTO sync_quarantine VALUES(?,?,?,?,?,datetime('now'))",
+                               (epoch, height, digest, row["value_hash"], "conflicting historical certified value"))
+                    db.commit()
+                    raise CommitCertificateError("conflicting historical certified commits")
+                db.commit()
+                return False
+            db.execute("INSERT INTO commit_certificates VALUES(?,?,?,?)",
+                       (epoch, height, digest, encoded))
+            db.commit()
+        return True
+
     def import_and_apply(self, certificate: Mapping[str, Any]) -> bool:
         """Verify and archive first; only then apply the certified command locally."""
         self.verify(certificate)
