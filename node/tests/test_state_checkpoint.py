@@ -126,4 +126,4 @@ def test_checkpoint_vote_refuses_registry_ledger_hash_mismatch(tmp_path):
         db.execute("UPDATE consensus_applied SET value_hash=? WHERE epoch=? AND height=?",
                    ("0" * 64, members.epoch, 0))
     with pytest.raises(CheckpointError, match="ledger hash differs"):
-        nodes["v0"].create_checkpoint_vote(0)
+        nodes["v0"].checkpoint_manager.create_vote(0)
