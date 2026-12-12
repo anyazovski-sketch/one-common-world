@@ -405,8 +405,15 @@ imported = await node.synchronize_ruleset_history_from_peer(
 )
 ```
 
-The peer serves bounded pages through `ruleset.history.get`. Each activation
-entry includes the original BFT commit certificate, not merely a ruleset hash.
+The peer serves bounded pages through `ruleset.history.get`. Before importing,
+the joining node queries its configured active validator peers and requires
+matching `head_revision`/`head_hash` reports from at least 2f+1 distinct
+validators. For this bootstrap path, each validator's pinned P2P identity key
+must be the same Ed25519 key as its validator key, and
+`consensus_peers` must map validator IDs to reachable addresses. A response
+from a different pinned peer than the requested destination is rejected.
+Each activation entry includes the original BFT commit certificate, not merely
+a ruleset hash.
 The receiving node checks:
 - exact local genesis hash and contiguous revision numbers;
 - strictly increasing activation epoch/height and previous-ruleset hash;
@@ -416,7 +423,9 @@ The receiving node checks:
 - the accepted constitutional amendment bundle under the preceding ruleset;
 - deterministic reconstruction of the new ruleset and its hash.
 
-Pages are imported in order and repeated synchronization is idempotent. Unknown
+Pages are imported in order, each page is bound to the quorum-agreed history
+head, and the final local revision/hash must exactly equal that head. Repeated
+synchronization is idempotent. Unknown
 validator epochs, missing certificates, missing governance authorizations,
 unavailable amendment/Census evidence, wrong genesis, gaps, reordered revisions,
 and conflicting local history fail closed. The node must not enable governance
