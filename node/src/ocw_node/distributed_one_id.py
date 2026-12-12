@@ -5,6 +5,7 @@ Production deployments must replicate its state through a separately specified c
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from datetime import datetime, timezone
@@ -109,7 +110,8 @@ class GuardianNode:
         self.guardian_id = guardian_id
         self._private_key = private_key
         self._decision_db = str(decision_db)
-        with sqlite3.connect(self._decision_db) as db:
+        self._decision_db_connection = sqlite3.connect(self._decision_db, timeout=30, isolation_level=None, check_same_thread=False)
+        with self._decision_db_connection as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS guardian_decisions (
                     request_id TEXT PRIMARY KEY,
@@ -146,8 +148,8 @@ class GuardianNode:
             request["issued_at"],
         )
         statement_bytes = rfc8785.dumps(statement)
-        statement_hash = __import__("hashlib").sha256(statement_bytes).hexdigest()
-        with sqlite3.connect(self._decision_db, timeout=30) as db:
+        statement_hash = hashlib.sha256(statement_bytes).hexdigest()
+        with self._decision_db_connection as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT statement_hash, approval_json FROM guardian_decisions WHERE request_id=?",
@@ -266,7 +268,10 @@ class SQLiteRegistry:
             transition = candidate.get("transition", {})
             if transition.get("type") == "threshold_recovery":
                 issued = _parse_utc(transition.get("issued_at"))
-                if (now or datetime.now(timezone.utc)).timestamp() > issued.timestamp() + MAX_REQUEST_LIFETIME_SECONDS:
+                current_time = now or datetime.now(timezone.utc)
+                if issued.timestamp() > current_time.timestamp() + MAX_CLOCK_SKEW_SECONDS:
+                    raise DistributedOneIDError("recovery approvals are issued in the future")
+                if current_time.timestamp() > issued.timestamp() + MAX_REQUEST_LIFETIME_SECONDS:
                     raise DistributedOneIDError("recovery approvals have expired")
                 if not isinstance(request_id, str) or not 22 <= len(request_id) <= 128 or not request_id.isascii() or not all(ch.isalnum() or ch in "-_" for ch in request_id):
                     raise DistributedOneIDError("invalid recovery request_id")
