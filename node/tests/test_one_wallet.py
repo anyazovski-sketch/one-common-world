@@ -1,0 +1,149 @@
+import asyncio
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from ocw_node.treasury_ledger import LedgerError, TreasuryLedger, wallet_account_id
+from ocw_node.one_wallet import (
+    ONEWalletEngine, WalletAuthorizationPolicy, calculate_transfer_fee,
+)
+
+
+def setup_wallets(tmp_path=None):
+    sender_key = Ed25519PrivateKey.generate()
+    recipient_key = Ed25519PrivateKey.generate()
+    records = {
+        "wallet-sender": {
+            "one_id": "oneid-human",
+            "public_key": sender_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw),
+        },
+        "wallet-recipient": {
+            "one_id": "oneid-agent",
+            "public_key": recipient_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw),
+        },
+    }
+    policy = WalletAuthorizationPolicy(lambda wallet: records[wallet])
+    ledger = TreasuryLedger(storage_path=(tmp_path / "treasury.jsonl") if tmp_path else None,
+                            wallet_transfer_validator=policy.verify_payload)
+    engine = ONEWalletEngine(ledger, policy)
+    # Test-only genesis fixture: the opening record seeds an existing wallet balance.
+    ledger._commit("wallet-fixture", "economy.wallet.genesis.fixture.v1", "test",
+                   "wallet-fixture", {"wallet": "wallet-sender"}, [
+        __import__("ocw_node.treasury_ledger", fromlist=["Posting"]).Posting(
+            wallet_account_id("wallet-sender"), "DEBIT", "100000"),
+        __import__("ocw_node.treasury_ledger", fromlist=["Posting"]).Posting(
+            "TREASURY_OPENING_EQUITY", "CREDIT", "100000"),
+    ])
+    return ledger, engine, sender_key, records
+
+
+def signed_transfer(engine, sender_key, *, tx="tx-1", amount="10000", nonce=1,
+                    recipient="wallet-recipient", recipient_one_id="oneid-agent"):
+    args = {
+        "transaction_id": tx, "sender_wallet": "wallet-sender",
+        "recipient_wallet": recipient, "sender_one_id": "oneid-human",
+        "recipient_one_id": recipient_one_id, "amount_atomic": amount,
+        "nonce": nonce, "fee_parameter_version": "ONE-FEE-0.1.2",
+    }
+    message = engine.authorization_policy.signing_message(args)
+    signature = sender_key.sign(message)
+    return engine.prepare_transfer(**{key: value for key, value in args.items()
+                                      if key != "fee_parameter_version"},
+                                   signature=signature)
+
+
+def test_fee_formula_and_odd_atomic_remainder():
+    assert calculate_transfer_fee("10000") == {
+        "fixed_fee_atomic": "1", "percentage_fee_atomic": "50",
+        "total_fee_atomic": "51", "treasury_share_atomic": "26",
+        "reward_reserve_share_atomic": "25",
+    }
+    assert calculate_transfer_fee("1")["total_fee_atomic"] == "2"
+
+
+def test_wallet_transfer_settles_atomically_and_routes_fee(tmp_path):
+    ledger, engine, key, _ = setup_wallets(tmp_path)
+    event = signed_transfer(engine, key)
+    assert engine.apply_finalized_transfer(event)
+    assert engine.balance_atomic("wallet-sender") == 89949
+    assert engine.balance_atomic("wallet-recipient") == 10000
+    assert ledger.balance("TREASURY_AVAILABLE") == 26
+    assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 25
+    assert sum(ledger.balances().values()) == 100000
+    assert ledger.verify_hash_chain()
+
+
+def test_duplicate_transfer_is_idempotent_and_charged_once():
+    ledger, engine, key, _ = setup_wallets()
+    event = signed_transfer(engine, key)
+    assert engine.apply_finalized_transfer(event) is True
+    assert engine.apply_finalized_transfer(event) is False
+    assert engine.balance_atomic("wallet-sender") == 89949
+    assert ledger.balance("TREASURY_AVAILABLE") == 26
+
+
+def test_nonce_replay_across_different_transaction_is_rejected():
+    ledger, engine, key, _ = setup_wallets()
+    first = signed_transfer(engine, key, tx="tx-1", nonce=1)
+    engine.apply_finalized_transfer(first)
+    second = signed_transfer(engine, key, tx="tx-2", nonce=1)
+    with pytest.raises(LedgerError, match="WALLET_NONCE_REPLAY"):
+        engine.apply_finalized_transfer(second)
+
+
+def test_tampered_signature_or_wallet_identity_is_rejected():
+    ledger, engine, key, records = setup_wallets()
+    event = signed_transfer(engine, key)
+    bad = {**event, "payload": {**event["payload"], "amount_atomic": "20000"}}
+    with pytest.raises(LedgerError):
+        engine.apply_finalized_transfer(bad)
+    wrong = signed_transfer(engine, key, tx="tx-wrong", recipient_one_id="oneid-human")
+    with pytest.raises(LedgerError, match="WALLET_SIGNATURE_INVALID"):
+        engine.apply_finalized_transfer(wrong)
+
+
+def test_insufficient_balance_rejects_without_partial_fee_or_transfer():
+    ledger, engine, key, _ = setup_wallets()
+    event = signed_transfer(engine, key, amount="100000")
+    with pytest.raises(LedgerError, match="INSUFFICIENT_AVAILABLE_BALANCE"):
+        engine.apply_finalized_transfer(event)
+    assert ledger.balance(wallet_account_id("wallet-sender")) == 100000
+    assert ledger.balance(wallet_account_id("wallet-recipient")) == 0
+    assert ledger.balance("TREASURY_AVAILABLE") == 0
+    assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 0
+
+
+def test_snapshot_state_preserves_dynamic_wallet_balances(tmp_path):
+    from ocw_node.treasury_snapshot import read_snapshot
+    ledger, engine, key, _ = setup_wallets(tmp_path)
+    event = signed_transfer(engine, key)
+    engine.apply_finalized_transfer(event)
+    # Snapshot writer requires a non-empty certificate; the test verifies the serialized state.
+    path = tmp_path / "snapshot.json"
+    ledger.create_snapshot(path, {"test": "certificate"})
+    document = read_snapshot(path)
+    assert document["state"]["balances"][wallet_account_id("wallet-sender")] == "89949"
+    assert document["state"]["balances"]["REWARD_RESERVE_AVAILABLE"] == "25"
+
+
+def test_bft_submission_does_not_mutate_balance_before_finality():
+    ledger, engine, key, _ = setup_wallets()
+    event = signed_transfer(engine, key)
+    calls = []
+    async def submitter(event_type, payload, idempotency_key, height):
+        calls.append((event_type, payload, idempotency_key, height))
+        return {"submitted": True}
+    async def run():
+        return await engine.submit_transfer(
+            submitter=submitter, height=9, transaction_id="tx-submit",
+            sender_wallet="wallet-sender", recipient_wallet="wallet-recipient",
+            sender_one_id="oneid-human", recipient_one_id="oneid-agent",
+            amount_atomic="10000", nonce=1, signature=key.sign(
+                engine.authorization_policy.signing_message({
+                    "transaction_id":"tx-submit","sender_wallet":"wallet-sender",
+                    "recipient_wallet":"wallet-recipient","sender_one_id":"oneid-human",
+                    "recipient_one_id":"oneid-agent","amount_atomic":"10000",
+                    "nonce":1,"fee_parameter_version":"ONE-FEE-0.1.2"})))
+    result = asyncio.run(run())
+    assert result["submitted"] is True and calls[0][3] == 9
+    assert engine.balance_atomic("wallet-sender") == 100000
