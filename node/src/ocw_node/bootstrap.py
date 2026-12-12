@@ -64,6 +64,7 @@ class BootstrapReport:
     treasury_audit_status: str | None = None
     treasury_audit_validators: list[str] = field(default_factory=list)
     treasury_state_commitment: dict[str, Any] | None = None
+    treasury_audit_height: int | None = None
 
 
 class UnifiedNodeBootstrap:
@@ -289,6 +290,10 @@ class UnifiedNodeBootstrap:
         node = self.node
         ledger = node.treasury_ledger
         nonce = __import__("secrets").token_urlsafe(32)
+        certificate_store = node.certificate_store
+        if certificate_store is None:
+            raise BootstrapError("Treasury audit requires the synchronized BFT certificate archive")
+        audit_height = max(self.checkpoint_height, certificate_store.next_missing_height() - 1)
         attestations: list[dict[str, Any]] = []
         unavailable: list[str] = []
         local_validator_id = getattr(node.consensus_engine, "validator_id", None)
@@ -300,7 +305,7 @@ class UnifiedNodeBootstrap:
         for validator_id, public_key in members.validators.items():
             if validator_id == local_validator_id and callable(local_provider):
                 try:
-                    item = local_provider(members.epoch, self.checkpoint_height, nonce)
+                    item = local_provider(members.epoch, audit_height, nonce)
                     if hasattr(item, "__await__"):
                         item = await item
                     if isinstance(item, Mapping):
@@ -316,7 +321,7 @@ class UnifiedNodeBootstrap:
             try:
                 response = await node.request(
                     peer_id, address[0], address[1], "treasury.replica.attestation.get",
-                    {"epoch": members.epoch, "height": self.checkpoint_height, "nonce": nonce},
+                    {"epoch": members.epoch, "height": audit_height, "nonce": nonce},
                     timeout=self.treasury_audit_timeout,
                 )
                 item = response.get("attestation")
@@ -329,7 +334,7 @@ class UnifiedNodeBootstrap:
 
         try:
             report = audit_replica_attestations(
-                attestations, members, nonce, self.checkpoint_height, ledger.ledger_id,
+                attestations, members, nonce, audit_height, ledger.ledger_id,
             )
         except TreasurySecurityError as exc:
             raise BootstrapError("Treasury replica audit failed: " + str(exc)) from exc
@@ -347,6 +352,7 @@ class UnifiedNodeBootstrap:
                 or commitment.get("last_hash") != ledger.last_hash
                 or commitment.get("state_hash") != local_state_hash):
             raise BootstrapError("local Treasury Ledger differs from the independently attested validator quorum")
+        report["height"] = audit_height
         report["local_state_hash"] = local_state_hash
         report["unavailable_validators"] = sorted(unavailable)
         return report
@@ -517,6 +523,7 @@ class UnifiedNodeBootstrap:
             self.report.treasury_audit_status = treasury_audit["status"]
             self.report.treasury_audit_validators = treasury_audit["matching_validators"]
             self.report.treasury_state_commitment = treasury_audit["state_commitment"]
+            self.report.treasury_audit_height = treasury_audit["height"]
             self._complete("treasury_replica_audit")
 
             self._stage("admitted")
