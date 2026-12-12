@@ -174,6 +174,7 @@ class NetworkRecoveryCoordinator:
                 getattr(active, "consensus_engine", None), "is_validator", False
             ) else "observer",
         })
+        replacement = None
         try:
             self.journal.record(recovery_id, "replacement_create", "running")
             replacement = await self._call(self.replacement_factory)
@@ -219,6 +220,9 @@ class NetworkRecoveryCoordinator:
         except Exception as exc:
             active.bootstrap_ready = False
             active.bootstrap_stage = "quarantined"
+            if replacement is not None and replacement is not active:
+                replacement.bootstrap_ready = False
+                replacement.bootstrap_stage = "quarantined"
             report.status = "quarantined"
             report.error = f"{type(exc).__name__}: {exc}"
             try:
