@@ -36,6 +36,9 @@ class CommitCertificateStore:
                 epoch INTEGER NOT NULL, height INTEGER NOT NULL, received_hash TEXT NOT NULL,
                 existing_hash TEXT NOT NULL, reason TEXT NOT NULL, recorded_at TEXT NOT NULL
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS checkpoint_anchors (
+                epoch INTEGER PRIMARY KEY, height INTEGER NOT NULL, state_root TEXT NOT NULL
+            )""")
 
     def _connect(self):
         db = sqlite3.connect(self.database, timeout=30)
@@ -205,11 +208,33 @@ class CommitCertificateStore:
                     recovered += 1
         return recovered
 
+    def set_checkpoint_anchor(self, epoch: int, height: int, state_root: str) -> None:
+        if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0
+                or isinstance(height, bool) or not isinstance(height, int) or height < 0):
+            raise CommitCertificateError("invalid checkpoint anchor")
+        if not isinstance(state_root, str) or len(state_root) != 64:
+            raise CommitCertificateError("invalid checkpoint state root")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT height,state_root FROM checkpoint_anchors WHERE epoch=?",
+                             (epoch,)).fetchone()
+            if row and (height < row["height"] or
+                        (height == row["height"] and state_root != row["state_root"])):
+                raise CommitCertificateError("checkpoint anchor rollback or conflict")
+            db.execute("INSERT OR REPLACE INTO checkpoint_anchors VALUES(?,?,?)",
+                       (epoch, height, state_root))
+            db.commit()
+
     def next_missing_height(self) -> int:
         with self._connect() as db:
             row = db.execute("SELECT MAX(height) AS h FROM commit_certificates WHERE epoch=?",
                              (self.engine.members.epoch,)).fetchone()
-        return 0 if row["h"] is None else row["h"] + 1
+            anchor = db.execute("SELECT height FROM checkpoint_anchors WHERE epoch=?",
+                                (self.engine.members.epoch,)).fetchone()
+        highest = row["h"] if row["h"] is not None else -1
+        if anchor is not None:
+            highest = max(highest, anchor["height"])
+        return highest + 1
 
     def sync_from_peer(self, p2p_node, peer_id: str, host: str, port: int,
                        start_height: int | None = None, limit: int = 100) -> int:
