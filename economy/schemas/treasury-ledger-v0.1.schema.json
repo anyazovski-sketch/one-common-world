@@ -1,0 +1,409 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://onecommonworld.org/schemas/treasury-ledger-v0.1.schema.json",
+  "title": "ONE Treasury Ledger Event Envelope",
+  "description": "Structural JSON Schema for OCW Treasury Ledger event profile v0.1. Cryptographic proofs, consensus finality, authorization, idempotency, and balance invariants require protocol-level validation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "event_type",
+    "schema_version",
+    "ledger_id",
+    "source",
+    "consensus_position",
+    "observed_at",
+    "idempotency_key",
+    "correlation_id",
+    "payload",
+    "proofs",
+    "previous_event_hash"
+  ],
+  "properties": {
+    "event_id": {
+      "$ref": "#/$defs/uuidv7"
+    },
+    "event_type": {
+      "enum": [
+        "treasury.fee.received.v1",
+        "treasury.fee.reconciled.v1",
+        "treasury.reservation.created.v1",
+        "treasury.reservation.released.v1",
+        "treasury.payment.authorized.v1",
+        "treasury.payment.settled.v1",
+        "treasury.refund.received.v1",
+        "treasury.refund.reconciled.v1",
+        "treasury.journal.corrected.v1",
+        "treasury.checkpoint.committed.v1"
+      ]
+    },
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "ledger_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "source": {
+      "enum": [
+        "fee_router",
+        "treasury_policy_engine",
+        "oaaa",
+        "milestone_verifier",
+        "settlement_adapter",
+        "reconciliation_engine",
+        "consensus_checkpoint_service",
+        "authorized_correction_workflow"
+      ]
+    },
+    "consensus_position": {
+      "$ref": "#/$defs/consensusPosition"
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9._:-]+$"
+    },
+    "correlation_id": {
+      "$ref": "#/$defs/uuidv7"
+    },
+    "causation_id": {
+      "$ref": "#/$defs/uuidv7"
+    },
+    "payload": {
+      "type": "object"
+    },
+    "proofs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/proof"
+      }
+    },
+    "previous_event_hash": {
+      "$ref": "#/$defs/hash"
+    },
+    "event_hash": {
+      "$ref": "#/$defs/hash"
+    }
+  },
+  "$defs": {
+    "uuidv7": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9:_-]+$"
+    },
+    "atomicAmount": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$",
+      "description": "Non-negative base-10 integer string in atomic units; business rules reject zero where a positive amount is required."
+    },
+    "positiveAtomicAmount": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$",
+      "description": "Positive base-10 integer string in atomic units."
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "consensusPosition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "epoch",
+        "height",
+        "index"
+      ],
+      "properties": {
+        "epoch": {
+          "$ref": "#/$defs/atomicAmount"
+        },
+        "height": {
+          "$ref": "#/$defs/atomicAmount"
+        },
+        "index": {
+          "$ref": "#/$defs/atomicAmount"
+        }
+      }
+    },
+    "proof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proof_type",
+        "reference",
+        "digest"
+      ],
+      "properties": {
+        "proof_type": {
+          "enum": [
+            "source_signature",
+            "allocation_authorization",
+            "milestone_attestation",
+            "settlement_finality",
+            "router_finality",
+            "validator_certificate",
+            "consensus_checkpoint",
+            "correction_authorization"
+          ]
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "digest": {
+          "$ref": "#/$defs/hash"
+        }
+      }
+    },
+    "postingLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_id",
+        "side",
+        "amount_atomic"
+      ],
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "side": {
+          "enum": [
+            "DEBIT",
+            "CREDIT"
+          ]
+        },
+        "amount_atomic": {
+          "$ref": "#/$defs/positiveAtomicAmount"
+        }
+      }
+    },
+    "journalTransaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "journal_tx_id",
+        "event_type",
+        "schema_version",
+        "postings",
+        "idempotency_key",
+        "consensus_position",
+        "previous_journal_hash",
+        "journal_hash"
+      ],
+      "properties": {
+        "journal_tx_id": {
+          "$ref": "#/$defs/uuidv7"
+        },
+        "event_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schema_version": {
+          "const": "0.1.0"
+        },
+        "postings": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/postingLine"
+          }
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 256
+        },
+        "consensus_position": {
+          "$ref": "#/$defs/consensusPosition"
+        },
+        "previous_journal_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "journal_hash": {
+          "$ref": "#/$defs/hash"
+        }
+      }
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_id",
+        "account_code",
+        "account_type",
+        "normal_balance",
+        "currency",
+        "status",
+        "created_position"
+      ],
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "account_code": {
+          "enum": [
+            "TREASURY_AVAILABLE",
+            "TREASURY_RESERVED",
+            "TREASURY_DISBURSEMENT_CLEARING",
+            "TREASURY_REFUND_CLEARING",
+            "TREASURY_FEE_CLEARING",
+            "TREASURY_OPENING_EQUITY",
+            "TREASURY_FEE_INCOME",
+            "TREASURY_SETTLEMENT_OUTFLOW",
+            "TREASURY_RECOVERY_INCOME",
+            "TREASURY_CORRECTION_EQUITY"
+          ]
+        },
+        "account_type": {
+          "enum": [
+            "ASSET",
+            "LIABILITY",
+            "EQUITY",
+            "INCOME",
+            "EXPENSE"
+          ]
+        },
+        "normal_balance": {
+          "enum": [
+            "DEBIT",
+            "CREDIT"
+          ]
+        },
+        "currency": {
+          "const": "ONE"
+        },
+        "owner_ref": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "status": {
+          "enum": [
+            "ACTIVE",
+            "FROZEN",
+            "CLOSED"
+          ]
+        },
+        "created_position": {
+          "$ref": "#/$defs/consensusPosition"
+        }
+      }
+    },
+    "reservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reservation_id",
+        "award_id",
+        "beneficiary_one_id",
+        "destination_wallet",
+        "original_atomic",
+        "settled_atomic",
+        "released_atomic",
+        "remaining_atomic",
+        "status",
+        "policy_digest"
+      ],
+      "properties": {
+        "reservation_id": {
+          "$ref": "#/$defs/uuidv7"
+        },
+        "award_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "beneficiary_one_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "destination_wallet": {
+          "$ref": "#/$defs/identifier"
+        },
+        "original_atomic": {
+          "$ref": "#/$defs/positiveAtomicAmount"
+        },
+        "settled_atomic": {
+          "$ref": "#/$defs/atomicAmount"
+        },
+        "released_atomic": {
+          "$ref": "#/$defs/atomicAmount"
+        },
+        "remaining_atomic": {
+          "$ref": "#/$defs/atomicAmount"
+        },
+        "status": {
+          "enum": [
+            "ACTIVE",
+            "PARTIALLY_SETTLED",
+            "RELEASED",
+            "SETTLED",
+            "EXPIRED",
+            "CANCELLED"
+          ]
+        },
+        "policy_digest": {
+          "$ref": "#/$defs/hash"
+        }
+      }
+    },
+    "payment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "payment_id",
+        "reservation_id",
+        "award_id",
+        "milestone_id",
+        "beneficiary_one_id",
+        "destination_wallet",
+        "amount_atomic",
+        "authorization_digest",
+        "status"
+      ],
+      "properties": {
+        "payment_id": {
+          "$ref": "#/$defs/uuidv7"
+        },
+        "reservation_id": {
+          "$ref": "#/$defs/uuidv7"
+        },
+        "award_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "milestone_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "beneficiary_one_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "destination_wallet": {
+          "$ref": "#/$defs/identifier"
+        },
+        "amount_atomic": {
+          "$ref": "#/$defs/positiveAtomicAmount"
+        },
+        "authorization_digest": {
+          "$ref": "#/$defs/hash"
+        },
+        "status": {
+          "enum": [
+            "AUTHORIZED",
+            "SUBMITTED",
+            "SETTLED",
+            "FAILED_RETRYABLE",
+            "CANCELLED"
+          ]
+        }
+      }
+    }
+  }
+}
