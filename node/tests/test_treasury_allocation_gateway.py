@@ -45,7 +45,7 @@ def test_autonomous_allocation_requires_valid_policy_proof():
 def test_autonomous_allocation_reservation_moves_treasury_funds():
     ledger, gateway = setup_gateway()
     event = gateway.prepare_reservation(allocation_payload())
-    assert gateway.apply_finalized_reservation(event)
+    assert gateway.apply_bft_committed_reservation(event, 0, 1)
     assert ledger.available_atomic == 7500
     assert ledger.reserved_atomic == 2500
     assert ledger._reservations["res-auto-1"]["payload"]["application_id"] == "application-1"
