@@ -99,6 +99,8 @@ class TreasuryLedger:
         self._reservations: dict[str, dict[str, Any]] = {}
         self._payments: dict[str, dict[str, Any]] = {}
         self._wallet_nonces: dict[str, int] = {}
+        self._wallet_transactions: dict[str, str] = {}
+        self._wallet_deposits: dict[str, str] = {}
         self._sequence_base = 0
         self._base_hash = "sha256:" + "0"*64
         self._last_hash = self._base_hash
@@ -275,6 +277,8 @@ class TreasuryLedger:
             ],
             "event_ids": dict(sorted(self._event_ids.items())),
             "wallet_nonces": dict(sorted(self._wallet_nonces.items())),
+            "wallet_transactions": dict(sorted(self._wallet_transactions.items())),
+            "wallet_deposits": dict(sorted(self._wallet_deposits.items())),
             "consensus_positions": dict(sorted(self._consensus_positions.items())),
         }
 
@@ -399,6 +403,11 @@ class TreasuryLedger:
                 raise PersistenceError("JOURNAL_WALLET_DEPOSIT_PROOF_INVALID") from exc
             if accepted is not True:
                 raise PersistenceError("JOURNAL_WALLET_DEPOSIT_PROOF_INVALID")
+            deposit_id = payload.get("deposit_id")
+            fingerprint = "sha256:" + sha256(canonical_bytes(payload)).hexdigest()
+            if deposit_id in self._wallet_deposits:
+                raise PersistenceError("JOURNAL_DUPLICATE_WALLET_DEPOSIT")
+            self._wallet_deposits[deposit_id] = fingerprint
         elif entry.event_type == "economy.wallet.transfer.settled.v1":
             if self.wallet_transfer_validator is None:
                 raise PersistenceError("JOURNAL_WALLET_TRANSFER_VERIFIER_REQUIRED")
@@ -414,6 +423,11 @@ class TreasuryLedger:
                     or nonce <= self._wallet_nonces.get(sender, 0)):
                 raise PersistenceError("JOURNAL_WALLET_NONCE_INVALID")
             self._wallet_nonces[sender] = nonce
+            transaction_id = payload.get("transaction_id")
+            fingerprint = "sha256:" + sha256(canonical_bytes(payload)).hexdigest()
+            if transaction_id in self._wallet_transactions:
+                raise PersistenceError("JOURNAL_DUPLICATE_WALLET_TRANSACTION")
+            self._wallet_transactions[transaction_id] = fingerprint
         elif entry.event_type in {"treasury.reservation.created.v1", "treasury.autonomous.reservation.created.v1"}:
             amount = parse_atomic(payload["amount_atomic"], True)
             reservation_id = payload["reservation_id"]
@@ -520,11 +534,10 @@ class TreasuryLedger:
         consensus_event = bool(re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id))
         if not (local_event or consensus_event) or idempotency_key != payload["deposit_id"]:
             raise LedgerError("WALLET_DEPOSIT_EVENT_BINDING_INVALID")
-        prior_deposit = next((entry for entry in self._journal
-                              if entry.event_type == "economy.wallet.deposit.settled.v1"
-                              and entry.payload.get("deposit_id") == payload["deposit_id"]), None)
+        deposit_fingerprint = "sha256:" + sha256(canonical_bytes(payload)).hexdigest()
+        prior_deposit = self._wallet_deposits.get(payload["deposit_id"])
         if prior_deposit is not None:
-            if prior_deposit.payload == payload:
+            if prior_deposit == deposit_fingerprint:
                 return False
             raise LedgerError("WALLET_DEPOSIT_ID_CONFLICT")
         if self.wallet_deposit_validator is None:
@@ -535,11 +548,14 @@ class TreasuryLedger:
             raise LedgerError("WALLET_DEPOSIT_PROOF_INVALID") from exc
         if accepted is not True:
             raise LedgerError("WALLET_DEPOSIT_PROOF_INVALID")
-        return self._commit(event_id, "economy.wallet.deposit.settled.v1", "wallet-deposit",
-                            idempotency_key, payload, [
+        committed = self._commit(event_id, "economy.wallet.deposit.settled.v1", "wallet-deposit",
+                                 idempotency_key, payload, [
             Posting(wallet_account_id(payload["wallet_id"]), "DEBIT", payload["amount_atomic"]),
             Posting("NETWORK_SETTLEMENT_CLEARING", "CREDIT", payload["amount_atomic"]),
         ])
+        if committed:
+            self._wallet_deposits[payload["deposit_id"]] = deposit_fingerprint
+        return committed
 
     @_synchronized
     def _settle_wallet_transfer(self, payload, event_id, idempotency_key):
@@ -581,11 +597,10 @@ class TreasuryLedger:
                 or idempotency_key != payload["transaction_id"]):
             raise LedgerError("WALLET_TRANSFER_EVENT_BINDING_INVALID")
         # Exact retries are left to the journal's idempotency fingerprint.
-        prior_transaction = next((entry for entry in self._journal
-                                  if entry.event_type == "economy.wallet.transfer.settled.v1"
-                                  and entry.payload.get("transaction_id") == payload["transaction_id"]), None)
+        transaction_fingerprint = "sha256:" + sha256(canonical_bytes(payload)).hexdigest()
+        prior_transaction = self._wallet_transactions.get(payload["transaction_id"])
         if prior_transaction is not None:
-            if prior_transaction.payload == payload:
+            if prior_transaction == transaction_fingerprint:
                 return False
             raise LedgerError("WALLET_TRANSACTION_ID_CONFLICT")
         if event_id not in self._event_ids:
@@ -614,6 +629,7 @@ class TreasuryLedger:
                                  idempotency_key, payload, postings)
         if committed:
             self._wallet_nonces[payload["sender_wallet"]] = payload["nonce"]
+            self._wallet_transactions[payload["transaction_id"]] = transaction_fingerprint
         return committed
 
     @_synchronized
