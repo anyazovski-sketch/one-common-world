@@ -165,7 +165,7 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
     """Restore derived state after certificate and journal-anchor verification."""
     state = document["state"]
     required = {"balances", "reservations", "payments", "idempotency", "event_ids", "consensus_positions"}
-    optional = {"wallet_nonces", "wallet_transactions", "wallet_deposits"}
+    optional = {"wallet_nonces", "wallet_transactions", "wallet_deposits", "reward_claims"}
     if not required.issubset(state) or not (set(state) - required).issubset(optional):
         raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
     try:
@@ -233,6 +233,14 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
                     or not value.startswith("sha256:") or len(value) != 71
                     for key, value in mapping.items()):
                 raise SnapshotError("SNAPSHOT_WALLET_IDEMPOTENCY_STATE_INVALID")
+        reward_claims = state.get("reward_claims", {})
+        if not isinstance(reward_claims, dict) or any(
+                not isinstance(key, str) or len(key) != 64
+                or any(char not in "0123456789abcdef" for char in key)
+                or not isinstance(value, str) or not value.startswith("sha256:")
+                or len(value) != 71
+                for key, value in reward_claims.items()):
+            raise SnapshotError("SNAPSHOT_REWARD_CLAIMS_INVALID")
         if not isinstance(state["reservations"], dict) or not isinstance(state["payments"], dict):
             raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
         ledger._balances = parsed_balances
@@ -243,6 +251,7 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
         ledger._wallet_nonces = dict(wallet_nonces)
         ledger._wallet_transactions = dict(wallet_transactions)
         ledger._wallet_deposits = dict(wallet_deposits)
+        ledger._reward_claims = dict(reward_claims)
         ledger._consensus_positions = dict(consensus_positions)
         ledger._sequence_base = document["sequence"]
         ledger._base_hash = document["last_hash"]
