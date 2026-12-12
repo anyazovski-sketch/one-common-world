@@ -39,21 +39,27 @@ The asynchronous transport is implemented in `src/ocw_node/p2p.py`:
 - Ed25519-signed envelopes identify each node and authenticate every message.
 - Peer keys must be explicitly pinned by the operator; discovery never silently establishes trust.
 - Durable per-sender message IDs prevent transport replay after restart.
-- Supported messages: ping, identity.publish, identity.get, recovery.request, and recovery.approval.
-- Registry and Guardian operations are delegated to the existing ONE ID components.
+- Supported messages: ping, identity.publish, identity.get, recovery.request, recovery.approval, consensus.message, and consensus.propose.
+- When a BFT engine is configured, direct `identity.publish` is disabled to prevent bypassing consensus.
+- Consensus messages are broadcast to explicitly configured validator peers and remain protected by both P2P envelope signatures and BFT validator signatures.
 
-The reference accepts separate server-side and client-side TLS contexts. Without TLS it is suitable only for local tests/development. P2P transport is not consensus: the SQLite Registry remains a single-node adapter. Production deployment still needs TLS provisioning, peer enrollment/discovery, replication anti-entropy, consensus/finality, fork resolution, rate limiting, and independent review.
+The reference accepts separate server-side and client-side TLS contexts. Without TLS it is suitable only for local tests/development. Configure `P2PNode(..., consensus_engine=engine, consensus_peers={peer_id: (host, port)})` on validator nodes. The peer map must contain authenticated validator peers; it is not discovered automatically.
 
 See `../protocol/one-id/OCW-0.1-P2P-NETWORK-LAYER.md`.
 
 
-## ONE ID Distributed Consensus foundation
+## ONE ID BFT state machine and P2P integration
 
-The initial BFT consensus primitives are in `src/ocw_node/consensus.py`:
+The BFT state machine is implemented in `src/ocw_node/bft.py` on top of the vote primitives in `consensus.py`:
 
-- Validator sets enforce the configured `N >= 3f + 1` bound and derive a `2f + 1` quorum.
-- Ed25519 PREPARE/COMMIT votes are bound to epoch, height, round, phase, and value hash.
-- Quorum certificates reject duplicate signers, mixed statements, stale epochs, and insufficient votes.
-- `PersistentVoteStore` durably prevents a validator from signing conflicting values for the same round and phase.
+- Signed PROPOSE, PREPARE, COMMIT, VIEW_CHANGE, and NEW_VIEW messages.
+- Deterministic round-robin leader selection within a fixed validator epoch.
+- PREPARE and COMMIT certificates require `2f + 1` distinct Ed25519 validator votes.
+- A prepared lock includes the value and its PREPARE quorum proof. A new leader must collect `2f + 1` VIEW_CHANGE messages and carry forward the highest prepared value.
+- Vote locks, received messages, view, prepared state, and committed state are persisted in SQLite.
+- COMMIT messages may arrive before the local PREPARE quorum; they are retained and evaluated once the local prepared lock is established.
+- The optional `commit_handler(height, value, digest)` callback runs only after a COMMIT quorum has been verified.
 
-This is a consensus foundation, not a complete BFT engine: safe view changes, cross-round locks, proposal networking, commit finality, checkpoint/recovery, and P2P integration remain future work. See `../protocol/one-id/OCW-0.1-DISTRIBUTED-CONSENSUS.md`.
+P2P integration uses `consensus.propose` to submit a value to the current leader and `consensus.message` to relay signed BFT messages. The configured `consensus_peers` map controls message fan-out. Direct `identity.publish` is rejected whenever a BFT engine is configured, so a caller cannot silently bypass consensus.
+
+This remains a reference implementation, not a production-ready public-chain consensus service. The command validator and commit handler must deterministically validate and apply ONE ID state transitions; callbacks must be idempotent. It still needs independent protocol review, crash/rollback hardening, timeout scheduling, retransmission and anti-entropy, checkpoint/snapshot transfer, multi-process partition testing, and production key custody. Membership remains permissioned per epoch and is not Sybil-resistant open validator admission. See `../protocol/one-id/OCW-0.1-DISTRIBUTED-CONSENSUS.md`.
