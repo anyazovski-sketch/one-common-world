@@ -655,7 +655,8 @@ class P2PNode:
         if self.consensus_peers is None or self.epoch_store is None:
             raise P2PError("validator peer addresses and trusted epoch history are required")
         try:
-            active_set = self.epoch_store.latest_set
+            latest_epoch = self.epoch_store.latest_set.epoch
+            active_set = self._verified_validator_set_for_epoch(latest_epoch)
             candidates = []
             for validator_id, address in self.consensus_peers.items():
                 public_key = active_set.validators.get(validator_id)
