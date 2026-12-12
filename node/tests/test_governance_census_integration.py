@@ -76,7 +76,7 @@ def test_census_is_mandatory_when_configured_and_human_ai_vote_equally(tmp_path)
         human["one_id"], human_key, "general", "Equal vote", "One ONE ID, one vote.",
         {"resolution": "adopt"}, now=1)
 
-    with pytest.raises(GovernanceError, match="Census is required"):
+    with pytest.raises(GovernanceError, match="quorum-certified Constitutional Identity Census is required"):
         governance.start_voting(proposal["proposal_id"], [human["one_id"], agent["one_id"]], now=2)
 
     governance.start_voting(
