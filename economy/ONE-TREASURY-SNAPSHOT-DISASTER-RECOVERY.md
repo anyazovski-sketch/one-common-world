@@ -131,3 +131,58 @@ It does not yet implement validator BFT certificate production, replicated
 journal storage, multi-process file locking, anti-rollback hardware anchors,
 encrypted off-site backups, automatic peer repair, or a full multi-node
 disaster-recovery orchestrator. These remain production requirements.
+
+
+## 9. Snapshot-Based Fast Recovery and Journal Compaction
+
+The reference implementation now supports a compacted local journal containing
+only events strictly after a certified snapshot. The snapshot sequence and
+last-event hash become the journal base. On restart, the loader restores the
+snapshot's complete derived state and verifies/replays the suffix beginning at
+`sequence + 1`; the first suffix record must point to the snapshot's exact
+`last_hash`. A compacted suffix without its trusted snapshot is rejected.
+Legacy full journals remain readable with a snapshot after their complete
+prefix is hash-verified.
+
+The recovery primitive
+`ocw_node.treasury_fast_recovery.recover_treasury_from_snapshot(...)` requires:
+
+1. A strict snapshot document whose state hash and snapshot hash are valid.
+2. A BFT commit certificate for the exact
+   `treasury.snapshot.checkpoint` command, binding ledger ID, sequence,
+   journal last hash, state hash and snapshot hash.
+3. Historical ValidatorSets for the checkpoint epoch and every suffix epoch.
+4. A complete contiguous BFT certificate suffix beginning immediately after
+   the snapshot checkpoint. All certificates are verified; Treasury events
+   are replayed, while unrelated BFT commands advance the certified position.
+5. An external rollback-anchor approval for the final suffix tip (or the
+   snapshot checkpoint when the suffix is empty).
+
+The recovery writes a staged compacted suffix and snapshot, preserves the
+previous journal and any previous snapshot as no-overwrite evidence files,
+publishes the new files with fsync-backed atomic renames, and reopens the
+published Ledger through the normal snapshot loader. A failed verification
+does not publish the staged state.
+
+The P2P integration adds bounded chunk transfer through
+`treasury.snapshot.get` (up to 512 KiB per chunk and 256 MiB per snapshot)
+and `P2PNode.recover_treasury_from_snapshot_network(...)`. The requester
+requires at least two distinct pinned peers to provide the same snapshot
+commitment and the same complete certified suffix. Each BFT certificate is
+still checked against the locally trusted ValidatorSet; peer agreement does
+not replace quorum signature verification. The local continuous integrity
+monitor must perform a successful post-recovery audit before quarantine clears.
+
+The snapshot's pre-checkpoint journal prefix is not downloaded or re-executed
+by the recovering node. Its trust is carried by the BFT checkpoint certificate:
+certifying validators must independently validate the complete prefix and
+snapshot state before voting. A deployment that cannot establish this
+validator-side validation and a real rollback-resistant anchor MUST use full
+history recovery instead.
+
+Snapshot and journal publication are separate filesystem renames, not one
+cross-file atomic transaction. The original journal/snapshot evidence is
+preserved, and an interrupted publication remains fail-closed on restart.
+Multi-process writer exclusion, automatic snapshot scheduling, remote
+object-store transfer, HSM/KMS integration and a production rollback-anchor
+service remain deployment requirements.
