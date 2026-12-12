@@ -61,6 +61,12 @@ class FakeNode:
         self.rules_engine = FakeRules()
         self.validator_retired = False
         self.bootstrap_ready = True
+        self.certificate_store = type("Certificates", (), {"next_missing_height": lambda self: 7})()
+        self.submitted = []
+
+    async def submit_governance_lifecycle_transition(self, command, height):
+        self.submitted.append((command, height))
+        return {"submitted": True}
 
 
 def test_lifecycle_submits_deterministic_transitions_for_bft_finality(tmp_path):
