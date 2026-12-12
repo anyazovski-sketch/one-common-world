@@ -78,6 +78,7 @@ class FakeNode:
         self.members = ValidatorSet(0, {"v0": private.public_key()}, 0)
         self.epoch_store = FakeEpochStore(self.members)
         self.registry = object()
+        self.state_db = str(tmp_path / "observer-node.sqlite")
         self.rules_engine = FakeRules()
         self.census = FakeCensus(self.rules_engine)
         self.governance_store = FakeGovernance(self.registry, self.rules_engine, self.census)
@@ -173,3 +174,21 @@ def test_unified_bootstrap_failure_keeps_node_quarantined(tmp_path, monkeypatch)
     assert node.bootstrap_required is True
     assert node.bootstrap_ready is False
     assert node.bootstrap_stage == "quarantined"
+
+
+
+def test_unified_bootstrap_defaults_to_non_validator_observer(tmp_path, monkeypatch):
+    node = FakeNode(tmp_path)
+    monkeypatch.setattr(bootstrap_module, "export_snapshot",
+                        lambda registry, epoch, height: {"state_root": "b" * 64})
+    monkeypatch.setattr(bootstrap_module, "_validate_snapshot_contents", lambda snapshot: None)
+
+    bootstrap = UnifiedNodeBootstrap(
+        node, "peer", "127.0.0.1", 9000, 0, 7,
+        expected_genesis_validator_set_hash=validator_set_hash(node.members),
+    )
+    report = asyncio.run(bootstrap.run())
+
+    assert report.status == "admitted"
+    assert report.node_role == "observer"
+    assert node.consensus_engine.is_validator is False
