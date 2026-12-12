@@ -146,8 +146,29 @@ class GovernanceLifecycleScheduler:
             if self.policy_verifier(dict(bundle["proposal"]), dict(policy)) is not True:
                 raise GovernanceLifecycleError("discussion policy proof is not approved/valid")
             if self.governance_store.census_manager is not None:
-                self.governance_store.census_manager.verify_certificate(
-                    policy.get("census_certificate"), policy.get("checkpoint_certificate"))
+                manager = self.governance_store.census_manager
+                census_certificate = policy.get("census_certificate")
+                checkpoint_certificate = policy.get("checkpoint_certificate")
+                manager.verify_certificate(census_certificate, checkpoint_certificate)
+                statement = census_certificate["statement"]
+                self.node.rules_engine.verify_checkpoint_ruleset(
+                    statement["epoch"], statement["height"], statement["ruleset_hash"])
+                if statement["ruleset_hash"] != self.node.rules_engine.active_hash:
+                    raise GovernanceLifecycleError("Census uses stale constitutional rules")
+                active = self.node.rules_engine.get_by_hash(
+                    statement["ruleset_hash"])["rules"]["governance"]
+                if (self.governance_store.quorum_numerator, self.governance_store.quorum_denominator) != (
+                    active["quorum"]["numerator"], active["quorum"]["denominator"]):
+                    raise GovernanceLifecycleError("Governance quorum differs from certified rules")
+                if (self.governance_store.approval_numerator, self.governance_store.approval_denominator) != (
+                    active["approval"]["numerator"], active["approval"]["denominator"]):
+                    raise GovernanceLifecycleError("Governance approval threshold differs from certified rules")
+                entries = manager.entries_for(statement["census_id"])
+                if len(entries) != statement["entry_count"]:
+                    raise GovernanceLifecycleError("certified Census roster size mismatch")
+                from .constitutional_census import census_root
+                if census_root(entries) != statement["census_root"]:
+                    raise GovernanceLifecycleError("certified Census roster root mismatch")
             elif not self.governance_store.allow_legacy_electorate:
                 raise GovernanceLifecycleError("certified Census is required for governance transition")
             return True
