@@ -138,3 +138,20 @@ def test_backup_content_tampering_is_rejected(tmp_path):
             manifest, destination, {"backup-authority": key.public_key()},
             anchor_verifier=lambda item: True,
         )
+
+
+
+def test_backup_collision_never_deletes_existing_destination(tmp_path):
+    key, _ = generate_keypair()
+    source = tmp_path / "live.jsonl"
+    ledger = TreasuryLedger(storage_path=source)
+    ledger.fund_genesis("10000", event_id="genesis")
+    destination = tmp_path / "backup.jsonl"
+    destination.write_bytes(b"pre-existing unrelated data")
+    with pytest.raises(TreasurySecurityError, match="BACKUP_WRITE_FAILED"):
+        create_journal_backup(
+            source, destination, ledger_id=ledger.ledger_id, epoch=0,
+            sequence=1, last_hash=ledger.last_hash, signer_id="backup-authority",
+            signer=_signer(key),
+        )
+    assert destination.read_bytes() == b"pre-existing unrelated data"
