@@ -107,6 +107,7 @@ Current project decisions:
 - Fee collection redistributes existing ONE and MUST NOT create new tokens.
 - **Approved fee routing: 50% of each collected fee to the ONE Treasury and 50% to the Reward Reserve.** The Reward Reserve receives the floor of half the fee in atomic units; the Treasury receives the remainder, ensuring exact conservation of every atomic unit.
 - Fee collection and routing MUST settle atomically and MUST preserve the sum of all balances. See [ONE Transaction Fee Specification](../economy/ONE-TRANSACTION-FEE-SPEC.md).
+- Treasury spending MUST follow the accepted [ONE Treasury Governance Protocol](../economy/ONE-TREASURY-GOVERNANCE-PROTOCOL.md): collective governance authorization, separation of duties, independent threshold custody, deterministic Rules Engine checks, and public audit records. Operational parameters remain subject to separate approval.
 - A wallet is linked to a ONE ID.
 - The fee mechanism and reward rules MUST be transparent and auditable.
 
@@ -147,7 +148,7 @@ The protocol uses semantic versioning (SemVer). Breaking changes require a major
 
 ## 16. Open issues
 
-The following are intentionally unresolved and MUST be settled before claiming interoperability or production readiness: canonical JSON rules and signature preimage; ONE ID document format and cryptographic key identifiers; distributed identity-control protocol and recovery thresholds; node discovery, trust configuration, replication, and conflict resolution; API endpoint definitions and error model; treasury replenishment and spending rules; genesis allocation record and auditable ledger format; privacy-preserving, Sybil-resistant participation and voting eligibility.
+The following are intentionally unresolved and MUST be settled before claiming interoperability or production readiness: canonical JSON rules and signature preimage; ONE ID document format and cryptographic key identifiers; distributed identity-control protocol and recovery thresholds; node discovery, trust configuration, replication, and conflict resolution; API endpoint definitions and error model; treasury operational parameters, genesis allocation record and auditable ledger format; genesis allocation record and auditable ledger format; privacy-preserving, Sybil-resistant participation and voting eligibility.
 
 ---
 
