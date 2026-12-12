@@ -495,6 +495,8 @@ class TreasuryLedger:
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["policy_digest"])
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["evidence_digest"])):
             raise LedgerError("AUTONOMOUS_ALLOCATION_SCHEMA_INVALID")
+        if not re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id):
+            raise LedgerError("AUTONOMOUS_ALLOCATION_REQUIRES_BFT_FINALITY")
         amount = parse_atomic(payload["amount_atomic"], True)
         if self.allocation_authorization_validator is None:
             raise LedgerError("ALLOCATION_AUTHORIZATION_VERIFIER_REQUIRED")
@@ -534,10 +536,9 @@ class TreasuryLedger:
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["proof_digest"]):
             raise LedgerError("WALLET_DEPOSIT_SCHEMA_INVALID")
         parse_atomic(payload["amount_atomic"], True)
-        local_event = event_id == "wallet-deposit:" + payload["deposit_id"]
-        consensus_event = bool(re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id))
-        if not (local_event or consensus_event) or idempotency_key != payload["deposit_id"]:
-            raise LedgerError("WALLET_DEPOSIT_EVENT_BINDING_INVALID")
+        if (not re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id)
+                or idempotency_key != payload["deposit_id"]):
+            raise LedgerError("WALLET_DEPOSIT_REQUIRES_BFT_FINALITY")
         deposit_fingerprint = "sha256:" + sha256(canonical_bytes(payload)).hexdigest()
         prior_deposit = self._wallet_deposits.get(payload["deposit_id"])
         if prior_deposit is not None:
@@ -595,11 +596,9 @@ class TreasuryLedger:
                 or treasury_share + reward_share != total_fee
                 or payload["fee_parameter_version"] != "ONE-FEE-0.1.2"):
             raise LedgerError("WALLET_FEE_PARAMETERS_INVALID")
-        local_event = event_id == "wallet-transfer:" + payload["transaction_id"]
-        consensus_event = bool(re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id))
-        if (not (local_event or consensus_event)
+        if (not re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id)
                 or idempotency_key != payload["transaction_id"]):
-            raise LedgerError("WALLET_TRANSFER_EVENT_BINDING_INVALID")
+            raise LedgerError("WALLET_TRANSFER_REQUIRES_BFT_FINALITY")
         # Exact retries are left to the journal's idempotency fingerprint.
         transaction_fingerprint = "sha256:" + sha256(canonical_bytes(payload)).hexdigest()
         prior_transaction = self._wallet_transactions.get(payload["transaction_id"])
