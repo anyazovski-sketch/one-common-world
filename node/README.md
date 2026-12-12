@@ -466,6 +466,10 @@ Configure a joining node with:
   Registry/Rules Engine objects;
 - an `EpochTransitionStore` rooted in the pinned genesis ValidatorSet.
 
+The P2P node itself must be constructed with `require_bootstrap=True` and
+TLS client/server contexts. The coordinator's `require_tls` option defaults
+to true; disabling it is only suitable for isolated tests.
+
 The Census manager may initially have no checkpoint manager; the coordinator
 attaches the newly created historical-epoch-aware checkpoint manager after it
 creates a fresh BFT engine for the checkpoint epoch.
