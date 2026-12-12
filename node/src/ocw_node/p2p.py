@@ -36,7 +36,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get"}
 
 
 class P2PError(ValueError):
@@ -158,7 +158,8 @@ class P2PNode:
                  consensus_engine=None, consensus_peers: Mapping[str, tuple[str, int]] | None = None,
                  epoch_store=None, governance_store: GovernanceStore | None = None,
                  rules_engine=None, allow_legacy_rules: bool = False,
-                 require_bootstrap: bool = False, state_attestation_provider=None):
+                 require_bootstrap: bool = False, state_attestation_provider=None,
+                 independence_evidence_provider=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -177,6 +178,9 @@ class P2PNode:
         if state_attestation_provider is not None and not callable(state_attestation_provider):
             raise P2PError("state_attestation_provider must be callable")
         self.state_attestation_provider = state_attestation_provider
+        if independence_evidence_provider is not None and not callable(independence_evidence_provider):
+            raise P2PError("independence_evidence_provider must be callable")
+        self.independence_evidence_provider = independence_evidence_provider
         if (self.consensus_engine is not None and governance_store is not None
                 and self.rules_engine is None and not allow_legacy_rules):
             raise P2PError("BFT governance nodes require the Constitutional Rules Engine")
@@ -428,6 +432,27 @@ class P2PNode:
             if not isinstance(result, Mapping):
                 raise P2PError("state attestation provider returned a non-object")
             return {"attestation": dict(result)}
+        if message_type == "validator.independence.get":
+            self._require_bootstrap_ready()
+            if self.independence_evidence_provider is None:
+                raise P2PError("validator independence evidence provider is not configured")
+            epoch, height = payload.get("epoch"), payload.get("height")
+            validator_ids = payload.get("validator_ids")
+            if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0
+                    or isinstance(height, bool) or not isinstance(height, int) or height < 0
+                    or not isinstance(validator_ids, list) or not validator_ids
+                    or len(validator_ids) > 256
+                    or any(not isinstance(item, str) or not item for item in validator_ids)
+                    or len(set(validator_ids)) != len(validator_ids)):
+                raise P2PError("validator.independence.get requires valid coordinates and distinct validator IDs")
+            result = self.independence_evidence_provider(epoch, height, validator_ids)
+            if hasattr(result, "__await__"):
+                result = await result
+            if (not isinstance(result, Mapping) or set(result) != {"profiles", "signals"}
+                    or not isinstance(result["profiles"], Mapping)
+                    or not isinstance(result["signals"], list)):
+                raise P2PError("independence evidence provider returned an invalid bundle")
+            return {"independence_evidence": dict(result)}
         if message_type == "identity.get":
             one_id = payload.get("one_id")
             if not isinstance(one_id, str):
