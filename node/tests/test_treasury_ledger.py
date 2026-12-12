@@ -297,3 +297,105 @@ def test_failed_persistence_does_not_mutate_in_memory_balances(tmp_path):
         ledger.fund_genesis("500", event_id="disk-failure")
     assert ledger.available_atomic == 0
     assert ledger.journal == ()
+
+
+def test_snapshot_recovers_checkpoint_and_replays_only_journal_suffix(tmp_path):
+    journal_path = tmp_path / "treasury.jsonl"
+    snapshot_path = tmp_path / "treasury.snapshot.json"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("10000", event_id="snapshot-genesis")
+    ledger.reserve(
+        reservation_id="snapshot-res", award_id="snapshot-award",
+        beneficiary_one_id="oneid-snapshot", destination_wallet="wallet-snapshot",
+        amount_atomic="6000", event_id="snapshot-reserve",
+        idempotency_key="snapshot-reserve-key",
+    )
+    certificate = {"epoch": 7, "height": 42, "quorum_certificate": "test-certificate"}
+    report = ledger.create_snapshot(snapshot_path, certificate)
+    assert report["sequence"] == 2
+
+    ledger.authorize_payment(
+        "snapshot-pay", "snapshot-res", "2000", "wallet-snapshot", "snapshot-auth"
+    )
+    ledger.settle_payment(
+        "snapshot-pay", "2000", "wallet-snapshot", "snapshot-settle",
+        "snapshot-settle-key", "snapshot-chain-tx",
+    )
+    ledger.release(
+        "snapshot-res", "4000", "completed", "snapshot-release",
+        "snapshot-release-key",
+    )
+
+    recovered = TreasuryLedger(
+        storage_path=journal_path,
+        snapshot_path=snapshot_path,
+        snapshot_verifier=lambda digest, cert: digest == report["snapshot_hash"]
+        and cert == certificate,
+    )
+    assert recovered.available_atomic == 8000
+    assert recovered.reserved_atomic == 0
+    assert recovered.balance("TREASURY_SETTLEMENT_OUTFLOW") == 2000
+    assert recovered._sequence_base == 2
+    assert [entry.sequence for entry in recovered.journal] == [3, 4, 5]
+    assert recovered.verify_hash_chain()
+
+
+def test_snapshot_requires_quorum_certificate_verifier(tmp_path):
+    from ocw_node.treasury_snapshot import SnapshotError
+
+    journal_path = tmp_path / "treasury.jsonl"
+    snapshot_path = tmp_path / "treasury.snapshot.json"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("100", event_id="snapshot-no-verifier")
+    ledger.create_snapshot(snapshot_path, {"certificate": "opaque"})
+
+    with pytest.raises(SnapshotError, match="SNAPSHOT_QUORUM_VERIFIER_REQUIRED"):
+        TreasuryLedger(storage_path=journal_path, snapshot_path=snapshot_path)
+
+
+def test_snapshot_rejects_modified_snapshot_state(tmp_path):
+    import json
+    from ocw_node.treasury_snapshot import SnapshotError
+
+    journal_path = tmp_path / "treasury.jsonl"
+    snapshot_path = tmp_path / "treasury.snapshot.json"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("100", event_id="snapshot-tamper")
+    ledger.create_snapshot(snapshot_path, {"certificate": "opaque"})
+    document = json.loads(snapshot_path.read_text())
+    document["state"]["balances"]["TREASURY_AVAILABLE"] = "999"
+    snapshot_path.write_text(json.dumps(document))
+
+    with pytest.raises(SnapshotError, match="SNAPSHOT_STATE_HASH_MISMATCH"):
+        TreasuryLedger(storage_path=journal_path, snapshot_path=snapshot_path,
+                       snapshot_verifier=lambda digest, cert: True)
+
+
+def test_snapshot_rejects_certificate_for_another_snapshot(tmp_path):
+    from ocw_node.treasury_snapshot import SnapshotError
+
+    journal_path = tmp_path / "treasury.jsonl"
+    snapshot_path = tmp_path / "treasury.snapshot.json"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("100", event_id="snapshot-bad-cert")
+    ledger.create_snapshot(snapshot_path, {"certificate": "opaque"})
+
+    with pytest.raises(SnapshotError, match="SNAPSHOT_CERTIFICATE_REJECTED"):
+        TreasuryLedger(storage_path=journal_path, snapshot_path=snapshot_path,
+                       snapshot_verifier=lambda digest, cert: False)
+
+
+def test_snapshot_rejects_journal_prefix_anchor_mismatch(tmp_path):
+    from ocw_node.treasury_snapshot import SnapshotError
+
+    journal_path = tmp_path / "treasury.jsonl"
+    snapshot_path = tmp_path / "treasury.snapshot.json"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("100", event_id="snapshot-anchor")
+    ledger.create_snapshot(snapshot_path, {"certificate": "opaque"})
+    with journal_path.open("ab") as stream:
+        stream.write(b'not-json\\n')
+
+    with pytest.raises(PersistenceError):
+        TreasuryLedger(storage_path=journal_path, snapshot_path=snapshot_path,
+                       snapshot_verifier=lambda digest, cert: True)
