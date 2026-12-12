@@ -1,7 +1,7 @@
 # ONE Transaction Fee Specification
 
 **Document:** OCW-ONE-FEE-0.1  
-**Status:** Fee formula, numerical rates, and 50/50 routing accepted; production activation pending implementation and tests  
+**Status:** Accepted fee policy; reference transfer and fee-routing implementation present; production activation pending registry, deposit-proof and multi-node deployment validation  
 **Version:** 0.1.2
 
 ## 1. Purpose
@@ -108,4 +108,4 @@ Implementations MUST test positive fixed fee and rate; zero/minimum transfer edg
 
 ## 10. Implementation status
 
-The combined fee model, two-decimal atomic precision, fixed fee of 1 atomic unit (0.01 ONE), percentage rate of 50 basis points (0.5%), and 50/50 routing between the ONE Treasury and Reward Reserve are accepted project decisions. The fee-routing rounding rule assigns any indivisible atomic-unit remainder to the Treasury. Production activation remains pending implementation, conformance tests, and security review. This specification is not evidence that a production transaction engine is deployed.
+The combined fee model, two-decimal atomic precision, fixed fee of 1 atomic unit (0.01 ONE), percentage rate of 50 basis points (0.5%), and 50/50 routing between the ONE Treasury and Reward Reserve are accepted project decisions. The fee-routing rounding rule assigns any indivisible atomic-unit remainder to the Treasury. A Python reference transfer engine and atomic Treasury Ledger posting path now exist, including Ed25519 authorization, nonce replay protection, durable journal recovery, and a BFT event submission adapter. Production activation remains pending deployment of the trusted ONE ID wallet registry, validator-wide authorization configuration, external settlement/deposit proof service, wallet funding/genesis distribution policy, and independent security review. This specification is not evidence that a production wallet network is deployed.
