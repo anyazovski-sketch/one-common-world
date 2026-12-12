@@ -1,0 +1,333 @@
+"""Constitutional governance primitives for ONE COMMON WORLD.
+
+Human and AI participants are deliberately represented by the same ONE ID ballot:
+one verified ONE ID may cast one ballot per proposal. This SQLite implementation
+is a reference node-local store; P2P replication does not itself create consensus.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Mapping
+
+import rfc8785
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from .crypto import raw_public_key_bytes
+from .one_id import verify_one_id, _public_key_from_text
+
+ACTION_DOMAIN = b"OCW-GOVERNANCE-ACTION-V1\n"
+PROPOSAL_KINDS = {"validator_set", "constitution_amendment", "general"}
+STATES = {"discussion", "voting", "accepted", "rejected", "expired"}
+
+
+class GovernanceError(ValueError):
+    """Invalid governance action, identity, proposal, or vote."""
+
+
+def _b64e(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+def _signed_payload(record: Mapping[str, Any]) -> dict[str, Any]:
+    unsigned = dict(record)
+    unsigned.pop("signature", None)
+    return unsigned
+
+
+def _verify_identity(registry, one_id: str, public_key: Ed25519PublicKey) -> dict[str, Any]:
+    document = registry.get_current(one_id)
+    if not isinstance(document, Mapping):
+        raise GovernanceError("ONE ID is not present in the local verified registry")
+    try:
+        verify_one_id(document, expected_one_id=one_id)
+        controller = _public_key_from_text(document["controller"]["public_key"])
+    except Exception as exc:
+        raise GovernanceError("ONE ID document is invalid: " + str(exc)) from exc
+    if raw_public_key_bytes(controller) != raw_public_key_bytes(public_key):
+        raise GovernanceError("signing key is not the current ONE ID controller")
+    return dict(document)
+
+
+class GovernanceStore:
+    """Persistent proposals, discussion, equal ONE ID ballots and decision certificates.
+
+    Rules are explicit protocol parameters and must be loaded from the ratified
+    Constitution by the integrating application. Defaults are conservative but
+    are not a claim that the current OCW Constitution has already ratified them.
+    """
+    def __init__(self, database: str | Path, registry,
+                 quorum_numerator: int = 1, quorum_denominator: int = 2,
+                 approval_numerator: int = 1, approval_denominator: int = 2):
+        for n, d, label in ((quorum_numerator, quorum_denominator, "quorum"),
+                            (approval_numerator, approval_denominator, "approval")):
+            if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, d)) or d <= 0 or n < 0 or n > d:
+                raise GovernanceError("invalid " + label + " ratio")
+        if approval_numerator * 2 <= approval_denominator:
+            raise GovernanceError("approval threshold must be strictly greater than one half")
+        self.database = str(database)
+        self.registry = registry
+        self.quorum_numerator, self.quorum_denominator = quorum_numerator, quorum_denominator
+        self.approval_numerator, self.approval_denominator = approval_numerator, approval_denominator
+        with sqlite3.connect(self.database) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS governance_proposals (
+                proposal_id TEXT PRIMARY KEY, proposal_json BLOB NOT NULL,
+                state TEXT NOT NULL, created_at INTEGER NOT NULL, voting_started_at INTEGER,
+                closed_at INTEGER, decision_json BLOB)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS governance_comments (
+                comment_id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL,
+                comment_json BLOB NOT NULL, created_at INTEGER NOT NULL,
+                FOREIGN KEY(proposal_id) REFERENCES governance_proposals(proposal_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS governance_ballots (
+                proposal_id TEXT NOT NULL, one_id TEXT NOT NULL, ballot_json BLOB NOT NULL,
+                created_at INTEGER NOT NULL, PRIMARY KEY(proposal_id, one_id),
+                FOREIGN KEY(proposal_id) REFERENCES governance_proposals(proposal_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS governance_events (
+                event_id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL, event_type TEXT NOT NULL,
+                event_json BLOB NOT NULL, created_at INTEGER NOT NULL)""")
+
+    def _connect(self):
+        db = sqlite3.connect(self.database, timeout=30)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    def _sign(self, body: Mapping[str, Any], one_id: str, private_key: Ed25519PrivateKey) -> dict[str, Any]:
+        identity = _verify_identity(self.registry, one_id, private_key.public_key())
+        unsigned = {**dict(body), "signer_one_id": one_id,
+                    "signer_identity_revision": identity["revision"],
+                    "signer_public_key": identity["controller"]["public_key"]}
+        signature = private_key.sign(ACTION_DOMAIN + rfc8785.dumps(unsigned))
+        return {**unsigned, "signature": _b64e(signature)}
+
+    def _verify_action(self, action: Mapping[str, Any]) -> bool:
+        required = {"signer_one_id", "signer_identity_revision", "signer_public_key", "signature"}
+        if not isinstance(action, Mapping) or not required.issubset(action):
+            raise GovernanceError("malformed signed governance action")
+        identity = _verify_identity(self.registry, action["signer_one_id"],
+                                    _public_key_from_text(action["signer_public_key"]))
+        if identity["revision"] != action["signer_identity_revision"]:
+            raise GovernanceError("governance action uses a stale ONE ID controller revision")
+        unsigned = _signed_payload(action)
+        try:
+            _public_key_from_text(action["signer_public_key"]).verify(
+                base64.urlsafe_b64decode(action["signature"] + "=" * ((4-len(action["signature"])%4)%4)),
+                ACTION_DOMAIN + rfc8785.dumps(unsigned))
+        except (InvalidSignature, ValueError, TypeError) as exc:
+            raise GovernanceError("invalid governance action signature") from exc
+        return True
+
+    def create_proposal(self, one_id: str, private_key: Ed25519PrivateKey, kind: str,
+                        title: str, rationale: str, payload: Mapping[str, Any],
+                        now: int | None = None) -> dict[str, Any]:
+        if kind not in PROPOSAL_KINDS or not isinstance(title, str) or not title.strip() or len(title) > 200:
+            raise GovernanceError("invalid proposal kind or title")
+        if not isinstance(rationale, str) or not rationale.strip() or len(rationale) > 20000:
+            raise GovernanceError("proposal rationale must contain 1..20000 characters")
+        if not isinstance(payload, Mapping):
+            raise GovernanceError("proposal payload must be an object")
+        if kind == "validator_set":
+            required = {"new_validators", "fault_tolerance", "activation_height"}
+            if set(payload) != required or not isinstance(payload["new_validators"], list):
+                raise GovernanceError("validator_set payload must define new_validators, fault_tolerance and activation_height")
+            if not payload["new_validators"]:
+                raise GovernanceError("validator candidate set cannot be empty")
+        elif kind == "constitution_amendment":
+            if set(payload) != {"article_id", "current_text_hash", "proposed_text"}:
+                raise GovernanceError("constitution amendment requires article_id, current_text_hash and proposed_text")
+            if not all(isinstance(payload[k], str) and payload[k] for k in payload):
+                raise GovernanceError("constitution amendment fields must be non-empty strings")
+        created = int(time.time()) if now is None else now
+        if isinstance(created, bool) or not isinstance(created, int) or created < 0:
+            raise GovernanceError("invalid proposal timestamp")
+        proposal_id = str(uuid.uuid4())
+        body = {"protocol": "ocw-governance-proposal", "protocol_version": "0.1.0",
+                "proposal_id": proposal_id, "kind": kind, "title": title.strip(),
+                "rationale": rationale, "payload": dict(payload), "created_at": created}
+        proposal = self._sign(body, one_id, private_key)
+        with self._connect() as db:
+            db.execute("INSERT INTO governance_proposals VALUES(?,?, 'discussion', ?,NULL,NULL,NULL)",
+                       (proposal_id, rfc8785.dumps(proposal), created))
+            db.execute("INSERT INTO governance_events VALUES(?,?,?,?,?)",
+                       (str(uuid.uuid4()), proposal_id, "proposal", rfc8785.dumps(proposal), created))
+        return proposal
+
+    def add_comment(self, proposal_id: str, one_id: str, private_key: Ed25519PrivateKey,
+                    text: str, now: int | None = None) -> dict[str, Any]:
+        if not isinstance(text, str) or not text.strip() or len(text) > 10000:
+            raise GovernanceError("comment must contain 1..10000 characters")
+        with self._connect() as db:
+            row = db.execute("SELECT state FROM governance_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+            if row is None or row["state"] != "discussion":
+                raise GovernanceError("discussion is not open")
+        created = int(time.time()) if now is None else now
+        body = {"protocol": "ocw-governance-comment", "protocol_version": "0.1.0",
+                "comment_id": str(uuid.uuid4()), "proposal_id": proposal_id,
+                "text": text.strip(), "created_at": created}
+        comment = self._sign(body, one_id, private_key)
+        self._verify_action(comment)
+        with self._connect() as db:
+            db.execute("INSERT INTO governance_comments VALUES(?,?,?,?)",
+                       (comment["comment_id"], proposal_id, rfc8785.dumps(comment), created))
+            db.execute("INSERT INTO governance_events VALUES(?,?,?,?,?)",
+                       (str(uuid.uuid4()), proposal_id, "comment", rfc8785.dumps(comment), created))
+        return comment
+
+    def start_voting(self, proposal_id: str, now: int | None = None) -> bool:
+        started = int(time.time()) if now is None else now
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT state FROM governance_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+            if row is None or row["state"] != "discussion":
+                raise GovernanceError("proposal is not in discussion state")
+            db.execute("UPDATE governance_proposals SET state='voting', voting_started_at=? WHERE proposal_id=?",
+                       (started, proposal_id))
+            db.commit()
+        return True
+
+    def cast_vote(self, proposal_id: str, one_id: str, private_key: Ed25519PrivateKey,
+                  choice: str, now: int | None = None) -> dict[str, Any]:
+        if choice not in {"yes", "no", "abstain"}:
+            raise GovernanceError("vote must be yes, no, or abstain")
+        with self._connect() as db:
+            row = db.execute("SELECT state FROM governance_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+            if row is None or row["state"] != "voting":
+                raise GovernanceError("proposal is not accepting votes")
+        created = int(time.time()) if now is None else now
+        body = {"protocol": "ocw-governance-ballot", "protocol_version": "0.1.0",
+                "proposal_id": proposal_id, "choice": choice, "cast_at": created}
+        ballot = self._sign(body, one_id, private_key)
+        self._verify_action(ballot)
+        try:
+            with self._connect() as db:
+                db.execute("INSERT INTO governance_ballots VALUES(?,?,?,?)",
+                           (proposal_id, one_id, rfc8785.dumps(ballot), created))
+                db.execute("INSERT INTO governance_events VALUES(?,?,?,?,?)",
+                           (str(uuid.uuid4()), proposal_id, "ballot", rfc8785.dumps(ballot), created))
+        except sqlite3.IntegrityError as exc:
+            raise GovernanceError("this ONE ID has already voted in this proposal") from exc
+        return ballot
+
+    def close_voting(self, proposal_id: str, electorate_size: int, now: int | None = None) -> dict[str, Any]:
+        if isinstance(electorate_size, bool) or not isinstance(electorate_size, int) or electorate_size < 1:
+            raise GovernanceError("electorate_size must be a positive verified participant count")
+        closed = int(time.time()) if now is None else now
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT state,proposal_json FROM governance_proposals WHERE proposal_id=?",
+                             (proposal_id,)).fetchone()
+            if row is None or row["state"] != "voting":
+                raise GovernanceError("proposal is not in voting state")
+            ballots = [json.loads(x["ballot_json"]) for x in db.execute(
+                "SELECT ballot_json FROM governance_ballots WHERE proposal_id=? ORDER BY one_id", (proposal_id,))]
+            for ballot in ballots:
+                self._verify_action(ballot)
+            yes = sum(x["choice"] == "yes" for x in ballots)
+            no = sum(x["choice"] == "no" for x in ballots)
+            abstain = sum(x["choice"] == "abstain" for x in ballots)
+            cast = len(ballots)
+            quorum_met = cast * self.quorum_denominator >= electorate_size * self.quorum_numerator
+            approval_met = (yes + no > 0 and
+                            yes * self.approval_denominator > (yes + no) * self.approval_numerator)
+            state = "accepted" if quorum_met and approval_met else "rejected"
+            decision = {"protocol": "ocw-governance-decision", "protocol_version": "0.1.0",
+                        "proposal_id": proposal_id, "proposal_hash": _digest(json.loads(row["proposal_json"])),
+                        "electorate_size": electorate_size, "ballots_cast": cast,
+                        "yes": yes, "no": no, "abstain": abstain,
+                        "quorum_met": quorum_met, "approval_met": approval_met,
+                        "quorum_ratio": [self.quorum_numerator, self.quorum_denominator],
+                        "approval_ratio": [self.approval_numerator, self.approval_denominator],
+                        "state": state, "closed_at": closed}
+            db.execute("UPDATE governance_proposals SET state=?,closed_at=?,decision_json=? WHERE proposal_id=?",
+                       (state, closed, rfc8785.dumps(decision), proposal_id))
+            db.execute("INSERT INTO governance_events VALUES(?,?,?,?,?)",
+                       (str(uuid.uuid4()), proposal_id, "decision", rfc8785.dumps(decision), closed))
+            db.commit()
+        return decision
+
+    def get_proposal(self, proposal_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM governance_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+            if row is None:
+                return None
+            proposal = json.loads(row["proposal_json"])
+            comments = [json.loads(x["comment_json"]) for x in db.execute(
+                "SELECT comment_json FROM governance_comments WHERE proposal_id=? ORDER BY created_at,comment_id",
+                (proposal_id,))]
+            ballots = [json.loads(x["ballot_json"]) for x in db.execute(
+                "SELECT ballot_json FROM governance_ballots WHERE proposal_id=? ORDER BY one_id",
+                (proposal_id,))]
+            result = {"proposal": proposal, "state": row["state"], "comments": comments,
+                      "ballots": ballots}
+            if row["decision_json"] is not None:
+                result["decision"] = json.loads(row["decision_json"])
+            return result
+
+    def export_proposals(self, limit: int = 100) -> list[dict[str, Any]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise GovernanceError("limit must be between 1 and 100")
+        with self._connect() as db:
+            ids = [x["proposal_id"] for x in db.execute(
+                "SELECT proposal_id FROM governance_proposals ORDER BY created_at DESC LIMIT ?", (limit,))]
+        return [self.get_proposal(pid) for pid in ids]
+
+    def import_proposal_bundle(self, bundle: Mapping[str, Any]) -> bool:
+        if not isinstance(bundle, Mapping) or set(bundle) - {"proposal", "state", "comments", "ballots", "decision"}:
+            raise GovernanceError("malformed governance bundle")
+        proposal = bundle.get("proposal")
+        if not isinstance(proposal, Mapping) or proposal.get("protocol") != "ocw-governance-proposal":
+            raise GovernanceError("invalid governance proposal bundle")
+        self._verify_action(proposal)
+        if proposal.get("kind") not in PROPOSAL_KINDS:
+            raise GovernanceError("unknown proposal kind")
+        pid = proposal.get("proposal_id")
+        if not isinstance(pid, str):
+            raise GovernanceError("invalid proposal ID")
+        with self._connect() as db:
+            existing = db.execute("SELECT proposal_json FROM governance_proposals WHERE proposal_id=?", (pid,)).fetchone()
+            if existing and json.loads(existing["proposal_json"]) != dict(proposal):
+                raise GovernanceError("conflicting proposal ID")
+            if not existing:
+                db.execute("INSERT INTO governance_proposals VALUES(?,?,?, ?,NULL,NULL,NULL)",
+                           (pid, rfc8785.dumps(dict(proposal)), "discussion", proposal["created_at"]))
+        for comment in bundle.get("comments", []):
+            self._verify_action(comment)
+            if comment.get("proposal_id") != pid:
+                raise GovernanceError("comment references another proposal")
+            with self._connect() as db:
+                db.execute("INSERT OR IGNORE INTO governance_comments VALUES(?,?,?,?)",
+                           (comment["comment_id"], pid, rfc8785.dumps(comment), comment["created_at"]))
+        for ballot in bundle.get("ballots", []):
+            self._verify_action(ballot)
+            if ballot.get("proposal_id") != pid:
+                raise GovernanceError("ballot references another proposal")
+            with self._connect() as db:
+                row = db.execute("SELECT ballot_json FROM governance_ballots WHERE proposal_id=? AND one_id=?",
+                                 (pid, ballot["signer_one_id"])).fetchone()
+                if row and json.loads(row["ballot_json"]) != dict(ballot):
+                    raise GovernanceError("conflicting ballot for ONE ID")
+                db.execute("INSERT OR IGNORE INTO governance_ballots VALUES(?,?,?,?)",
+                           (pid, ballot["signer_one_id"], rfc8785.dumps(ballot), ballot["cast_at"]))
+        decision = bundle.get("decision")
+        if decision is not None:
+            if decision.get("proposal_id") != pid or decision.get("proposal_hash") != _digest(dict(proposal)):
+                raise GovernanceError("decision does not bind this proposal")
+            if decision.get("state") not in {"accepted", "rejected"}:
+                raise GovernanceError("invalid decision state")
+            with self._connect() as db:
+                current = db.execute("SELECT state FROM governance_proposals WHERE proposal_id=?", (pid,)).fetchone()
+                if current["state"] in {"accepted", "rejected"} and current["state"] != decision["state"]:
+                    raise GovernanceError("conflicting final governance decision")
+                db.execute("UPDATE governance_proposals SET state=?,closed_at=?,decision_json=? WHERE proposal_id=?",
+                           (decision["state"], decision["closed_at"], rfc8785.dumps(dict(decision)), pid))
+        return not bool(existing)
