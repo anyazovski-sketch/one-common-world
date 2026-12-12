@@ -1690,6 +1690,238 @@ class P2PNode:
                     raise P2PError("certified Treasury recovery failed: " + str(exc)) from exc
                 raise P2PError("Treasury recovery or post-recovery audit failed: " + str(exc)) from exc
 
+    async def recover_treasury_from_snapshot_network(
+        self, *, rollback_anchor_verifier, recovery_id: str,
+        min_sources: int = 2, limit: int = 100,
+    ) -> dict[str, Any]:
+        """Fast recovery from matching peer snapshots plus a quorum-certified BFT suffix."""
+        if (self.treasury_ledger is None or self.certificate_store is None
+                or self.treasury_snapshot_path is None):
+            raise P2PError("Treasury Ledger, BFT archive and local snapshot path are required")
+        if self.treasury_integrity_monitor is None:
+            raise P2PError("continuous Treasury integrity monitor is required for safe recovery")
+        if getattr(self.treasury_ledger, "_store", None) is None:
+            raise P2PError("durable Treasury journal storage is required")
+        if not callable(rollback_anchor_verifier):
+            raise P2PError("external rollback-anchor verifier is required")
+        if (isinstance(min_sources, bool) or not isinstance(min_sources, int)
+                or min_sources < 2 or isinstance(limit, bool)
+                or not isinstance(limit, int) or not 1 <= limit <= 100):
+            raise P2PError("recovery requires at least two sources and a page limit from 1 to 100")
+        if self.consensus_engine is None or self.treasury_integrity_monitor.healthy:
+            raise P2PError("BFT must be configured and Treasury must be quarantined")
+        async with self._treasury_recovery_lock:
+            self.treasury_integrity_monitor.invalidate("TREASURY_SNAPSHOT_FAST_RECOVERY_IN_PROGRESS")
+            active_epoch = self.consensus_engine.members.epoch
+            active_set = self._verified_validator_set_for_epoch(active_epoch) if self.epoch_store is not None else self.consensus_engine.members
+            sources = []
+            for validator_id, address in self.consensus_peers.items():
+                public_key = active_set.validators.get(validator_id)
+                if (public_key is None or not isinstance(address, (tuple, list)) or len(address) != 2):
+                    continue
+                peer_id = node_id_for_key(public_key)
+                if (peer_id == self.node_id or peer_id not in self.trusted_peers
+                        or raw_public_key_bytes(self.trusted_peers[peer_id]) != raw_public_key_bytes(public_key)):
+                    continue
+                sources.append((peer_id, address[0], address[1]))
+            if len({item[0] for item in sources}) < min_sources:
+                raise P2PError("insufficient distinct pinned peers for snapshot fast recovery")
+
+            async def fetch_snapshot(peer_id, host, port):
+                offset, expected_size, expected_digest = 0, None, None
+                chunks = []
+                while True:
+                    response = await self.request(
+                        peer_id, host, port, "treasury.snapshot.get",
+                        {"offset": offset, "chunk_size": 512 * 1024}, timeout=30)
+                    if not isinstance(response, Mapping):
+                        raise P2PError("peer returned malformed snapshot chunk")
+                    if expected_size is None:
+                        expected_size, expected_digest = response.get("total_size"), response.get("sha256")
+                        if (isinstance(expected_size, bool) or not isinstance(expected_size, int)
+                                or not 1 <= expected_size <= 256 * 1024 * 1024
+                                or not isinstance(expected_digest, str) or len(expected_digest) != 64):
+                            raise P2PError("peer returned invalid snapshot metadata")
+                    if (response.get("offset") != offset
+                            or response.get("total_size") != expected_size
+                            or response.get("sha256") != expected_digest):
+                        raise P2PError("peer changed snapshot transfer metadata")
+                    data = _b64d(response.get("data"))
+                    if not data and expected_size:
+                        raise P2PError("peer returned an empty snapshot chunk")
+                    chunks.append(data)
+                    offset += len(data)
+                    if offset > expected_size:
+                        raise P2PError("snapshot transfer exceeded advertised size")
+                    if response.get("eof") is True:
+                        break
+                    if offset >= expected_size:
+                        raise P2PError("peer omitted snapshot end marker")
+                raw = b"".join(chunks)
+                if len(raw) != expected_size or hashlib.sha256(raw).hexdigest() != expected_digest:
+                    raise P2PError("snapshot transfer digest or size mismatch")
+                try:
+                    document = strict_json_loads(raw)
+                except Exception as exc:
+                    raise P2PError("snapshot JSON is malformed") from exc
+                if not isinstance(document, Mapping):
+                    raise P2PError("snapshot document is not an object")
+                return dict(document)
+
+            snapshot_candidates, source_errors = [], {}
+            for peer_id, host, port in sources:
+                try:
+                    document = await fetch_snapshot(peer_id, host, port)
+                    from .treasury_snapshot import _digest
+                    checkpoint = document.get("certificate")
+                    snapshot_hash = document.get("snapshot_hash")
+                    epoch = checkpoint.get("epoch") if isinstance(checkpoint, Mapping) else None
+                    if type(epoch) is not int or epoch < 0 or epoch > active_epoch:
+                        raise P2PError("snapshot checkpoint epoch is outside trusted validator history")
+                    members = self.consensus_engine.members if self.epoch_store is None and epoch == active_epoch else self._verified_validator_set_for_epoch(epoch)
+                    verify_commit_certificate_for_members(checkpoint, members)
+                    if (document.get("ledger_id") != self.treasury_ledger.ledger_id
+                            or document.get("state_hash") != _digest(document.get("state"))
+                            or document.get("snapshot_hash") != _digest({
+                                key: document[key] for key in
+                                ("format", "ledger_id", "sequence", "last_hash", "state", "state_hash")
+                            })):
+                        raise P2PError("snapshot content hash or Ledger binding is invalid")
+                    command = checkpoint.get("value")
+                    expected = {
+                        "operation": "treasury.snapshot.checkpoint",
+                        "ledger_id": document["ledger_id"],
+                        "sequence": document["sequence"],
+                        "last_hash": document["last_hash"],
+                        "state_hash": document["state_hash"],
+                        "snapshot_hash": snapshot_hash,
+                    }
+                    if command != expected:
+                        raise P2PError("snapshot BFT checkpoint does not bind the exact snapshot")
+                    snapshot_candidates.append((peer_id, document))
+                except Exception as exc:
+                    source_errors[peer_id] = type(exc).__name__ + ": " + str(exc)[:200]
+
+            snapshot_groups = {}
+            for peer_id, document in snapshot_candidates:
+                cert = document["certificate"]
+                key = (document["snapshot_hash"], cert["epoch"], cert["height"], cert["value_hash"])
+                snapshot_groups.setdefault(key, []).append((peer_id, document))
+            selected_snapshot_group = max(snapshot_groups.values(), key=len, default=[])
+            if len(selected_snapshot_group) < min_sources:
+                raise P2PError("no matching quorum-certified snapshot from enough pinned peers")
+            snapshot_document = selected_snapshot_group[0][1]
+            checkpoint = snapshot_document["certificate"]
+            checkpoint_epoch, checkpoint_height = checkpoint["epoch"], checkpoint["height"]
+
+            epochs = list(range(checkpoint_epoch, active_epoch + 1))
+            validator_sets = {
+                epoch: (self.consensus_engine.members if self.epoch_store is None and epoch == active_epoch
+                        else self._verified_validator_set_for_epoch(epoch))
+                for epoch in epochs
+            }
+
+            async def fetch_suffix(peer_id, host, port):
+                history = []
+                for epoch in epochs:
+                    start = checkpoint_height + 1 if epoch == checkpoint_epoch else 0
+                    first = await self.request(
+                        peer_id, host, port, "treasury.recovery.history.get",
+                        {"epoch": epoch, "start_height": start, "limit": limit}, timeout=30)
+                    if (not isinstance(first, Mapping) or first.get("epoch") != epoch
+                            or first.get("start_height") != start
+                            or isinstance(first.get("tip_height"), bool)
+                            or not isinstance(first.get("tip_height"), int)
+                            or first["tip_height"] < -1):
+                        raise P2PError("peer returned invalid certified suffix metadata")
+                    tip = first["tip_height"]
+                    if tip < start:
+                        if first.get("certificates") != []:
+                            raise P2PError("peer returned certificates below requested suffix range")
+                        continue
+                    page, expected_height = first, start
+                    while True:
+                        batch = page.get("certificates")
+                        if not isinstance(batch, list) or not batch or len(batch) > limit:
+                            raise P2PError("peer returned an incomplete certified suffix page")
+                        for certificate in batch:
+                            if (not isinstance(certificate, Mapping)
+                                    or certificate.get("epoch") != epoch
+                                    or certificate.get("height") != expected_height):
+                                raise P2PError("certified suffix contains a gap or reordering")
+                            verify_commit_certificate_for_members(certificate, validator_sets[epoch])
+                            history.append(dict(certificate))
+                            expected_height += 1
+                        if expected_height > tip:
+                            break
+                        if len(batch) < limit:
+                            raise P2PError("peer stopped before advertised certified suffix tip")
+                        page = await self.request(
+                            peer_id, host, port, "treasury.recovery.history.get",
+                            {"epoch": epoch, "start_height": expected_height, "limit": limit},
+                            timeout=30)
+                        if (not isinstance(page, Mapping) or page.get("epoch") != epoch
+                                or page.get("start_height") != expected_height
+                                or page.get("tip_height") != tip):
+                            raise P2PError("peer changed certified suffix metadata between pages")
+                return history
+
+            suffix_candidates = []
+            for peer_id, host, port in selected_snapshot_group:
+                try:
+                    suffix = await fetch_suffix(peer_id, host, port)
+                    coordinates = tuple((item["epoch"], item["height"], item["value_hash"]) for item in suffix)
+                    suffix_candidates.append((peer_id, coordinates, suffix))
+                except Exception as exc:
+                    source_errors[peer_id] = type(exc).__name__ + ": " + str(exc)[:200]
+            suffix_groups = {}
+            for item in suffix_candidates:
+                suffix_groups.setdefault(item[1], []).append(item)
+            selected_suffix_group = max(suffix_groups.values(), key=len, default=[])
+            if len(selected_suffix_group) < min_sources:
+                raise P2PError("matching snapshot peers did not provide the same complete certified suffix")
+
+            from .treasury_fast_recovery import recover_treasury_from_snapshot
+            from .treasury_recovery import TreasuryRecoveryError
+            from .treasury_ledger import TreasuryLedger
+            journal_path = self.treasury_ledger._store.path
+            ledger_id = self.treasury_ledger.ledger_id
+            try:
+                result = recover_treasury_from_snapshot(
+                    journal_path, self.treasury_snapshot_path,
+                    ledger_id=ledger_id, snapshot_document=snapshot_document,
+                    suffix_certificates=selected_suffix_group[0][2],
+                    validator_sets=validator_sets,
+                    rollback_anchor_verifier=rollback_anchor_verifier,
+                    recovery_id=recovery_id,
+                )
+                rebuilt = TreasuryLedger(
+                    ledger_id=ledger_id, storage_path=journal_path,
+                    snapshot_path=self.treasury_snapshot_path,
+                    snapshot_verifier=lambda snapshot_hash, cert:
+                        self.verify_treasury_snapshot_certificate(snapshot_hash, cert),
+                )
+                self.treasury_ledger = rebuilt
+                self.treasury_integrity_monitor.ledger = rebuilt
+                checkpoint_and_suffix = [checkpoint] + selected_suffix_group[0][2]
+                for certificate in checkpoint_and_suffix:
+                    if certificate["epoch"] == active_epoch:
+                        self.certificate_store.import_and_apply(certificate)
+                    else:
+                        self.certificate_store.store_historical(certificate, validator_sets[certificate["epoch"]])
+                report = await self.treasury_integrity_monitor.run_once()
+                result["matching_sources"] = sorted(item[0] for item in selected_snapshot_group)
+                result["rejected_sources"] = source_errors
+                result["post_recovery_audit"] = report
+                result["quarantine_cleared"] = self.treasury_integrity_monitor.healthy
+                return result
+            except Exception as exc:
+                self.treasury_integrity_monitor.invalidate(
+                    "TREASURY_SNAPSHOT_FAST_RECOVERY_FAILED: " + str(exc))
+                if isinstance(exc, TreasuryRecoveryError):
+                    raise P2PError("snapshot fast recovery rejected: " + str(exc)) from exc
+                raise P2PError("snapshot fast recovery or post-recovery audit failed: " + str(exc)) from exc
+
     async def synchronize_from_peer(self, peer_id: str, host: str, port: int,
                                      start_height: int | None = None, limit: int = 100) -> int:
         if self.certificate_store is None:
