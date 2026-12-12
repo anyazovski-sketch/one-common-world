@@ -463,7 +463,7 @@ class GovernanceStore:
         return [self.get_proposal(pid) for pid in ids]
 
     def import_proposal_bundle(self, bundle: Mapping[str, Any]) -> bool:
-        if not isinstance(bundle, Mapping) or set(bundle) - {"proposal", "state", "comments", "ballots", "decision", "electorate_snapshot"}:
+        if not isinstance(bundle, Mapping) or set(bundle) - {"proposal", "state", "comments", "ballots", "decision", "electorate_snapshot", "census"}:
             raise GovernanceError("malformed governance bundle")
         proposal = bundle.get("proposal")
         if not isinstance(proposal, Mapping) or proposal.get("protocol") != "ocw-governance-proposal":
@@ -480,6 +480,26 @@ class GovernanceStore:
         electorate = bundle.get("electorate_snapshot", [])
         if not isinstance(electorate, list) or len(set(electorate)) != len(electorate):
             raise GovernanceError("bundle must include a unique electorate snapshot")
+        census_bundle = bundle.get("census")
+        if census_bundle is not None:
+            if self.census_manager is None:
+                raise GovernanceError("cannot import census-governed proposal without a configured census verifier")
+            if not isinstance(census_bundle, Mapping) or set(census_bundle) != {
+                "census_id", "certificate", "checkpoint_certificate", "entries"
+            }:
+                raise GovernanceError("malformed proposal census attachment")
+            try:
+                self.census_manager.store(
+                    census_bundle["certificate"], census_bundle["entries"],
+                    census_bundle["checkpoint_certificate"])
+                statement = census_bundle["certificate"]["statement"]
+                if (statement["census_id"] != census_bundle["census_id"]
+                        or [x["one_id"] for x in census_bundle["entries"]] != sorted(electorate)):
+                    raise ValueError("census roster does not match the proposal electorate")
+            except Exception as exc:
+                raise GovernanceError("proposal census certificate/roster rejected: " + str(exc)) from exc
+        elif self.census_manager is not None and bundle_state != "discussion":
+            raise GovernanceError("certified census attachment is required for voting-stage bundles")
         if not electorate and (bundle_state != "discussion" or bundle.get("ballots") or bundle.get("decision")):
             raise GovernanceError("only a discussion-stage proposal may have an empty electorate")
         with self._connect() as db:
@@ -511,6 +531,12 @@ class GovernanceStore:
         with self._connect() as db:
             db.executemany("INSERT OR IGNORE INTO governance_electorate VALUES(?,?)",
                            [(pid, one_id) for one_id in electorate])
+            if census_bundle is not None:
+                db.execute("INSERT OR REPLACE INTO governance_census_bindings VALUES(?,?,?,?,?)",
+                           (pid, census_bundle["census_id"],
+                            rfc8785.dumps(census_bundle["certificate"]),
+                            rfc8785.dumps(census_bundle["checkpoint_certificate"]),
+                            rfc8785.dumps(census_bundle["entries"])))
         for ballot in bundle.get("ballots", []):
             self._verify_action(ballot)
             if (ballot.get("protocol") != "ocw-governance-ballot"
@@ -519,6 +545,22 @@ class GovernanceStore:
                 raise GovernanceError("malformed governance ballot")
             if ballot.get("signer_one_id") not in set(electorate):
                 raise GovernanceError("ballot signer is outside the electorate snapshot")
+            if census_bundle is not None:
+                try:
+                    proof_bundle = ballot.get("census_proof")
+                    if (ballot.get("census_id") != census_bundle["census_id"]
+                            or ballot.get("census_root") != census_bundle["certificate"]["statement"]["census_root"]
+                            or not isinstance(proof_bundle, Mapping)):
+                        raise ValueError("ballot does not bind the proposal census")
+                    self.census_manager.verify_member(
+                        proof_bundle["entry"], proof_bundle["proof"],
+                        census_bundle["certificate"], census_bundle["checkpoint_certificate"])
+                    if proof_bundle["entry"]["one_id"] != ballot["signer_one_id"]:
+                        raise ValueError("proof belongs to another ONE ID")
+                except Exception as exc:
+                    raise GovernanceError("ballot census membership proof rejected: " + str(exc)) from exc
+            elif self.census_manager is not None and bundle_state != "discussion":
+                raise GovernanceError("ballot is missing a certified census proof")
             if ballot.get("proposal_id") != pid:
                 raise GovernanceError("ballot references another proposal")
             with self._connect() as db:
@@ -537,14 +579,18 @@ class GovernanceStore:
             no = sum(x.get("choice") == "no" for x in ballots)
             abstain = sum(x.get("choice") == "abstain" for x in ballots)
             cast = len(ballots)
-            if (decision.get("electorate_size") != len(electorate)
-                    or decision.get("electorate_snapshot_hash") != _digest(sorted(electorate))
+            expected_electorate_hash = (_digest(sorted(electorate)) if census_bundle is None
+                                        else census_bundle["certificate"]["statement"]["census_root"])
+            expected_electorate_size = (len(electorate) if census_bundle is None
+                                        else census_bundle["certificate"]["statement"]["entry_count"])
+            if (decision.get("electorate_size") != expected_electorate_size
+                    or decision.get("electorate_snapshot_hash") != expected_electorate_hash
                     or decision.get("ballots_cast") != cast
                     or (decision.get("yes"), decision.get("no"), decision.get("abstain")) != (yes, no, abstain)
                     or decision.get("quorum_ratio") != [self.quorum_numerator, self.quorum_denominator]
                     or decision.get("approval_ratio") != [self.approval_numerator, self.approval_denominator]):
                 raise GovernanceError("decision tally or electorate commitment does not verify")
-            quorum_met = cast * self.quorum_denominator >= len(electorate) * self.quorum_numerator
+            quorum_met = cast * self.quorum_denominator >= expected_electorate_size * self.quorum_numerator
             approval_met = yes + no > 0 and yes * self.approval_denominator > (yes + no) * self.approval_numerator
             expected_state = "accepted" if quorum_met and approval_met else "rejected"
             if decision.get("quorum_met") != quorum_met or decision.get("approval_met") != approval_met or decision.get("state") != expected_state:
