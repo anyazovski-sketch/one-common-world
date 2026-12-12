@@ -433,6 +433,39 @@ class TreasuryLedger:
         return True
 
     @_synchronized
+    def validate_snapshot_checkpoint(self, epoch, height, value, digest):
+        from ocw_node.bft import value_digest
+        from ocw_node.treasury_snapshot import _digest
+        if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0
+                or isinstance(height, bool) or not isinstance(height, int) or height < 0):
+            raise LedgerError("CONSENSUS_POSITION_INVALID")
+        required = {"operation", "ledger_id", "sequence", "last_hash",
+                    "state_hash", "snapshot_hash"}
+        if not isinstance(value, dict) or set(value) != required:
+            raise LedgerError("SNAPSHOT_CHECKPOINT_SCHEMA_INVALID")
+        if value["operation"] != "treasury.snapshot.checkpoint":
+            raise LedgerError("SNAPSHOT_CHECKPOINT_OPERATION_INVALID")
+        if value_digest(value) != digest:
+            raise LedgerError("CONSENSUS_COMMAND_HASH_MISMATCH")
+        sequence = self._sequence_base + len(self._journal)
+        state = self.export_snapshot_state()
+        state_hash = _digest(state)
+        unsigned = {
+            "format": "ocw.treasury.snapshot.v1",
+            "ledger_id": self.ledger_id,
+            "sequence": sequence,
+            "last_hash": self.last_hash,
+            "state": state,
+            "state_hash": state_hash,
+        }
+        expected_snapshot_hash = _digest(unsigned)
+        if (value["ledger_id"] != self.ledger_id or value["sequence"] != sequence
+                or value["last_hash"] != self.last_hash or value["state_hash"] != state_hash
+                or value["snapshot_hash"] != expected_snapshot_hash):
+            raise LedgerError("SNAPSHOT_CHECKPOINT_STATE_MISMATCH")
+        return True
+
+    @_synchronized
     def apply_consensus_command(self, epoch, height, value, digest):
         event = self._consensus_event(epoch, height, value, digest)
         self.validate_consensus_command(epoch, height, value, digest)
