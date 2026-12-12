@@ -261,7 +261,8 @@ class ConstitutionalRulesEngine:
                                  verify_certificate: Callable[[Mapping[str, Any]], bool]) -> int:
         """Import sequential ruleset activations only after caller verifies each historical BFT certificate."""
         if not isinstance(package, Mapping) or set(package) != {
-            "protocol", "protocol_version", "genesis_hash", "start_revision", "has_more", "activations"
+            "protocol", "protocol_version", "genesis_hash", "start_revision",
+            "head_revision", "head_hash", "has_more", "activations"
         }:
             raise RulesEngineError("malformed ruleset history package")
         if package["protocol"] != "ocw-ruleset-history" or package["protocol_version"] != "0.1.0":
@@ -274,6 +275,12 @@ class ConstitutionalRulesEngine:
             raise RulesEngineError("invalid ruleset history page start revision")
         if not isinstance(package["has_more"], bool):
             raise RulesEngineError("ruleset history has_more flag must be boolean")
+        head_revision = package["head_revision"]
+        head_hash = package["head_hash"]
+        if (isinstance(head_revision, bool) or not isinstance(head_revision, int)
+                or head_revision < start_revision or not isinstance(head_hash, str)
+                or len(head_hash) != 64):
+            raise RulesEngineError("invalid certified ruleset history head")
         if self.active_revision < start_revision:
             raise RulesEngineError("ruleset history page starts after the locally verified revision")
         activations = package["activations"]
@@ -316,6 +323,12 @@ class ConstitutionalRulesEngine:
             self.verify_command(command)
             if self.apply_consensus_command(item["epoch"], item["height"], command):
                 imported += 1
+        if not package["has_more"]:
+            latest = self.history()[-1]
+            if latest["revision"] != head_revision or latest["ruleset_hash"] != head_hash:
+                raise RulesEngineError("complete history page does not match the advertised ruleset head")
+        elif self.active_revision >= head_revision:
+            raise RulesEngineError("history page claims more activations beyond its advertised head")
         return imported
 
     def activation_command(self, accepted_bundle: Mapping[str, Any]) -> dict[str, Any]:
