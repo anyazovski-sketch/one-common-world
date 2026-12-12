@@ -186,6 +186,34 @@ class BFTStateMachine:
         names = sorted(self.members.validators)
         return names[view % len(names)]
 
+    def activate_validator_set(self, new_members: ValidatorSet, activation_height: int,
+                               transition_digest: str) -> bool:
+        """Switch epochs only after the old BFT log commits the exact transition anchor."""
+        if new_members.epoch != self.members.epoch + 1:
+            raise BFTError("validator epoch must advance exactly one epoch")
+        if isinstance(activation_height, bool) or not isinstance(activation_height, int) or activation_height < 1:
+            raise BFTError("invalid validator epoch activation height")
+        if not isinstance(transition_digest, str) or len(transition_digest) != 64:
+            raise BFTError("invalid transition digest")
+        anchor_height = activation_height - 1
+        anchor = self._state(anchor_height)
+        expected = {"operation": "validator.epoch_transition", "transition_hash": transition_digest}
+        if anchor["committed_hash"] is None or anchor["committed_value"] != expected:
+            raise BFTError("old epoch has not committed the matching transition anchor")
+        with sqlite3.connect(self.database) as db:
+            later = db.execute(
+                "SELECT 1 FROM bft_state WHERE epoch=? AND height>=? AND committed_hash IS NOT NULL LIMIT 1",
+                (self.members.epoch, activation_height)).fetchone()
+        if later is not None:
+            raise BFTError("old epoch already committed beyond the activation boundary")
+        if self.validator_id not in new_members.validators:
+            return False
+        if raw_public_key_bytes(self.private_key.public_key()) != raw_public_key_bytes(
+                new_members.validators[self.validator_id]):
+            raise BFTError("local validator key does not match the new epoch membership")
+        self.members = new_members
+        return True
+
     def _persist_message(self, message: Mapping[str, Any]) -> bool:
         with sqlite3.connect(self.database) as db:
             try:
