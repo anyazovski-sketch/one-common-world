@@ -162,7 +162,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -177,6 +177,10 @@ class P2PNode:
         self.treasury_replica_attestation_provider = treasury_replica_attestation_provider
         self.treasury_integrity_monitor = None
         self._treasury_integrity_task = None
+        if treasury_snapshot_scheduler is not None and not callable(getattr(treasury_snapshot_scheduler, "run_forever", None)):
+            raise P2PError("treasury_snapshot_scheduler must expose run_forever")
+        self.treasury_snapshot_scheduler = treasury_snapshot_scheduler
+        self._treasury_snapshot_task = None
         self._treasury_recovery_lock = asyncio.Lock()
         if treasury_replica_attestation_provider is not None and treasury_ledger is not None:
             try:
@@ -367,6 +371,8 @@ class P2PNode:
             self._handle_connection, host, port, ssl=self.server_ssl_context, limit=MAX_FRAME_BYTES + 4)
         if self.treasury_integrity_monitor is not None and self._treasury_integrity_task is None:
             self._treasury_integrity_task = asyncio.create_task(self.treasury_integrity_monitor.run_forever())
+        if self.treasury_snapshot_scheduler is not None and self._treasury_snapshot_task is None:
+            self._treasury_snapshot_task = asyncio.create_task(self.treasury_snapshot_scheduler.run_forever())
         if self.state_attestation_service is not None and self._attestation_task is None:
             self._attestation_task = asyncio.create_task(
                 self.state_attestation_service.run_forever(
@@ -374,6 +380,16 @@ class P2PNode:
         return self.server.sockets[0].getsockname()
 
     async def close(self):
+        if self._treasury_snapshot_task is not None:
+            stop = getattr(self.treasury_snapshot_scheduler, "stop", None)
+            if callable(stop):
+                stop()
+            self._treasury_snapshot_task.cancel()
+            try:
+                await self._treasury_snapshot_task
+            except asyncio.CancelledError:
+                pass
+            self._treasury_snapshot_task = None
         if self._treasury_integrity_task is not None:
             self._treasury_integrity_task.cancel()
             try:
