@@ -995,3 +995,53 @@ manifest binding the Ledger ID, snapshot sequence, event hash and snapshot
 hash. The loader requires and verifies this manifest for compacted journals;
 missing or mismatched snapshot material fails closed. The manifest is
 published last during the multi-file handoff.
+
+
+## ONE Treasury Snapshot Lifecycle & Automatic Checkpoint Scheduler
+
+The optional `TreasurySnapshotScheduler` in
+`src/ocw_node/treasury_snapshot_scheduler.py` automates snapshot freshness
+checks, staged snapshot creation, exact BFT checkpoint certification,
+certificate verification, distribution callback, no-overwrite history
+retention and atomic publication. It starts and stops with `P2PNode` when
+passed as `treasury_snapshot_scheduler`.
+
+All policy values are explicit: `interval_seconds`, `max_age_seconds`,
+`max_events_since_snapshot` and `retention_count`. No project-wide cadence
+or retention number is silently assumed. The scheduler requires callbacks for
+the next BFT checkpoint height, BFT certification, quorum certificate
+verification and distribution. The certificate verifier must check real
+quorum signatures and the trusted validator epoch; a hash-only check is not
+sufficient.
+
+Deployment wiring pattern:
+
+```python
+from ocw_node.treasury_snapshot_scheduler import TreasurySnapshotScheduler
+
+async def certify_snapshot(report, height):
+    return await node.submit_treasury_snapshot_checkpoint(report, height)
+
+scheduler = TreasurySnapshotScheduler(
+    ledger, snapshot_path,
+    checkpoint_height_provider=lambda: node.certificate_store.next_missing_height(),
+    certify_snapshot=certify_snapshot,
+    certificate_verifier=node.verify_treasury_snapshot_certificate,
+    distributor=deployment_snapshot_distributor,
+    interval_seconds=deployment_interval,
+    max_age_seconds=deployment_max_age,
+    max_events_since_snapshot=deployment_max_sequence_drift,
+    retention_count=deployment_retention,
+    integrity_monitor=node.treasury_integrity_monitor,
+)
+node.treasury_snapshot_scheduler = scheduler
+await node.start()
+```
+
+The distribution callback is a deployment integration boundary: it must
+disseminate the certified bytes through authenticated pinned peers or a
+content-addressed store and must not report success before its configured
+delivery policy is met. Failed certification or distribution leaves the
+current snapshot untouched and does not rotate history. See
+`../economy/ONE-TREASURY-SNAPSHOT-LIFECYCLE-SCHEDULER.md` for the protocol
+and trust assumptions.
