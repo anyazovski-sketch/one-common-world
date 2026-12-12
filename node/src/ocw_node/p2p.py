@@ -635,6 +635,7 @@ class P2PNode:
 
     async def submit_governance_decision(self, proposal_id: str, height: int) -> dict[str, Any]:
         """Submit a closed governance result to the active BFT leader."""
+        self._require_bootstrap_ready()
         if self.decision_ledger is None or self.consensus_engine is None:
             raise P2PError("BFT and Constitutional Decision Ledger must both be configured")
         if isinstance(height, bool) or not isinstance(height, int) or height < 0:
