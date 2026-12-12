@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 
 import pytest
 
@@ -96,3 +97,41 @@ def test_p2p_routes_proposals_to_bft_and_disables_direct_identity_publish(tmp_pa
         with pytest.raises(P2PError, match="direct identity.publish is disabled"):
             await node._dispatch("identity.publish", {"document": {"one_id": "one:test"}})
     asyncio.run(scenario())
+
+
+
+def test_bft_finality_is_applied_to_each_registry_through_p2p_binding(tmp_path):
+    keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+    members = ValidatorSet(12, {name: key.public_key() for name, key in keys.items()}, 1)
+    registries = {}
+    engines = {}
+    nodes = {}
+    for name, key in keys.items():
+        registry = SQLiteRegistry(tmp_path / f"{name}-registry.sqlite")
+        engine = BFTStateMachine(name, key, members, tmp_path / f"{name}-bft.sqlite")
+        # Constructing the P2P node binds BFT finality to this node's registry.
+        node = P2PNode(key, {}, registry, tmp_path / f"{name}-p2p.sqlite",
+                       consensus_engine=engine)
+        registries[name], engines[name], nodes[name] = registry, engine, node
+
+    participant_key, _ = generate_keypair()
+    guardian_key, _ = generate_keypair()
+    document = create_one_id("human", participant_key, [("guardian-a", guardian_key.public_key())], 1)
+    command = {"operation": "identity.genesis", "document": document}
+    outbound = engines["v0"].propose(20, command)
+    queue = deque(("v0", message) for message in outbound)
+    steps = 0
+    while queue:
+        sender, message = queue.popleft()
+        for recipient, engine in engines.items():
+            if recipient == sender:
+                continue
+            for response in engine.receive(message):
+                queue.append((recipient, response))
+        steps += 1
+        assert steps < 500
+
+    for registry in registries.values():
+        assert registry.get_current(document["one_id"]) == document
+    for engine in engines.values():
+        assert engine._state(20)["committed_hash"] is not None
