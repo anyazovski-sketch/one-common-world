@@ -1,7 +1,7 @@
 # ONE Transaction Fee Specification
 
 **Document:** OCW-ONE-FEE-0.1  
-**Status:** Accepted design model; percentage rate and routing parameters pending governance approval  
+**Status:** Fee formula and numerical rates accepted; routing parameters pending governance approval  
 **Version:** 0.1.1
 
 ## 1. Purpose
@@ -35,7 +35,7 @@ For an amount expressed in atomic ONE units:
 `total_fee_atomic = fixed_fee_atomic + percentage_fee`
 
 - `fixed_fee_atomic`: **1 atomic unit (0.01 ONE)**, an accepted project parameter.
-- `rate_bps`: positive integer number of basis points.
+- `rate_bps`: **50 basis points (0.5%)**, an accepted project parameter.
 - 10,000 basis points represent 100%.
 - `ceil` rounds the percentage component upward to the next atomic unit.
 
@@ -44,7 +44,6 @@ The resulting fee MUST be strictly greater than zero. For a zero-value transfer,
 ## 4. Parameters pending approval
 
 The following values require a transparent governance decision before live activation:
-- percentage rate in basis points;
 - any transaction-type or size adjustments;
 - maximum permitted fee and handling of fees exceeding a transfer amount;
 - distribution of collected fees among treasury, reward reserve, and other authorized destinations.
@@ -100,4 +99,4 @@ Implementations MUST test positive fixed fee and rate; zero/minimum transfer edg
 
 ## 10. Implementation status
 
-The combined fee model, two-decimal atomic precision, and fixed fee of 1 atomic unit (0.01 ONE) are accepted project decisions. The percentage rate, fee routing shares, and production activation remain open decisions. This specification is not evidence that a production transaction engine is deployed.
+The combined fee model, two-decimal atomic precision, fixed fee of 1 atomic unit (0.01 ONE), and percentage rate of 50 basis points (0.5%) are accepted project decisions. Fee routing shares and production activation remain open decisions. This specification is not evidence that a production transaction engine is deployed.
