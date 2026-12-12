@@ -42,6 +42,6 @@ The asynchronous transport is implemented in `src/ocw_node/p2p.py`:
 - Supported messages: ping, identity.publish, identity.get, recovery.request, and recovery.approval.
 - Registry and Guardian operations are delegated to the existing ONE ID components.
 
-The reference accepts an optional TLS context. Without TLS it is suitable only for local tests/development. P2P transport is not consensus: the SQLite Registry remains a single-node adapter. Production deployment still needs TLS provisioning, peer enrollment/discovery, replication anti-entropy, consensus/finality, fork resolution, rate limiting, and independent review.
+The reference accepts separate server-side and client-side TLS contexts. Without TLS it is suitable only for local tests/development. P2P transport is not consensus: the SQLite Registry remains a single-node adapter. Production deployment still needs TLS provisioning, peer enrollment/discovery, replication anti-entropy, consensus/finality, fork resolution, rate limiting, and independent review.
 
 See `../protocol/one-id/OCW-0.1-P2P-NETWORK-LAYER.md`.
