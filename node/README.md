@@ -45,3 +45,15 @@ The asynchronous transport is implemented in `src/ocw_node/p2p.py`:
 The reference accepts separate server-side and client-side TLS contexts. Without TLS it is suitable only for local tests/development. P2P transport is not consensus: the SQLite Registry remains a single-node adapter. Production deployment still needs TLS provisioning, peer enrollment/discovery, replication anti-entropy, consensus/finality, fork resolution, rate limiting, and independent review.
 
 See `../protocol/one-id/OCW-0.1-P2P-NETWORK-LAYER.md`.
+
+
+## ONE ID Distributed Consensus foundation
+
+The initial BFT consensus primitives are in `src/ocw_node/consensus.py`:
+
+- Validator sets enforce the configured `N >= 3f + 1` bound and derive a `2f + 1` quorum.
+- Ed25519 PREPARE/COMMIT votes are bound to epoch, height, round, phase, and value hash.
+- Quorum certificates reject duplicate signers, mixed statements, stale epochs, and insufficient votes.
+- `PersistentVoteStore` durably prevents a validator from signing conflicting values for the same round and phase.
+
+This is a consensus foundation, not a complete BFT engine: safe view changes, cross-round locks, proposal networking, commit finality, checkpoint/recovery, and P2P integration remain future work. See `../protocol/one-id/OCW-0.1-DISTRIBUTED-CONSENSUS.md`.
