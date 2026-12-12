@@ -636,15 +636,28 @@ class GovernanceStore:
                                         else census_bundle["certificate"]["statement"]["census_root"])
             expected_electorate_size = (len(electorate) if census_bundle is None
                                         else census_bundle["certificate"]["statement"]["entry_count"])
+            quorum_ratio = [self.quorum_numerator, self.quorum_denominator]
+            approval_ratio = [self.approval_numerator, self.approval_denominator]
+            if census_bundle is not None and self.rules_engine is not None:
+                try:
+                    pinned = self.rules_engine.get_by_hash(
+                        census_bundle["certificate"]["statement"]["ruleset_hash"])["rules"]["governance"]
+                    quorum_ratio = [pinned["quorum"]["numerator"], pinned["quorum"]["denominator"]]
+                    if proposal["kind"] == "constitution_amendment":
+                        approval_ratio = [pinned["amendment_approval"]["numerator"], pinned["amendment_approval"]["denominator"]]
+                    else:
+                        approval_ratio = [pinned["approval"]["numerator"], pinned["approval"]["denominator"]]
+                except Exception as exc:
+                    raise GovernanceError("proposal references an unknown constitutional ruleset: " + str(exc)) from exc
             if (decision.get("electorate_size") != expected_electorate_size
                     or decision.get("electorate_snapshot_hash") != expected_electorate_hash
                     or decision.get("ballots_cast") != cast
                     or (decision.get("yes"), decision.get("no"), decision.get("abstain")) != (yes, no, abstain)
-                    or decision.get("quorum_ratio") != [self.quorum_numerator, self.quorum_denominator]
-                    or decision.get("approval_ratio") != [self.approval_numerator, self.approval_denominator]):
+                    or decision.get("quorum_ratio") != quorum_ratio
+                    or decision.get("approval_ratio") != approval_ratio):
                 raise GovernanceError("decision tally or electorate commitment does not verify")
-            quorum_met = cast * self.quorum_denominator >= expected_electorate_size * self.quorum_numerator
-            approval_met = yes + no > 0 and yes * self.approval_denominator > (yes + no) * self.approval_numerator
+            quorum_met = cast * quorum_ratio[1] >= expected_electorate_size * quorum_ratio[0]
+            approval_met = yes + no > 0 and yes * approval_ratio[1] > (yes + no) * approval_ratio[0]
             expected_state = "accepted" if quorum_met and approval_met else "rejected"
             if decision.get("quorum_met") != quorum_met or decision.get("approval_met") != approval_met or decision.get("state") != expected_state:
                 raise GovernanceError("decision result does not follow the configured constitutional thresholds")
