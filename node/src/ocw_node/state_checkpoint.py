@@ -206,6 +206,13 @@ class StateCheckpointManager:
         self.registry = registry
         self.certificate_store = certificate_store
         self.validator_set_resolver = validator_set_resolver
+        with sqlite3.connect(self.database) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS checkpoint_votes (
+                epoch INTEGER NOT NULL, height INTEGER NOT NULL, state_root TEXT NOT NULL,
+                vote_json BLOB NOT NULL, PRIMARY KEY(epoch,height))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS checkpoint_certificates (
+                epoch INTEGER NOT NULL, height INTEGER NOT NULL, state_root TEXT NOT NULL,
+                certificate_json BLOB NOT NULL, PRIMARY KEY(epoch,height))""")
 
     def members_for_epoch(self, epoch: int):
         if epoch == self.engine.members.epoch:
@@ -219,13 +226,6 @@ class StateCheckpointManager:
         if members.epoch != epoch:
             raise CheckpointError("validator-set resolver returned the wrong epoch")
         return members
-        with sqlite3.connect(self.database) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS checkpoint_votes (
-                epoch INTEGER NOT NULL, height INTEGER NOT NULL, state_root TEXT NOT NULL,
-                vote_json BLOB NOT NULL, PRIMARY KEY(epoch,height))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS checkpoint_certificates (
-                epoch INTEGER NOT NULL, height INTEGER NOT NULL, state_root TEXT NOT NULL,
-                certificate_json BLOB NOT NULL, PRIMARY KEY(epoch,height))""")
 
     def _connect(self):
         db = sqlite3.connect(self.database, timeout=30)
