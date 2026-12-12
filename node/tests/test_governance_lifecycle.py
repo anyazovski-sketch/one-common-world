@@ -103,6 +103,10 @@ def test_lifecycle_submits_deterministic_transitions_for_bft_finality(tmp_path):
     assert scheduler.apply_command(0, close_height, close_command, value_digest(close_command)) is True
     assert governance.bundle["state"] == "accepted"
     assert governance.transitions == [("start", 105), ("close", 115)]
+    # Recovery may replay the earlier BFT lifecycle commands after a restart.
+    assert scheduler.apply_command(0, start_height, start_command, value_digest(start_command)) is False
+    assert scheduler.apply_command(0, close_height, close_command, value_digest(close_command)) is False
+    assert governance.transitions == [("start", 105), ("close", 115)]
 
 def test_missing_discussion_duration_fails_closed_without_transition(tmp_path):
     governance = FakeGovernance(tmp_path)
