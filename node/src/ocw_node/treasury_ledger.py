@@ -80,6 +80,7 @@ class TreasuryLedger:
         self._journal: list[JournalEntry] = []
         self._idempotency: dict[tuple[str,str], str] = {}
         self._event_ids: dict[str, str] = {}
+        self._consensus_positions: dict[str, int] = {}
         self._reservations: dict[str, dict[str, Any]] = {}
         self._payments: dict[str, dict[str, Any]] = {}
         self._sequence_base = 0
@@ -123,6 +124,14 @@ class TreasuryLedger:
             if self._event_ids[event_id] == event_fingerprint:
                 return False
             raise LedgerError("EVENT_ID_CONFLICT")
+        consensus_parts = event_id.split(":")
+        consensus_epoch = consensus_height = None
+        if (len(consensus_parts) == 3 and consensus_parts[0] == "bft"
+                and consensus_parts[1].isdigit() and consensus_parts[2].isdigit()):
+            consensus_epoch, consensus_height = consensus_parts[1], int(consensus_parts[2])
+            previous_height = self._consensus_positions.get(consensus_epoch, -1)
+            if consensus_height <= previous_height:
+                raise LedgerError("CONSENSUS_POSITION_NOT_MONOTONIC")
         metadata_only = event_type == "treasury.payment.authorized.v1" and len(postings) == 0
         if not event_type.endswith(".v1") or (len(postings) < 2 and not metadata_only):
             raise LedgerError("SCHEMA_INVALID")
@@ -160,6 +169,8 @@ class TreasuryLedger:
         self._journal.append(entry)
         self._idempotency[key] = fingerprint
         self._event_ids[event_id] = event_fingerprint
+        if consensus_epoch is not None:
+            self._consensus_positions[consensus_epoch] = consensus_height
         self._last_hash = digest
         return True
 
@@ -184,6 +195,7 @@ class TreasuryLedger:
                 for (source, key), fingerprint in sorted(self._idempotency.items())
             ],
             "event_ids": dict(sorted(self._event_ids.items())),
+            "consensus_positions": dict(sorted(self._consensus_positions.items())),
         }
 
     def create_snapshot(self, snapshot_path, certificate):
@@ -424,6 +436,7 @@ class TreasuryLedger:
         shadow._journal = list(self._journal)
         shadow._idempotency = dict(self._idempotency)
         shadow._event_ids = dict(self._event_ids)
+        shadow._consensus_positions = dict(self._consensus_positions)
         shadow._reservations = {key: dict(item) for key, item in self._reservations.items()}
         shadow._payments = {key: dict(item) for key, item in self._payments.items()}
         shadow._sequence_base = self._sequence_base
