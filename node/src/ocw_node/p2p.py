@@ -165,21 +165,19 @@ class P2PNode:
         self.consensus_peers = dict(consensus_peers or {})
         self.epoch_store = epoch_store
         self.governance_store = governance_store
+        self.decision_ledger = (ConstitutionalDecisionLedger(
+            str(state_db) + ".decision-ledger.sqlite3", governance_store)
+            if governance_store is not None else None)
         if self.consensus_engine is not None:
             previous_value_validator = self.consensus_engine.value_validator
             def validate_application_value(value):
                 if previous_value_validator is not None:
                     previous_value_validator(value)
                 if isinstance(value, Mapping) and value.get("operation") == "governance.decision":
-                    if governance_store is None:
+                    if self.decision_ledger is None:
                         raise GovernanceError("validator has no Constitutional Governance Layer configured")
-                    ledger = ConstitutionalDecisionLedger(
-                        str(state_db) + ".decision-ledger.sqlite3", governance_store)
-                    ledger.verify_command(value)
+                    self.decision_ledger.verify_command(value)
             self.consensus_engine.value_validator = validate_application_value
-        self.decision_ledger = (ConstitutionalDecisionLedger(
-            str(state_db) + ".decision-ledger.sqlite3", governance_store)
-            if governance_store is not None else None)
         self.validator_retired = False
         self.certificate_db = str(state_db) + ".certificates.sqlite3"
         self.checkpoint_db = str(state_db) + ".checkpoints.sqlite3"
@@ -602,6 +600,15 @@ class P2PNode:
                 if self.epoch_store.get_commit_anchor(transition["to_epoch"]) is None:
                     raise P2PError("verified epoch chain is missing a required BFT commit anchor")
         self.consensus_engine = engine
+        previous_value_validator = engine.value_validator
+        def validate_application_value(value):
+            if previous_value_validator is not None:
+                previous_value_validator(value)
+            if isinstance(value, Mapping) and value.get("operation") == "governance.decision":
+                if self.decision_ledger is None:
+                    raise GovernanceError("validator has no Constitutional Governance Layer configured")
+                self.decision_ledger.verify_command(value)
+        engine.value_validator = validate_application_value
         self.validator_retired = False
         self.certificate_store = CommitCertificateStore(
             self.certificate_db, engine, self.registry,
