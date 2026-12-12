@@ -2,7 +2,7 @@ from collections import deque
 
 import pytest
 
-from ocw_node.bft import BFTError, BFTStateMachine
+from ocw_node.bft import BFTError, BFTStateMachine, value_digest
 from ocw_node.commit_sync import CommitCertificateStore
 from ocw_node.consensus import ValidatorSet
 from ocw_node.crypto import generate_keypair
@@ -25,9 +25,7 @@ def _cluster(tmp_path):
         def validate_at(height, value, ledger=ledger):
             if value.get("operation") == "treasury.ledger_event":
                 ledger.validate_consensus_command(
-                    members.epoch, height, value, __import__(
-                        "ocw_node.bft", fromlist=["value_digest"]
-                    ).value_digest(value)
+                    members.epoch, height, value, value_digest(value)
                 )
 
         def apply_commit(height, value, digest, ledger=ledger):
