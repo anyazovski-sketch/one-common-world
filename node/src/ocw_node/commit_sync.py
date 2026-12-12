@@ -241,7 +241,7 @@ class CommitCertificateStore:
             certificate = self.build_local(height)
             self.store(certificate)
             operation = certificate["value"].get("operation")
-            if operation == "governance.decision":
+            if operation in {"governance.decision", "governance.ruleset.activate"}:
                 if self.command_handler is None:
                     raise CommitCertificateError("governance application recovery has no application handler")
                 if self.command_handler(certificate["epoch"], height, certificate["value"],
