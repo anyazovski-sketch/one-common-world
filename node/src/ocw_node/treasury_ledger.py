@@ -505,7 +505,7 @@ class TreasuryLedger:
         reservation_id = payload["reservation_id"]
         if reservation_id in self._reservations:
             old = self._reservations[reservation_id]
-            if old["payload"] == payload and old["event_id"] == event_id:
+            if old["payload"] == payload:
                 return False
             raise LedgerError("STATE_CONFLICT")
         committed = self._commit(
