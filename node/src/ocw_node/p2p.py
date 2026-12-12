@@ -453,11 +453,21 @@ class P2PNode:
         if message_type == "ruleset.history.get":
             if self.rules_engine is None or self.epoch_store is None or self.certificate_store is None:
                 raise P2PError("ruleset history export requires Rules Engine, validator epoch history and BFT certificate archive")
+            after_revision = payload.get("after_revision", 1)
+            limit = payload.get("limit", 20)
+            if (isinstance(after_revision, bool) or not isinstance(after_revision, int)
+                    or after_revision < 1 or isinstance(limit, bool)
+                    or not isinstance(limit, int) or not 1 <= limit <= 25):
+                raise P2PError("invalid ruleset history pagination request")
             try:
                 history = self.rules_engine.history()
+                if after_revision > history[-1]["revision"]:
+                    raise P2PError("requested ruleset history cursor is ahead of this node")
+                page_records = [record for record in history[1:] if record["revision"] > after_revision]
+                selected = page_records[:limit]
                 activations = []
                 with sqlite3.connect(self.certificate_db) as db:
-                    for record in history[1:]:
+                    for record in selected:
                         row = db.execute(
                             "SELECT certificate_json FROM commit_certificates WHERE epoch=? AND height=?",
                             (record["activation_epoch"], record["activation_height"])).fetchone()
@@ -482,7 +492,9 @@ class P2PNode:
                                             "commit_certificate": certificate})
                 package = {
                     "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
-                    "genesis_hash": history[0]["ruleset_hash"], "activations": activations,
+                    "genesis_hash": history[0]["ruleset_hash"],
+                    "start_revision": after_revision, "has_more": len(page_records) > limit,
+                    "activations": activations,
                 }
                 if len(rfc8785.dumps(package)) > MAX_FRAME_BYTES - 4096:
                     raise P2PError("ruleset history exceeds one-frame limit; chunked transfer is required")
@@ -620,14 +632,25 @@ class P2PNode:
         """Bootstrap append-only rulesets from genesis using historical BFT certificates."""
         if self.rules_engine is None or self.epoch_store is None:
             raise P2PError("local Rules Engine and complete trusted validator epoch history are required")
-        response = await self.request(peer_id, host, port, "ruleset.history.get", {})
+        imported = 0
+        after_revision = self.rules_engine.active_revision
         try:
-            def verify_historical_certificate(certificate):
-                epoch = certificate.get("epoch")
-                members = self.epoch_store.validator_set_for_epoch(epoch)
-                return verify_commit_certificate_for_members(certificate, members)
-            imported = self.rules_engine.import_certified_history(
-                response, verify_historical_certificate)
+            while True:
+                response = await self.request(
+                    peer_id, host, port, "ruleset.history.get",
+                    {"after_revision": after_revision, "limit": 20})
+                def verify_historical_certificate(certificate):
+                    epoch = certificate.get("epoch")
+                    members = self.epoch_store.validator_set_for_epoch(epoch)
+                    return verify_commit_certificate_for_members(certificate, members)
+                imported += self.rules_engine.import_certified_history(
+                    response, verify_historical_certificate)
+                activations = response["activations"]
+                if not response["has_more"]:
+                    break
+                after_revision += len(activations)
+                if len(activations) != 20:
+                    raise P2PError("peer returned an incomplete paginated ruleset history page")
         except Exception as exc:
             raise P2PError("ruleset history bootstrap rejected: " + str(exc)) from exc
         return imported
