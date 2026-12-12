@@ -153,7 +153,8 @@ class P2PNode:
                  registry: SQLiteRegistry, state_db: str | Path,
                  guardian=None, server_ssl_context=None, client_ssl_context=None,
                  consensus_engine=None, consensus_peers: Mapping[str, tuple[str, int]] | None = None,
-                 epoch_store=None, governance_store: GovernanceStore | None = None):
+                 epoch_store=None, governance_store: GovernanceStore | None = None,
+                 rules_engine=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -165,6 +166,12 @@ class P2PNode:
         self.consensus_peers = dict(consensus_peers or {})
         self.epoch_store = epoch_store
         self.governance_store = governance_store
+        self.rules_engine = rules_engine
+        if self.rules_engine is not None:
+            if governance_store is None or governance_store.rules_engine is not self.rules_engine:
+                raise P2PError("P2P, Governance and Census must share the same Constitutional Rules Engine instance")
+            if governance_store.census_manager is None or governance_store.census_manager.rules_engine is not self.rules_engine:
+                raise P2PError("Constitutional Census must use the same Constitutional Rules Engine")
         self.decision_ledger = (ConstitutionalDecisionLedger(
             str(state_db) + ".decision-ledger.sqlite3", governance_store)
             if governance_store is not None else None)
@@ -177,16 +184,32 @@ class P2PNode:
                     if self.decision_ledger is None:
                         raise GovernanceError("validator has no Constitutional Governance Layer configured")
                     self.decision_ledger.verify_command(value)
+                if isinstance(value, Mapping) and value.get("operation") == "governance.ruleset.activate":
+                    if self.rules_engine is None:
+                        raise GovernanceError("validator has no Constitutional Rules Engine configured")
+                    self.rules_engine.verify_command(value)
             self.consensus_engine.value_validator = validate_application_value
         self.validator_retired = False
         self.certificate_db = str(state_db) + ".certificates.sqlite3"
         self.checkpoint_db = str(state_db) + ".checkpoints.sqlite3"
         self.certificate_store = None
         if self.consensus_engine is not None:
+            def apply_synced_application_command(epoch, height, value, digest):
+                if value.get("operation") == "governance.decision":
+                    if self.decision_ledger is None:
+                        raise P2PError("governance decision ledger is not configured")
+                    return self.decision_ledger.apply_consensus_command(epoch, height, value, digest)
+                if value.get("operation") == "governance.ruleset.activate":
+                    if self.rules_engine is None:
+                        raise P2PError("Constitutional Rules Engine is not configured")
+                    if value_digest(value) != digest:
+                        raise P2PError("ruleset activation command hash mismatch")
+                    return self.rules_engine.apply_consensus_command(epoch, height, value)
+                return None
+
             self.certificate_store = CommitCertificateStore(
                 self.certificate_db, self.consensus_engine, self.registry,
-                command_handler=(self.decision_ledger.apply_consensus_command
-                                 if self.decision_ledger is not None else None)
+                command_handler=apply_synced_application_command
             )
             previous_commit_handler = self.consensus_engine.commit_handler
             def apply_finalized_command(height, value, digest):
@@ -197,6 +220,11 @@ class P2PNode:
                         raise P2PError("governance decision ledger is not configured")
                     self.decision_ledger.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest)
+                elif value.get("operation") == "governance.ruleset.activate":
+                    if self.rules_engine is None:
+                        raise P2PError("Constitutional Rules Engine is not configured")
+                    self.rules_engine.apply_consensus_command(
+                        self.consensus_engine.members.epoch, height, value)
                 elif value.get("operation") != "validator.epoch_transition":
                     self.registry.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest
@@ -325,8 +353,15 @@ class P2PNode:
                 raise P2PError("this node is no longer a validator in the active epoch")
             if not isinstance(value, Mapping) or value.get("operation") not in {
                     "identity.genesis", "identity.transition", "validator.epoch_transition",
-                    "governance.decision"}:
+                    "governance.decision", "governance.ruleset.activate"}:
                 raise P2PError("unsupported consensus command")
+            if value.get("operation") == "governance.ruleset.activate":
+                if self.rules_engine is None:
+                    raise P2PError("Constitutional Rules Engine is not configured")
+                try:
+                    self.rules_engine.verify_command(value)
+                except Exception as exc:
+                    raise P2PError("ruleset activation rejected before BFT proposal: " + str(exc)) from exc
             if value.get("operation") == "governance.decision":
                 if self.decision_ledger is None:
                     raise P2PError("constitutional decision ledger is not configured")
