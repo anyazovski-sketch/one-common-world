@@ -1,12 +1,14 @@
 import asyncio
 
+import pytest
+
 from ocw_node.bft import BFTStateMachine
 from ocw_node.consensus import ValidatorSet
 from ocw_node.crypto import generate_keypair
 from ocw_node.distributed_one_id import SQLiteRegistry
 from ocw_node.epoch_transition import EpochTransitionStore
 from ocw_node.governance import GovernanceStore
-from ocw_node.constitutional_rules import ConstitutionalRulesEngine, default_ruleset
+from ocw_node.constitutional_rules import ConstitutionalRulesEngine, RulesEngineError, default_ruleset
 from ocw_node.p2p import P2PNode, node_id_for_key
 
 
@@ -72,9 +74,12 @@ def test_ruleset_bootstrap_requires_active_validator_quorum_and_pinned_identity_
         )
         seed_id = node_id_for_key(keys["v0"].public_key())
         try:
+            with pytest.raises(RulesEngineError, match="not been confirmed"):
+                joining_governance.start_voting("proposal-before-bootstrap")
             assert await joining.synchronize_ruleset_history_from_peer(
                 seed_id, *addresses["v0"]) == 0
             assert joining_rules.active_revision == 1
+            assert joining_rules.bootstrap_verified
         finally:
             await joining.close()
             for node in nodes.values():
