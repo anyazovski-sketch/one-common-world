@@ -280,6 +280,8 @@ class StateCheckpointManager:
         return last_certificate
 
     def create_vote(self, height: int) -> dict[str, Any]:
+        if not getattr(self.engine, "is_validator", True):
+            raise CheckpointError("observer nodes cannot sign validator checkpoint votes")
         if self.admission_gate is not None:
             self.admission_gate()
         last_certificate = self._verify_prefix(height)
