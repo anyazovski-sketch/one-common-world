@@ -761,6 +761,8 @@ class TreasuryLedger:
         shadow._reservations = {key: dict(item) for key, item in self._reservations.items()}
         shadow._payments = {key: dict(item) for key, item in self._payments.items()}
         shadow._wallet_nonces = dict(self._wallet_nonces)
+        shadow._wallet_transactions = dict(self._wallet_transactions)
+        shadow._wallet_deposits = dict(self._wallet_deposits)
         shadow._sequence_base = self._sequence_base
         shadow._base_hash = self._base_hash
         shadow._last_hash = self._last_hash
