@@ -115,8 +115,14 @@ def read_snapshot(path: str | os.PathLike[str]) -> dict[str, Any]:
                 ("format", "ledger_id", "sequence", "last_hash", "state", "state_hash")}
     if document["snapshot_hash"] != _digest(unsigned):
         raise SnapshotError("SNAPSHOT_HASH_MISMATCH")
-    if not isinstance(document["sequence"], int) or document["sequence"] < 1:
+    if type(document["sequence"]) is not int or document["sequence"] < 1:
         raise SnapshotError("SNAPSHOT_SEQUENCE_INVALID")
+    if not isinstance(document["ledger_id"], str) or not document["ledger_id"]:
+        raise SnapshotError("SNAPSHOT_LEDGER_ID_INVALID")
+    if (not isinstance(document["last_hash"], str)
+            or not document["last_hash"].startswith("sha256:")
+            or len(document["last_hash"]) != 71):
+        raise SnapshotError("SNAPSHOT_LAST_HASH_INVALID")
     return document
 
 
@@ -167,17 +173,13 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
         if set(balances) != set(ACCOUNTS):
             raise SnapshotError("SNAPSHOT_ACCOUNT_SET_INVALID")
         parsed_balances = {key: parse_atomic(value) for key, value in balances.items()}
-        if any(value < 0 for key, value in parsed_balances.items()
-               if key.startswith("TREASURY_") and key in {
-                   "TREASURY_AVAILABLE", "TREASURY_RESERVED",
-                   "TREASURY_DISBURSEMENT_CLEARING", "TREASURY_REFUND_CLEARING",
-                   "TREASURY_FEE_CLEARING"}):
-            raise SnapshotError("SNAPSHOT_NEGATIVE_ASSET")
+        if any(value < 0 for value in parsed_balances.values()):
+            raise SnapshotError("SNAPSHOT_NEGATIVE_BALANCE")
         reservations = {}
         for key, value in state["reservations"].items():
             reservations[key] = {
                 "payload": value["payload"], "event_id": value["event_id"],
-                "original": parse_atomic(value["original"]),
+                "original": parse_atomic(value["original"], True),
                 "settled": parse_atomic(value["settled"]),
                 "released": parse_atomic(value["released"]),
             }
