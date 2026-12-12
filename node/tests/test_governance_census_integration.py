@@ -102,7 +102,7 @@ def test_census_governance_bundle_rejects_missing_or_tampered_membership_proof(t
     entries = [{"one_id": human["one_id"], "revision": 1,
                 "document_hash": "a" * 64, "eligibility": "eligible"}]
     census = FakeCertifiedCensus(entries)
-    governance = GovernanceStore(tmp_path / "governance.sqlite", registry, census_manager=census)
+    governance = GovernanceStore(tmp_path / "governance.sqlite", registry, census_manager=census, allow_legacy_rules=True)
     proposal = governance.create_proposal(
         human["one_id"], human_key, "general", "Census proof", "Proof-bound ballot.",
         {"resolution": "adopt"}, now=1)
