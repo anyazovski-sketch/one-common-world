@@ -236,8 +236,8 @@ class ConstitutionalRulesEngine:
             if revision == 1:
                 if parent is not None or epoch != 0 or height != 0:
                     raise RulesEngineError("invalid constitutional genesis history record")
-            elif parent != previous or command is None:
-                raise RulesEngineError("ruleset activation history is missing its parent or certified command")
+            elif parent != previous:
+                raise RulesEngineError("ruleset activation history has a broken parent hash")
             result.append({
                 "revision": revision, "ruleset_hash": digest, "previous_ruleset_hash": parent,
                 "activation_epoch": epoch, "activation_height": height,
@@ -279,7 +279,15 @@ class ConstitutionalRulesEngine:
             command = certificate["value"]
             current_history = self.history()
             next_revision = current_history[-1]["revision"] + 1
-            if command.get("ruleset", {}).get("revision") != next_revision:
+            revision = command.get("ruleset", {}).get("revision")
+            if revision < next_revision:
+                existing = current_history[revision - 1]
+                if (existing["ruleset_hash"] != command.get("ruleset_hash")
+                        or existing["activation_epoch"] != item["epoch"]
+                        or existing["activation_height"] != item["height"]):
+                    raise RulesEngineError("certified history conflicts with an already trusted local revision")
+                continue
+            if revision != next_revision:
                 raise RulesEngineError("ruleset history contains a skipped or reordered revision")
             self.verify_command(command)
             if self.apply_consensus_command(item["epoch"], item["height"], command):
