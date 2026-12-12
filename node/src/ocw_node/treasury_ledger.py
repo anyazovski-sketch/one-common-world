@@ -85,11 +85,12 @@ def _synchronized(method):
 
 class TreasuryLedger:
     """Append-only double-entry ledger with atomic reservations and replay guards."""
-    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None, snapshot_path: str | Path | None = None, snapshot_verifier=None, wallet_transfer_validator=None, wallet_deposit_validator=None, allocation_authorization_validator=None):
+    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None, snapshot_path: str | Path | None = None, snapshot_verifier=None, wallet_transfer_validator=None, wallet_deposit_validator=None, allocation_authorization_validator=None, reward_eligibility_validator=None):
         self.ledger_id = ledger_id
         self.wallet_transfer_validator = wallet_transfer_validator
         self.wallet_deposit_validator = wallet_deposit_validator
         self.allocation_authorization_validator = allocation_authorization_validator
+        self.reward_eligibility_validator = reward_eligibility_validator
         self._lock = threading.RLock()
         self._balances = {k: 0 for k in ACCOUNTS}
         self._journal: list[JournalEntry] = []
@@ -101,6 +102,7 @@ class TreasuryLedger:
         self._wallet_nonces: dict[str, int] = {}
         self._wallet_transactions: dict[str, str] = {}
         self._wallet_deposits: dict[str, str] = {}
+        self._reward_claims: dict[str, str] = {}
         self._sequence_base = 0
         self._base_hash = "sha256:" + "0"*64
         self._last_hash = self._base_hash
@@ -279,6 +281,7 @@ class TreasuryLedger:
             "wallet_nonces": dict(sorted(self._wallet_nonces.items())),
             "wallet_transactions": dict(sorted(self._wallet_transactions.items())),
             "wallet_deposits": dict(sorted(self._wallet_deposits.items())),
+            "reward_claims": dict(sorted(self._reward_claims.items())),
             "consensus_positions": dict(sorted(self._consensus_positions.items())),
         }
 
@@ -394,6 +397,20 @@ class TreasuryLedger:
                 raise PersistenceError("JOURNAL_ALLOCATION_AUTHORIZATION_INVALID") from exc
             if accepted is not True:
                 raise PersistenceError("JOURNAL_ALLOCATION_AUTHORIZATION_INVALID")
+        if entry.event_type == "economy.reward.claimed.v1":
+            if self.reward_eligibility_validator is None:
+                raise PersistenceError("JOURNAL_REWARD_ELIGIBILITY_VERIFIER_REQUIRED")
+            try:
+                accepted = self.reward_eligibility_validator(dict(payload))
+            except Exception as exc:
+                raise PersistenceError("JOURNAL_REWARD_ELIGIBILITY_INVALID") from exc
+            if accepted is not True:
+                raise PersistenceError("JOURNAL_REWARD_ELIGIBILITY_INVALID")
+            scope_key = self._reward_scope_key(payload)
+            fingerprint = "sha256:" + sha256(canonical_bytes(payload)).hexdigest()
+            if scope_key in self._reward_claims:
+                raise PersistenceError("JOURNAL_DUPLICATE_REWARD_CLAIM")
+            self._reward_claims[scope_key] = fingerprint
         if entry.event_type == "economy.wallet.deposit.settled.v1":
             if self.wallet_deposit_validator is None:
                 raise PersistenceError("JOURNAL_WALLET_DEPOSIT_VERIFIER_REQUIRED")
@@ -523,6 +540,83 @@ class TreasuryLedger:
                 "payload": dict(payload), "event_id": event_id,
                 "original": amount, "settled": 0, "released": 0,
             }
+        return committed
+
+    @staticmethod
+    def _reward_scope_key(payload):
+        scope = {
+            "reward_type": payload["reward_type"],
+            "source_id": payload["source_id"],
+            "beneficiary_one_id": payload["beneficiary_one_id"],
+        }
+        return sha256(canonical_bytes(scope)).hexdigest()
+
+    @_synchronized
+    def _settle_reward_claim(self, payload, event_id, idempotency_key):
+        required = {
+            "claim_id", "reward_type", "source_id", "beneficiary_one_id",
+            "destination_wallet", "beneficiary_role", "amount_atomic",
+            "eligibility_proof_digest", "identity_binding_digest",
+            "authorization_proof", "registered_coauthor_one_ids",
+        }
+        if not isinstance(payload, dict) or set(payload) != required:
+            raise LedgerError("REWARD_CLAIM_SCHEMA_INVALID")
+        string_fields = required - {"registered_coauthor_one_ids"}
+        if not all(isinstance(payload[key], str) and payload[key]
+                   for key in string_fields):
+            raise LedgerError("REWARD_CLAIM_SCHEMA_INVALID")
+        coauthors = payload["registered_coauthor_one_ids"]
+        if (not isinstance(coauthors, list)
+                or any(not isinstance(item, str) or not item for item in coauthors)
+                or len(coauthors) != len(set(coauthors))):
+            raise LedgerError("REWARD_CLAIM_SCHEMA_INVALID")
+        if (not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["eligibility_proof_digest"])
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["identity_binding_digest"])):
+            raise LedgerError("REWARD_CLAIM_PROOF_DIGEST_INVALID")
+        reward_rules = {
+            "REFERENDUM_VOTE": ("VOTER", "100"),
+            "ACCEPTED_INITIATIVE": ("ORIGINAL_AUTHOR", "10000"),
+        }
+        rule = reward_rules.get(payload["reward_type"])
+        if rule is None or (payload["beneficiary_role"], payload["amount_atomic"]) != rule:
+            raise LedgerError("REWARD_CLAIM_RULE_INVALID")
+        if payload["reward_type"] == "REFERENDUM_VOTE" and coauthors:
+            raise LedgerError("REWARD_CLAIM_SCHEMA_INVALID")
+        if payload["reward_type"] == "ACCEPTED_INITIATIVE" and coauthors:
+            raise LedgerError("INITIATIVE_COAUTHOR_ALLOCATION_POLICY_REQUIRED")
+        expected_claim_id = "reward:" + sha256(canonical_bytes({
+            "reward_type": payload["reward_type"],
+            "source_id": payload["source_id"],
+            "beneficiary_one_id": payload["beneficiary_one_id"],
+        })).hexdigest()
+        if (payload["claim_id"] != expected_claim_id
+                or idempotency_key != expected_claim_id
+                or not re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id)):
+            raise LedgerError("REWARD_CLAIM_REQUIRES_BFT_FINALITY")
+        scope_key = self._reward_scope_key(payload)
+        fingerprint = "sha256:" + sha256(canonical_bytes(payload)).hexdigest()
+        prior = self._reward_claims.get(scope_key)
+        if prior is not None:
+            if prior == fingerprint:
+                return False
+            raise LedgerError("REWARD_CLAIM_CONFLICT")
+        if self.reward_eligibility_validator is None:
+            raise LedgerError("REWARD_ELIGIBILITY_VERIFIER_REQUIRED")
+        try:
+            accepted = self.reward_eligibility_validator(dict(payload))
+        except Exception as exc:
+            raise LedgerError("REWARD_ELIGIBILITY_INVALID") from exc
+        if accepted is not True:
+            raise LedgerError("REWARD_ELIGIBILITY_INVALID")
+        committed = self._commit(
+            event_id, "economy.reward.claimed.v1", "reward", idempotency_key,
+            payload, [
+                Posting(wallet_account_id(payload["destination_wallet"]),
+                        "DEBIT", payload["amount_atomic"]),
+                Posting("REWARD_RESERVE_AVAILABLE", "CREDIT", payload["amount_atomic"]),
+            ])
+        if committed:
+            self._reward_claims[scope_key] = fingerprint
         return committed
 
     @_synchronized
@@ -766,6 +860,7 @@ class TreasuryLedger:
         shadow._wallet_nonces = dict(self._wallet_nonces)
         shadow._wallet_transactions = dict(self._wallet_transactions)
         shadow._wallet_deposits = dict(self._wallet_deposits)
+        shadow._reward_claims = dict(self._reward_claims)
         shadow._sequence_base = self._sequence_base
         shadow._base_hash = self._base_hash
         shadow._last_hash = self._last_hash
@@ -831,6 +926,8 @@ class TreasuryLedger:
             return self.authorize_payment(**p,event_id=eid,idempotency_key=key)
         if kind == "treasury.payment.settled.v1":
             return self.settle_payment(**p,event_id=eid,idempotency_key=key)
+        if kind == "economy.reward.claimed.v1":
+            return self._settle_reward_claim(p, eid, key)
         if kind == "economy.wallet.transfer.settled.v1":
             return self._settle_wallet_transfer(p, eid, key)
         if kind == "economy.wallet.deposit.settled.v1":
