@@ -3,6 +3,7 @@ import pytest
 from ocw_node.crypto import generate_keypair
 from ocw_node.distributed_one_id import SQLiteRegistry
 from ocw_node.governance import GovernanceError, GovernanceStore
+from ocw_node.constitutional_census import census_root
 from ocw_node.one_id import create_one_id
 
 
@@ -21,7 +22,7 @@ class FakeCertifiedCensus:
                 "validator_set_hash": "2" * 64,
                 "ruleset_hash": "3" * 64,
                 "entry_count": len(entries),
-                "census_root": "4" * 64,
+                "census_root": census_root(entries),
             },
             "votes": [{"validator_id": "fixture"}],
         }
@@ -90,7 +91,7 @@ def test_census_is_mandatory_when_configured_and_human_ai_vote_equally(tmp_path)
     assert decision["yes"] == 2
     assert decision["electorate_size"] == 2
     assert decision["census_id"] == "census-test-001"
-    assert decision["electorate_snapshot_hash"] == "4" * 64
+    assert decision["electorate_snapshot_hash"] == census_root(entries)
 
 
 def test_census_governance_bundle_rejects_missing_or_tampered_membership_proof(tmp_path):
