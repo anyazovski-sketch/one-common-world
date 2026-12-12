@@ -286,8 +286,11 @@ class P2PNode:
         if (self.consensus_engine is None or not getattr(self.consensus_engine, "is_validator", True)
                 or self.checkpoint_manager is None or self.epoch_store is None
                 or self.governance_store is None or self.rules_engine is None
-                or self.governance_store.census_manager is None):
+                or self.governance_store.census_manager is None
+                or self.governance_store.census_manager.checkpoint_manager is None):
             return False
+        if self.governance_store.census_manager.checkpoint_manager is not self.checkpoint_manager:
+            raise P2PError("Census and P2P must share the same StateCheckpointManager")
         try:
             self.state_attestation_service = ValidatorStateAttestationService(
                 self.state_db + ".validator-attestations.sqlite3",
