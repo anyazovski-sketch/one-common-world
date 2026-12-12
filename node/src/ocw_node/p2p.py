@@ -255,6 +255,10 @@ class P2PNode:
             def validate_application_value(value):
                 if previous_value_validator is not None:
                     previous_value_validator(value)
+                if isinstance(value, Mapping) and value.get("operation") == "governance.lifecycle.transition":
+                    if self.governance_lifecycle_scheduler is None:
+                        raise GovernanceError("validator has no Governance Lifecycle Scheduler configured")
+                    self.governance_lifecycle_scheduler.validate_command(value)
                 if isinstance(value, Mapping) and value.get("operation") == "governance.decision":
                     if self.decision_ledger is None:
                         raise GovernanceError("validator has no Constitutional Governance Layer configured")
@@ -296,6 +300,15 @@ class P2PNode:
         self.certificate_store = certificate_store
         if self.consensus_engine is not None:
             def apply_synced_application_command(epoch, height, value, digest):
+                if value.get("operation") == "governance.lifecycle.transition":
+                    if self.governance_lifecycle_scheduler is None:
+                        raise P2PError("Governance Lifecycle Scheduler is not configured")
+                    return self.governance_lifecycle_scheduler.apply_command(epoch, height, value, digest)
+                if value.get("operation") == "governance.lifecycle.transition":
+                    if self.governance_lifecycle_scheduler is None:
+                        raise P2PError("Governance Lifecycle Scheduler is not configured")
+                    self.governance_lifecycle_scheduler.apply_command(
+                        self.consensus_engine.members.epoch, height, value, digest)
                 if value.get("operation") == "governance.decision":
                     if self.decision_ledger is None:
                         raise P2PError("governance decision ledger is not configured")
@@ -1024,6 +1037,35 @@ class P2PNode:
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def submit_governance_lifecycle_transition(self, command: Mapping[str, Any],
+                                                       height: int) -> dict[str, Any]:
+        """Submit a deterministic lifecycle transition to the active BFT leader."""
+        self._require_bootstrap_ready()
+        if self.governance_lifecycle_scheduler is None or self.consensus_engine is None:
+            raise P2PError("BFT and Governance Lifecycle Scheduler must both be configured")
+        if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+            raise P2PError("height must be a non-negative integer")
+        self._require_ruleset_ready()
+        self.governance_lifecycle_scheduler.validate_command(command)
+        leader_id = self.consensus_engine.leader(
+            self.consensus_engine._state(height)["view"])
+        if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
+            outbound = self.consensus_engine.propose(height, dict(command))
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
+            return {"submitted": True, "leader": leader_id, "outbound_count": len(outbound)}
+        if leader_id not in self.consensus_peers:
+            raise P2PError("current BFT leader is not configured as a consensus peer")
+        leader_peer_id = node_id_for_key(self.consensus_engine.members.validators[leader_id])
+        if leader_peer_id not in self.trusted_peers:
+            raise P2PError("current BFT leader P2P identity is not pinned")
+        host, port = self.consensus_peers[leader_id]
+        result = await self.request(
+            leader_peer_id, host, port, "consensus.propose",
+            {"height": height, "value": dict(command)})
+        return {"submitted": True, "leader": leader_id, "result": result}
 
     async def submit_governance_decision(self, proposal_id: str, height: int) -> dict[str, Any]:
         """Submit a closed governance result to the active BFT leader."""
