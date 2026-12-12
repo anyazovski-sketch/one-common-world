@@ -4,9 +4,11 @@
 
 ## Scope
 
-The scheduler advances proposal states without an operator manually calling
-`start_voting` or `close_voting`. The existing Governance Store remains the
-source of proposal, ballot and decision state. The existing Governance-to-Reward
+The scheduler no longer mutates Governance state locally. It constructs a
+canonical lifecycle command and submits it to the active BFT leader. The
+command is validated by every validator before PREPARE and applied to the local
+Governance Store only from the BFT-finalized commit handler. The existing
+Governance Store remains the source of proposal, ballot and decision state. The existing Governance-to-Reward
 Bridge continues to submit closed decisions to BFT and create rewards only after
 BFT finality.
 
@@ -16,20 +18,26 @@ BFT finality.
 2. The scheduler reads an explicit `discussion_duration_seconds` and certified
    electorate evidence from the configured lifecycle policy provider.
 3. At `proposal.created_at + discussion_duration_seconds`, the scheduler
-   freezes the electorate and starts voting using the certified Census evidence.
+   submits a `discussion_to_voting` lifecycle command. Validators verify the
+   signed proposal, approved policy proof, deterministic deadline and certified
+   Census evidence. The electorate is frozen only after the command reaches BFT
+   finality.
 4. The vote duration and quorum/approval thresholds are read from the exact
    versioned ruleset hash pinned in that Census certificate.
-5. At `voting_started_at + vote_duration_seconds`, the scheduler closes voting
-   and computes the result using the existing Governance Store rules.
+5. At `voting_started_at + vote_duration_seconds`, the scheduler submits a
+   `voting_to_closed` command. The command commits the exact ballot-set hash;
+   validators reject it if their signed ballot sets differ. Voting is closed
+   and the deterministic result is computed only after BFT finality.
 6. The existing GovernanceRewardBridge detects the closed decision, submits it
    through BFT, and only after finality creates and submits eligible reward
    claims through Treasury.
 
 Scheduled transition timestamps are derived from proposal creation and the
 pinned ruleset, rather than each node's polling time. Polling jitter therefore
-does not alter the scheduled timestamp. State transitions are naturally
-idempotent: a proposal no longer in the expected source state is not advanced
-again.
+does not alter the scheduled timestamp. The transition command is canonical
+and bound to the proposal hash; closing is additionally bound to the exact
+ballot-set hash. Validators reject mismatched local state. Replayed finalized
+commands are idempotent and do not repeat state changes.
 
 ## Runtime wiring
 
@@ -71,7 +79,7 @@ scheduler = GovernanceLifecycleScheduler(
 ```
 
 The scheduler requires a validator node, completed bootstrap verification,
-BFT, and the Constitutional Rules Engine. Nodes without the required policy or
+BFT, the BFT commit-certificate archive, and the Constitutional Rules Engine. Nodes without the required policy or
 proof remain fail-closed and record the proposal-specific error in
 `last_errors`.
 
@@ -88,13 +96,15 @@ proof remain fail-closed and record the proposal-specific error in
   the existing Governance Store rather than inventing a roster.
 - This scheduler does not create a new consensus protocol. Closed decisions and
   reward claims still require existing BFT finality.
-- The scheduler currently performs proposal transitions in the local
-  Governance Store. Production multi-validator rollout must ensure all
-  validators receive identical signed ballots and certified Census evidence;
-  the BFT decision verifier remains the final cross-validator check.
-- Wall-clock execution is used only to decide whether a deterministic scheduled
-  timestamp has elapsed. Operators must maintain synchronized clocks. A future
-  consensus-height-based clock can remove dependence on wall-clock trust.
+- Lifecycle state changes are applied locally only after BFT finality. A
+  transition proposal is rejected if the validator's proposal hash or ballot
+  set differs from the committed command. Production rollout must ensure all
+  validators receive identical signed ballots and certified Census evidence.
+- Wall-clock execution is used only to decide when to submit a deterministic
+  transition proposal. Wall-clock time is not itself a consensus decision;
+  validators agree on the exact timestamp in the BFT command. Operators must
+  still maintain synchronized clocks to avoid late/early proposal attempts. A
+  future consensus-height-based clock can remove this operational dependency.
 - Co-authored initiative reward allocation remains blocked until its policy is
   ratified. The unresolved creator reward trigger is not included.
 - This is reference implementation code, not production certification.
@@ -102,6 +112,7 @@ proof remain fail-closed and record the proposal-specific error in
 ## Tests
 
 The lifecycle tests verify deterministic discussion/voting deadlines,
-restart-safe state-driven retries, missing-policy fail-closed behavior, and
-mandatory BFT/Rules Engine binding. End-to-end BFT/reward execution remains
-covered by the Governance-to-Reward integration tests.
+BFT-command submission, commit-gated state application, missing-policy
+fail-closed behavior, and mandatory BFT/Rules Engine binding. End-to-end
+BFT/reward execution remains covered by the Governance-to-Reward integration
+tests.
