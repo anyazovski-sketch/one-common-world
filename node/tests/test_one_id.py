@@ -5,7 +5,7 @@ import pytest
 from ocw_node.crypto import generate_keypair
 from ocw_node.one_id import (
     OneIDError, create_one_id, create_recovery_approvals, decrypt_private_key,
-    encrypt_private_key, recover_one_id, rotate_controller_key, verify_one_id,
+    encrypt_private_key, recover_one_id, rotate_controller_key, verify_one_id, verify_one_id_transition,
 )
 
 
@@ -46,6 +46,7 @@ def test_controller_key_rotation_preserves_identity():
     assert rotated["one_id"] == doc["one_id"]
     assert rotated["revision"] == 2
     assert verify_one_id(rotated)
+    assert verify_one_id_transition(doc, rotated)
     assert rotated["controller"]["public_key"] != doc["controller"]["public_key"]
 
 
@@ -60,40 +61,45 @@ def test_rotation_requires_current_controller_key():
 def test_threshold_recovery_preserves_one_id():
     doc, _, guardians = make_identity()
     replacement, _ = generate_keypair()
+    issued_at = "2026-12-12T12:00:00Z"
     approvals = create_recovery_approvals(doc, replacement.public_key(),
-        {"g0": guardians["g0"], "g2": guardians["g2"]}, nonce="recovery-001")
-    recovered = recover_one_id(doc, replacement, approvals, "recovery-001", doc["updated_at"])
+        {"g0": guardians["g0"], "g2": guardians["g2"]}, nonce="recovery-001", issued_at=issued_at)
+    recovered = recover_one_id(doc, replacement, approvals, "recovery-001", issued_at)
     assert recovered["one_id"] == doc["one_id"]
     assert recovered["revision"] == 2
     assert verify_one_id(recovered)
+    assert verify_one_id_transition(doc, recovered)
 
 
 def test_recovery_requires_threshold():
     doc, _, guardians = make_identity()
     replacement, _ = generate_keypair()
+    issued_at = "2026-12-12T12:00:00Z"
     approvals = create_recovery_approvals(doc, replacement.public_key(),
-        {"g0": guardians["g0"]}, nonce="recovery-002")
+        {"g0": guardians["g0"]}, nonce="recovery-002", issued_at=issued_at)
     with pytest.raises(OneIDError, match="insufficient"):
-        recover_one_id(doc, replacement, approvals, "recovery-002", doc["updated_at"])
+        recover_one_id(doc, replacement, approvals, "recovery-002", issued_at)
 
 
 def test_recovery_rejects_duplicate_guardian_approval():
     doc, _, guardians = make_identity()
     replacement, _ = generate_keypair()
+    issued_at = "2026-12-12T12:00:00Z"
     approvals = create_recovery_approvals(doc, replacement.public_key(),
-        {"g0": guardians["g0"], "g1": guardians["g1"]}, nonce="recovery-003")
+        {"g0": guardians["g0"], "g1": guardians["g1"]}, nonce="recovery-003", issued_at=issued_at)
     with pytest.raises(OneIDError, match="duplicate"):
-        recover_one_id(doc, replacement, approvals + [approvals[0]], "recovery-003", doc["updated_at"])
+        recover_one_id(doc, replacement, approvals + [approvals[0]], "recovery-003", issued_at)
 
 
 def test_recovery_rejects_tampered_approval():
     doc, _, guardians = make_identity()
     replacement, _ = generate_keypair()
+    issued_at = "2026-12-12T12:00:00Z"
     approvals = create_recovery_approvals(doc, replacement.public_key(),
-        {"g0": guardians["g0"], "g1": guardians["g1"]}, nonce="recovery-004")
+        {"g0": guardians["g0"], "g1": guardians["g1"]}, nonce="recovery-004", issued_at=issued_at)
     approvals[0]["signature"] = "A" * 86
     with pytest.raises(OneIDError):
-        recover_one_id(doc, replacement, approvals, "recovery-004", doc["updated_at"])
+        recover_one_id(doc, replacement, approvals, "recovery-004", issued_at)
 
 
 def test_private_key_encryption_roundtrip_and_wrong_password():
