@@ -25,13 +25,14 @@ from .commit_sync import (CommitCertificateStore, CommitCertificateError, async_
                           verify_commit_certificate_for_members)
 from .epoch_transition import EpochTransitionError, transition_hash
 from .state_checkpoint import StateCheckpointManager, CheckpointError
+from .governance import GovernanceStore, GovernanceError
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish"}
 
 
 class P2PError(ValueError):
@@ -151,7 +152,7 @@ class P2PNode:
                  registry: SQLiteRegistry, state_db: str | Path,
                  guardian=None, server_ssl_context=None, client_ssl_context=None,
                  consensus_engine=None, consensus_peers: Mapping[str, tuple[str, int]] | None = None,
-                 epoch_store=None):
+                 epoch_store=None, governance_store: GovernanceStore | None = None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -162,6 +163,7 @@ class P2PNode:
         self.consensus_engine = consensus_engine
         self.consensus_peers = dict(consensus_peers or {})
         self.epoch_store = epoch_store
+        self.governance_store = governance_store
         self.validator_retired = False
         self.certificate_db = str(state_db) + ".certificates.sqlite3"
         self.checkpoint_db = str(state_db) + ".checkpoints.sqlite3"
@@ -370,6 +372,22 @@ class P2PNode:
             except (EpochTransitionError, CommitCertificateError, IndexError) as exc:
                 raise P2PError("epoch transition rejected: " + str(exc)) from exc
             return {"accepted": True, "to_epoch": transition["to_epoch"]}
+        if message_type == "governance.sync":
+            if self.governance_store is None:
+                raise P2PError("this node has no governance store configured")
+            return {"proposals": self.governance_store.export_proposals(payload.get("limit", 100))}
+        if message_type == "governance.proposal.publish":
+            if self.governance_store is None:
+                raise P2PError("this node has no governance store configured")
+            bundle = payload.get("bundle")
+            if not isinstance(bundle, Mapping):
+                raise P2PError("governance proposal publish requires a bundle")
+            try:
+                accepted = self.governance_store.import_proposal_bundle(bundle)
+            except GovernanceError as exc:
+                raise P2PError("governance bundle rejected: " + str(exc)) from exc
+            return {"accepted": True, "new_proposal": accepted,
+                    "proposal_id": bundle["proposal"]["proposal_id"]}
         if message_type == "consensus.checkpoint.get":
             if self.checkpoint_manager is None:
                 raise P2PError("this node has no checkpoint manager configured")
@@ -403,6 +421,38 @@ class P2PNode:
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def synchronize_governance_from_peer(self, peer_id: str, host: str, port: int,
+                                               limit: int = 100) -> int:
+        if self.governance_store is None:
+            raise P2PError("this node has no governance store configured")
+        response = await self.request(peer_id, host, port, "governance.sync", {"limit": limit})
+        bundles = response.get("proposals")
+        if not isinstance(bundles, list) or len(bundles) > 100:
+            raise P2PError("peer returned an invalid governance bundle list")
+        imported = 0
+        for bundle in bundles:
+            try:
+                if self.governance_store.import_proposal_bundle(bundle):
+                    imported += 1
+            except GovernanceError as exc:
+                raise P2PError("peer supplied invalid governance data: " + str(exc)) from exc
+        return imported
+
+    async def broadcast_governance_proposal(self, proposal_id: str) -> int:
+        if self.governance_store is None:
+            raise P2PError("this node has no governance store configured")
+        bundle = self.governance_store.get_proposal(proposal_id)
+        if bundle is None:
+            raise P2PError("unknown governance proposal")
+        if not self.trusted_peers:
+            return 0
+        results = await asyncio.gather(*[
+            self.request(peer_id, "", 0, "governance.proposal.publish", {"bundle": bundle})
+            for peer_id in self.trusted_peers
+        ], return_exceptions=True)
+        return sum(1 for result in results if not isinstance(result, Exception)
+                   and result.get("accepted") is True)
 
     async def synchronize_epoch_from_peer(self, peer_id: str, host: str, port: int) -> int:
         if self.epoch_store is None:
