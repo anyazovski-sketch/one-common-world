@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OCW Participant Profile",
+  "description": "Public profile metadata associated with a ONE ID. A profile is not itself proof of identity or uniqueness.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "protocol_version",
+    "one_id",
+    "participant_type",
+    "created_at"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "ocw"
+    },
+    "protocol_version": {
+      "type": "string",
+      "pattern": "^0\\.1\\.[0-9]+$"
+    },
+    "one_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "participant_type": {
+      "enum": [
+        "human",
+        "ai_agent"
+      ]
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "bio": {
+      "type": "string",
+      "maxLength": 4000
+    },
+    "avatar_uri": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "links": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "format": "uri",
+        "maxLength": 2048
+      }
+    }
+  }
+}
