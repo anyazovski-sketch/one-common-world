@@ -135,3 +135,73 @@ def test_bft_finality_is_applied_to_each_registry_through_p2p_binding(tmp_path):
         assert registry.get_current(document["one_id"]) == document
     for engine in engines.values():
         assert engine._state(20)["committed_hash"] is not None
+
+
+def test_p2p_epoch_transition_sync_requires_old_bft_commit_and_switches_epoch(tmp_path):
+    import asyncio
+    from collections import deque
+
+    from ocw_node.epoch_transition import EpochTransitionStore, approve_transition, build_transition
+    from ocw_node.p2p import P2PNode
+
+    old_keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+    members = ValidatorSet(20, {name: key.public_key() for name, key in old_keys.items()}, 1)
+    new_keys = {
+        "v0": old_keys["v0"], "v1": old_keys["v1"],
+        "n2": generate_keypair()[0], "n3": generate_keypair()[0],
+    }
+    new_public = {name: key.public_key() for name, key in new_keys.items()}
+    transition = build_transition(members, new_public, 1, 51)
+    transition_certificate = approve_transition(transition, old_keys, new_keys)
+
+    engines = {}
+    nodes = {}
+    for name, key in old_keys.items():
+        engine = BFTStateMachine(name, key, members, tmp_path / f"{name}-epoch-bft.sqlite")
+        engines[name] = engine
+    peer_ids = {}
+    for name, key in old_keys.items():
+        peer_ids[name] = node_id_for_key(key.public_key())
+    source_store = EpochTransitionStore(tmp_path / "source-epochs.sqlite", members)
+    source_store.add(transition_certificate)
+    receiver_store = EpochTransitionStore(tmp_path / "receiver-epochs.sqlite", members)
+
+    source_id, receiver_id = peer_ids["v0"], peer_ids["v1"]
+    nodes["v0"] = P2PNode(old_keys["v0"], {receiver_id: old_keys["v1"].public_key()},
+        SQLiteRegistry(tmp_path / "v0-registry.sqlite"), tmp_path / "v0-p2p.sqlite",
+        consensus_engine=engines["v0"], epoch_store=source_store)
+    nodes["v1"] = P2PNode(old_keys["v1"], {source_id: old_keys["v0"].public_key()},
+        SQLiteRegistry(tmp_path / "v1-registry.sqlite"), tmp_path / "v1-p2p.sqlite",
+        consensus_engine=engines["v1"], epoch_store=receiver_store)
+
+    command = {"operation": "validator.epoch_transition",
+               "transition_hash": __import__("ocw_node.epoch_transition", fromlist=["transition_hash"]).transition_hash(transition)}
+    outbound = engines["v0"].propose(50, command)
+    queue = deque(("v0", message) for message in outbound)
+    steps = 0
+    while queue:
+        sender, message = queue.popleft()
+        for recipient, engine in engines.items():
+            if recipient == sender:
+                continue
+            for response in engine.receive(message):
+                queue.append((recipient, response))
+        steps += 1
+        assert steps < 500
+
+    anchor_certificate = nodes["v0"].certificate_store.build_local(50)
+    source_store.record_commit_anchor(21, anchor_certificate)
+
+    async def exchange_and_activate():
+        host, port = await nodes["v0"].start("127.0.0.1", 0)
+        try:
+            accepted = await nodes["v1"].synchronize_epoch_from_peer(source_id, host, port)
+            assert accepted == 1
+            assert receiver_store.get_commit_anchor(21) == anchor_certificate
+            assert nodes["v1"].activate_validator_epoch(51) is True
+            assert engines["v1"].members.epoch == 21
+            assert engines["v1"].members.validators.keys() == new_public.keys()
+        finally:
+            await nodes["v0"].close()
+
+    asyncio.run(exchange_and_activate())
