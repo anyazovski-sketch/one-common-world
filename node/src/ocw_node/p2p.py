@@ -171,6 +171,7 @@ class P2PNode:
         self.rules_engine = rules_engine
         if not isinstance(allow_legacy_rules, bool):
             raise P2PError("allow_legacy_rules must be boolean")
+        self.allow_legacy_rules = allow_legacy_rules
         if (self.consensus_engine is not None and governance_store is not None
                 and self.rules_engine is None and not allow_legacy_rules):
             raise P2PError("BFT governance nodes require the Constitutional Rules Engine")
@@ -190,14 +191,12 @@ class P2PNode:
                 if isinstance(value, Mapping) and value.get("operation") == "governance.decision":
                     if self.decision_ledger is None:
                         raise GovernanceError("validator has no Constitutional Governance Layer configured")
-                    if self.rules_engine is None:
-                        raise GovernanceError("validator has no Constitutional Rules Engine configured")
-                    self.rules_engine.require_bootstrap_verified()
+                    self._require_ruleset_ready()
                     self.decision_ledger.verify_command(value)
                 if isinstance(value, Mapping) and value.get("operation") == "governance.ruleset.activate":
                     if self.rules_engine is None:
                         raise GovernanceError("validator has no Constitutional Rules Engine configured")
-                    self.rules_engine.require_bootstrap_verified()
+                    self._require_ruleset_ready()
                     self.rules_engine.verify_command(value)
             self.consensus_engine.value_validator = validate_application_value
         self.validator_retired = False
@@ -323,6 +322,16 @@ class P2PNode:
             except Exception:
                 pass
 
+    def _require_ruleset_ready(self) -> None:
+        if self.rules_engine is None:
+            if self.allow_legacy_rules:
+                return
+            raise P2PError("Constitutional Rules Engine is not configured")
+        try:
+            self.rules_engine.require_bootstrap_verified()
+        except RulesEngineError as exc:
+            raise P2PError(str(exc)) from exc
+
     def _verified_validator_set_for_epoch(self, epoch: int):
         if self.epoch_store is None:
             raise P2PError("validator epoch history is not configured")
@@ -393,9 +402,7 @@ class P2PNode:
                 if self.decision_ledger is None:
                     raise P2PError("constitutional decision ledger is not configured")
                 try:
-                    if self.rules_engine is None:
-                        raise P2PError("Constitutional Rules Engine is not configured")
-                    self.rules_engine.require_bootstrap_verified()
+                    self._require_ruleset_ready()
                     self.decision_ledger.verify_command(value)
                 except DecisionLedgerError as exc:
                     raise P2PError("governance decision rejected before BFT proposal: " + str(exc)) from exc
@@ -605,7 +612,7 @@ class P2PNode:
             raise P2PError("BFT and Constitutional Decision Ledger must both be configured")
         if isinstance(height, bool) or not isinstance(height, int) or height < 0:
             raise P2PError("height must be a non-negative integer")
-        self.rules_engine.require_bootstrap_verified()
+        self._require_ruleset_ready()
         command = self.decision_ledger.command_for_proposal(proposal_id)
         self.decision_ledger.verify_command(command)
         if self.validator_retired:
