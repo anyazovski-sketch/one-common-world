@@ -212,7 +212,7 @@ class CommitCertificateStore:
                     certificate["value"], certificate["value_hash"])
             except Exception as exc:
                 raise CommitCertificateError("finalized governance application command could not be applied: " + str(exc)) from exc
-        elif operation != "validator.epoch_transition":
+        elif operation not in {"validator.epoch_transition", "treasury.snapshot.checkpoint"}:
             try:
                 applied = self.registry.apply_consensus_command(
                     certificate["epoch"], certificate["height"], certificate["value"],
@@ -259,7 +259,7 @@ class CommitCertificateStore:
                 if self.command_handler(certificate["epoch"], height, certificate["value"],
                                         certificate["value_hash"]):
                     recovered += 1
-            elif self.registry is not None and operation != "validator.epoch_transition":
+            elif self.registry is not None and operation not in {"validator.epoch_transition", "treasury.snapshot.checkpoint"}:
                 if self.registry.apply_consensus_command(
                     certificate["epoch"], height, certificate["value"],
                     certificate["value_hash"], historical_replay=True):
