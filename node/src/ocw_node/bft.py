@@ -141,7 +141,7 @@ class BFTStateMachine:
         with sqlite3.connect(self.database) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS bft_state (
                 epoch INTEGER NOT NULL, height INTEGER NOT NULL, view INTEGER NOT NULL,
-                prepared_view INTEGER, prepared_hash TEXT, prepared_value BLOB,
+                prepared_view INTEGER, prepared_hash TEXT, prepared_value BLOB, prepared_qc BLOB,
                 committed_hash TEXT, committed_value BLOB,
                 PRIMARY KEY(epoch,height))""")
             db.execute("""CREATE TABLE IF NOT EXISTS bft_messages (
@@ -155,28 +155,31 @@ class BFTStateMachine:
     def _state(self, height: int) -> dict[str, Any]:
         with sqlite3.connect(self.database) as db:
             row = db.execute(
-                "SELECT view,prepared_view,prepared_hash,prepared_value,committed_hash,committed_value "
+                "SELECT view,prepared_view,prepared_hash,prepared_value,prepared_qc,committed_hash,committed_value "
                 "FROM bft_state WHERE epoch=? AND height=?", (self.members.epoch, height)
             ).fetchone()
             if row is None:
                 db.execute("INSERT INTO bft_state(epoch,height,view) VALUES(?,?,0)",
                            (self.members.epoch, height))
                 return {"view": 0, "prepared_view": None, "prepared_hash": None,
-                        "prepared_value": None, "committed_hash": None, "committed_value": None}
+                        "prepared_value": None, "prepared_qc": None,
+                        "committed_hash": None, "committed_value": None}
         return {"view": row[0], "prepared_view": row[1], "prepared_hash": row[2],
                 "prepared_value": json.loads(row[3]) if row[3] else None,
-                "committed_hash": row[4],
-                "committed_value": json.loads(row[5]) if row[5] else None}
+                "prepared_qc": json.loads(row[4]) if row[4] else None,
+                "committed_hash": row[5],
+                "committed_value": json.loads(row[6]) if row[6] else None}
 
     def _save_state(self, height: int, **fields: Any) -> None:
         current = self._state(height)
         current.update(fields)
         with sqlite3.connect(self.database) as db:
             db.execute("""INSERT OR REPLACE INTO bft_state
-                (epoch,height,view,prepared_view,prepared_hash,prepared_value,committed_hash,committed_value)
-                VALUES(?,?,?,?,?,?,?,?)""",
+                (epoch,height,view,prepared_view,prepared_hash,prepared_value,prepared_qc,committed_hash,committed_value)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
                 (self.members.epoch, height, current["view"], current["prepared_view"],
                  current["prepared_hash"], rfc8785.dumps(current["prepared_value"]).decode() if current["prepared_value"] is not None else None,
+                 rfc8785.dumps(current["prepared_qc"]).decode() if current["prepared_qc"] is not None else None,
                  current["committed_hash"], rfc8785.dumps(current["committed_value"]).decode() if current["committed_value"] is not None else None))
 
     def leader(self, view: int) -> str:
@@ -236,11 +239,10 @@ class BFTStateMachine:
         state = self._state(height)
         prepared = None
         if state["prepared_hash"] is not None:
-            prepare_messages = self._messages(height, state["prepared_view"], "PREPARE")
             prepared = {"prepared_view": state["prepared_view"],
                         "value_hash": state["prepared_hash"],
                         "value": state["prepared_value"],
-                        "prepare_qc": [m["payload"]["vote"] for m in prepare_messages]}
+                        "prepare_qc": state["prepared_qc"]}
         return self._emit("VIEW_CHANGE", height, target_view, {"target_view": target_view, "prepared": prepared})
 
     def request_view_change(self, height: int, target_view: int | None = None) -> list[dict[str, Any]]:
@@ -268,7 +270,7 @@ class BFTStateMachine:
         if value_digest(value) != digest:
             raise BFTError("prepared value hash mismatch")
         verify_inner_qc(prepared.get("prepare_qc"), self.members, height, pview, "PREPARE", digest)
-        return pview, digest, value
+        return pview, digest, value, list(prepared.get("prepare_qc"))
 
     def _new_view(self, height: int, target: int) -> dict[str, Any]:
         changes = self._messages(height, target, "VIEW_CHANGE")
@@ -325,7 +327,8 @@ class BFTStateMachine:
             if len(votes) >= self.members.quorum_size:
                 verify_inner_qc(votes, self.members, height, view, "PREPARE", digest)
                 self._save_state(height, prepared_view=view, prepared_hash=digest,
-                                 prepared_value=self._proposal_value(height, view, digest))
+                                 prepared_value=self._proposal_value(height, view, digest),
+                                 prepared_qc=votes)
                 commit_out = self._commit(height, view, digest)
                 pending = [m["payload"]["vote"] for m in self._messages(height, view, "COMMIT")]
                 if len(pending) >= self.members.quorum_size:
@@ -406,7 +409,8 @@ class BFTStateMachine:
             self._save_state(height, view=view,
                 prepared_view=selected[0] if selected else None,
                 prepared_hash=selected[1] if selected else None,
-                prepared_value=selected[2] if selected else None)
+                prepared_value=selected[2] if selected else None,
+                prepared_qc=selected[3] if selected else None)
             if value is None:
                 return []
             proposal = self._emit("PROPOSE", height, view, {"value": value, "value_hash": digest})
