@@ -75,7 +75,13 @@ def export_snapshot(registry, epoch: int, height: int) -> dict[str, Any]:
             columns = [row["name"] for row in db.execute(f"PRAGMA table_info({table})")]
             order_sql = ",".join(order)
             rows = db.execute(f"SELECT * FROM {table} ORDER BY {order_sql}").fetchall()
-            tables[table] = [[row[column] for column in columns] for row in rows]
+            # These timestamps are local audit metadata, not consensus state.
+            # Normalize them so honest replicas derive the same state root.
+            volatile = {"applied_at", "consumed_at"}
+            tables[table] = [[
+                "1970-01-01T00:00:00Z" if column in volatile else row[column]
+                for column in columns
+            ] for row in rows]
     # The snapshot is a prefix state: no consensus ledger row may be beyond its anchor.
     for row in tables["consensus_applied"]:
         if row[0] == epoch and row[1] > height:
