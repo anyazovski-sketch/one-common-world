@@ -23,7 +23,7 @@ def setup_sources():
         i = int(peer[-1])
         return create_state_attestation(pairs[i][0], f"v{i}", 0, 10,
             {**commitments, "checkpoint_certificate_hash": cert_hash})
-    verifier = MultiSourceStateVerifier(members, peers, fetch, lambda cert: cert == certificate)
+    verifier = MultiSourceStateVerifier(members, peers, fetch, lambda cert: cert == certificate, lambda evidence: True)
     return pairs, members, peers, commitments, certificate, verifier
 
 
@@ -97,3 +97,19 @@ def test_duplicate_validator_sources_rejected():
     with pytest.raises(MultiSourceVerificationError, match="duplicate"):
         MultiSourceStateVerifier(members, {"peer0": "v0", "peer1": "v0"},
                                  verifier.fetch_attestation, lambda cert: True)
+
+
+
+def test_local_evidence_verifier_is_mandatory():
+    pairs, members, peers, commitments, cert, verifier = setup_sources()
+    with pytest.raises(MultiSourceVerificationError, match="local evidence verifier is mandatory"):
+        MultiSourceStateVerifier(members, peers, verifier.fetch_attestation,
+                                 verifier.verify_checkpoint_certificate, None)
+
+
+def test_local_evidence_mismatch_fails_closed():
+    pairs, members, peers, commitments, cert, verifier = setup_sources()
+    verifier.verify_evidence = lambda evidence: False
+    with pytest.raises(MultiSourceVerificationError, match="local recovery evidence"):
+        asyncio.run(verifier.verify(expected_epoch=0, expected_height=10,
+                                     checkpoint_certificate=cert))
