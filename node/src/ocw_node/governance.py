@@ -574,6 +574,17 @@ class GovernanceStore:
         if decision is not None:
             if decision.get("proposal_id") != pid or decision.get("proposal_hash") != _digest(dict(proposal)):
                 raise GovernanceError("decision does not bind this proposal")
+            if census_bundle is not None:
+                census_statement = census_bundle["certificate"]["statement"]
+                expected_census_fields = {
+                    "census_id": census_statement["census_id"],
+                    "census_root": census_statement["census_root"],
+                    "census_epoch": census_statement["epoch"],
+                    "census_height": census_statement["height"],
+                    "census_ruleset_hash": census_statement["ruleset_hash"],
+                }
+                if any(decision.get(key) != value for key, value in expected_census_fields.items()):
+                    raise GovernanceError("decision does not bind the certified census")
             ballots = bundle.get("ballots", [])
             yes = sum(x.get("choice") == "yes" for x in ballots)
             no = sum(x.get("choice") == "no" for x in ballots)
