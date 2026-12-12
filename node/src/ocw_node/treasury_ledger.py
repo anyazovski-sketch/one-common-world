@@ -96,6 +96,7 @@ class TreasuryLedger:
         self._consensus_positions: dict[str, int] = {}
         self._reservations: dict[str, dict[str, Any]] = {}
         self._payments: dict[str, dict[str, Any]] = {}
+        self._wallet_nonces: dict[str, int] = {}
         self._sequence_base = 0
         self._base_hash = "sha256:" + "0"*64
         self._last_hash = self._base_hash
@@ -271,6 +272,7 @@ class TreasuryLedger:
                 for (source, key), fingerprint in sorted(self._idempotency.items())
             ],
             "event_ids": dict(sorted(self._event_ids.items())),
+            "wallet_nonces": dict(sorted(self._wallet_nonces.items())),
             "consensus_positions": dict(sorted(self._consensus_positions.items())),
         }
 
@@ -463,16 +465,15 @@ class TreasuryLedger:
                 or treasury_share + reward_share != total_fee
                 or payload["fee_parameter_version"] != "ONE-FEE-0.1.2"):
             raise LedgerError("WALLET_FEE_PARAMETERS_INVALID")
-        if event_id != "wallet-transfer:" + payload["transaction_id"] or idempotency_key != payload["transaction_id"]:
+        local_event = event_id == "wallet-transfer:" + payload["transaction_id"]
+        consensus_event = bool(re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id))
+        if (not (local_event or consensus_event)
+                or idempotency_key != payload["transaction_id"]):
             raise LedgerError("WALLET_TRANSFER_EVENT_BINDING_INVALID")
         # Exact retries are left to the journal's idempotency fingerprint.
         if event_id not in self._event_ids:
-            prior_nonces = [
-                entry.payload["nonce"] for entry in self._journal
-                if entry.event_type == "economy.wallet.transfer.settled.v1"
-                and entry.payload.get("sender_wallet") == payload["sender_wallet"]
-            ]
-            if prior_nonces and payload["nonce"] <= max(prior_nonces):
+            previous_nonce = self._wallet_nonces.get(payload["sender_wallet"], 0)
+            if payload["nonce"] <= previous_nonce:
                 raise LedgerError("WALLET_NONCE_REPLAY")
             if self.wallet_transfer_validator is None:
                 raise LedgerError("WALLET_AUTHORIZATION_VERIFIER_REQUIRED")
@@ -492,8 +493,11 @@ class TreasuryLedger:
         if reward_share:
             postings.append(Posting("REWARD_RESERVE_AVAILABLE", "DEBIT",
                                     payload["reward_reserve_share_atomic"]))
-        return self._commit(event_id, "economy.wallet.transfer.settled.v1", "wallet",
-                            idempotency_key, payload, postings)
+        committed = self._commit(event_id, "economy.wallet.transfer.settled.v1", "wallet",
+                                 idempotency_key, payload, postings)
+        if committed:
+            self._wallet_nonces[payload["sender_wallet"]] = payload["nonce"]
+        return committed
 
     @_synchronized
     def fund_genesis(self, amount_atomic, event_id, idempotency_key="genesis:opening"):
@@ -623,6 +627,7 @@ class TreasuryLedger:
         shadow._consensus_positions = dict(self._consensus_positions)
         shadow._reservations = {key: dict(item) for key, item in self._reservations.items()}
         shadow._payments = {key: dict(item) for key, item in self._payments.items()}
+        shadow._wallet_nonces = dict(self._wallet_nonces)
         shadow._sequence_base = self._sequence_base
         shadow._base_hash = self._base_hash
         shadow._last_hash = self._last_hash
