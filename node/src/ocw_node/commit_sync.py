@@ -20,6 +20,33 @@ class CommitCertificateError(ValueError):
     """Invalid, incomplete, or conflicting commit certificate."""
 
 
+def verify_commit_certificate_for_members(certificate: Mapping[str, Any], members) -> bool:
+    """Verify a commit certificate against an explicitly supplied historical epoch set."""
+    required = {"protocol", "protocol_version", "epoch", "height", "view",
+                "value_hash", "value", "prepare_qc", "commit_qc"}
+    if not isinstance(certificate, Mapping) or set(certificate) != required:
+        raise CommitCertificateError("malformed commit certificate")
+    if certificate["protocol"] != "ocw-commit-certificate" or certificate["protocol_version"] != "0.1.0":
+        raise CommitCertificateError("unsupported commit certificate version")
+    for field in ("epoch", "height", "view"):
+        value = certificate[field]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise CommitCertificateError("invalid " + field)
+    if certificate["epoch"] != members.epoch:
+        raise CommitCertificateError("commit certificate belongs to another epoch")
+    digest = value_digest(certificate["value"])
+    if digest != certificate["value_hash"]:
+        raise CommitCertificateError("commit certificate command hash mismatch")
+    try:
+        verify_inner_qc(certificate["prepare_qc"], members, certificate["height"],
+                        certificate["view"], "PREPARE", digest)
+        verify_inner_qc(certificate["commit_qc"], members, certificate["height"],
+                        certificate["view"], "COMMIT", digest)
+    except (BFTError, TypeError, KeyError) as exc:
+        raise CommitCertificateError("invalid historical quorum proof: " + str(exc)) from exc
+    return True
+
+
 class CommitCertificateStore:
     """Persistent certificate archive bound to one configured BFT validator epoch."""
 
@@ -163,15 +190,16 @@ class CommitCertificateStore:
                 (certificate["epoch"], certificate["height"])).fetchone()["h"]
         if prior is not None and certificate["height"] != prior + 1:
             raise CommitCertificateError("missing certified height before this command")
-        try:
-            applied = self.registry.apply_consensus_command(
-                certificate["epoch"], certificate["height"], certificate["value"],
-                certificate["value_hash"], historical_replay=True)
-        except TypeError:
-            # Older Registry adapters do not yet expose the historical replay flag.
-            applied = self.registry.apply_consensus_command(
-                certificate["epoch"], certificate["height"], certificate["value"],
-                certificate["value_hash"])
+        applied = False
+        if certificate["value"].get("operation") != "validator.epoch_transition":
+            try:
+                applied = self.registry.apply_consensus_command(
+                    certificate["epoch"], certificate["height"], certificate["value"],
+                    certificate["value_hash"], historical_replay=True)
+            except TypeError:
+                applied = self.registry.apply_consensus_command(
+                    certificate["epoch"], certificate["height"], certificate["value"],
+                    certificate["value_hash"])
         self.engine._save_state(
             certificate["height"], view=certificate["view"],
             prepared_view=certificate["view"], prepared_hash=certificate["value_hash"],
@@ -201,7 +229,7 @@ class CommitCertificateStore:
         for height in heights:
             certificate = self.build_local(height)
             self.store(certificate)
-            if self.registry is not None:
+            if self.registry is not None and certificate["value"].get("operation") != "validator.epoch_transition":
                 if self.registry.apply_consensus_command(
                     certificate["epoch"], height, certificate["value"],
                     certificate["value_hash"], historical_replay=True):
