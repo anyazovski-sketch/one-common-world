@@ -420,10 +420,10 @@ class BFTStateMachine:
             if message["payload"].get("value_hash") != digest:
                 raise BFTError("proposal value hash mismatch")
             try:
+                if self.value_validator is not None:
+                    self.value_validator(value)
                 if self.value_validator_at is not None:
                     self.value_validator_at(height, value)
-                elif self.value_validator is not None:
-                    self.value_validator(value)
             except Exception as exc:
                 raise BFTError("application value rejected before PREPARE: " + str(exc)) from exc
             if state["prepared_hash"] and state["prepared_hash"] != digest:
