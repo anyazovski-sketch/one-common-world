@@ -165,7 +165,7 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
     """Restore derived state after certificate and journal-anchor verification."""
     state = document["state"]
     required = {"balances", "reservations", "payments", "idempotency", "event_ids", "consensus_positions"}
-    if set(state) != required:
+    if set(state) not in (required, required | {"wallet_nonces"}):
         raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
     try:
         from ocw_node.treasury_ledger import ACCOUNTS, WALLET_ACCOUNT, parse_atomic
@@ -216,6 +216,11 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
                 or type(value) is not int or value < 0
                 for key, value in consensus_positions.items()):
             raise SnapshotError("SNAPSHOT_CONSENSUS_POSITIONS_INVALID")
+        wallet_nonces = state.get("wallet_nonces", {})
+        if not isinstance(wallet_nonces, dict) or any(
+                not isinstance(key, str) or not key or type(value) is not int or value < 1
+                for key, value in wallet_nonces.items()):
+            raise SnapshotError("SNAPSHOT_WALLET_NONCES_INVALID")
         if not isinstance(state["reservations"], dict) or not isinstance(state["payments"], dict):
             raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
         ledger._balances = parsed_balances
@@ -223,6 +228,7 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
         ledger._payments = payments
         ledger._idempotency = idempotency
         ledger._event_ids = dict(event_ids)
+        ledger._wallet_nonces = dict(wallet_nonces)
         ledger._consensus_positions = dict(consensus_positions)
         ledger._sequence_base = document["sequence"]
         ledger._base_hash = document["last_hash"]
