@@ -28,13 +28,14 @@ from .state_checkpoint import StateCheckpointManager, CheckpointError
 from .governance import GovernanceStore, GovernanceError
 from .decision_ledger import ConstitutionalDecisionLedger, DecisionLedgerError
 from .bft import value_digest
+from .constitutional_rules import ACTIVATION_OPERATION, RulesEngineError
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get"}
 
 
 class P2PError(ValueError):
@@ -449,6 +450,47 @@ class P2PNode:
             except (EpochTransitionError, CommitCertificateError, GovernanceError, IndexError) as exc:
                 raise P2PError("epoch transition rejected: " + str(exc)) from exc
             return {"accepted": True, "to_epoch": transition["to_epoch"]}
+        if message_type == "ruleset.history.get":
+            if self.rules_engine is None or self.epoch_store is None or self.certificate_store is None:
+                raise P2PError("ruleset history export requires Rules Engine, validator epoch history and BFT certificate archive")
+            try:
+                history = self.rules_engine.history()
+                activations = []
+                with sqlite3.connect(self.certificate_db) as db:
+                    for record in history[1:]:
+                        row = db.execute(
+                            "SELECT certificate_json FROM commit_certificates WHERE epoch=? AND height=?",
+                            (record["activation_epoch"], record["activation_height"])).fetchone()
+                        if row is None:
+                            raise P2PError("missing BFT commit certificate for ruleset revision " + str(record["revision"]))
+                        certificate = json.loads(row[0])
+                        members = self.epoch_store.validator_set_for_epoch(record["activation_epoch"])
+                        verify_commit_certificate_for_members(certificate, members)
+                        command = certificate.get("value")
+                        if (certificate["epoch"] != record["activation_epoch"]
+                                or certificate["height"] != record["activation_height"]
+                                or not isinstance(command, Mapping)
+                                or command.get("operation") != ACTIVATION_OPERATION
+                                or command.get("ruleset_hash") != record["ruleset_hash"]
+                                or command.get("previous_ruleset_hash") != record["previous_ruleset_hash"]
+                                or command.get("ruleset") != record["ruleset"]):
+                            raise P2PError("archived BFT certificate conflicts with ruleset history")
+                        if record["activation_command"] is not None and record["activation_command"] != command:
+                            raise P2PError("persisted activation command conflicts with BFT certificate")
+                        activations.append({"epoch": record["activation_epoch"],
+                                            "height": record["activation_height"],
+                                            "commit_certificate": certificate})
+                package = {
+                    "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
+                    "genesis_hash": history[0]["ruleset_hash"], "activations": activations,
+                }
+                if len(rfc8785.dumps(package)) > MAX_FRAME_BYTES - 4096:
+                    raise P2PError("ruleset history exceeds one-frame limit; chunked transfer is required")
+                return package
+            except P2PError:
+                raise
+            except Exception as exc:
+                raise P2PError("cannot export independently verifiable ruleset history: " + str(exc)) from exc
         if message_type == "governance.finalized.get":
             if self.decision_ledger is None:
                 raise P2PError("constitutional decision ledger is not configured")
@@ -573,6 +615,22 @@ class P2PNode:
             return await self.synchronize_from_peer(peer_id, host, port, start_height, limit)
         except (P2PError, CommitCertificateError) as exc:
             raise P2PError("constitutional decision anti-entropy failed: " + str(exc)) from exc
+
+    async def synchronize_ruleset_history_from_peer(self, peer_id: str, host: str, port: int) -> int:
+        """Bootstrap append-only rulesets from genesis using historical BFT certificates."""
+        if self.rules_engine is None or self.epoch_store is None:
+            raise P2PError("local Rules Engine and complete trusted validator epoch history are required")
+        response = await self.request(peer_id, host, port, "ruleset.history.get", {})
+        try:
+            def verify_historical_certificate(certificate):
+                epoch = certificate.get("epoch")
+                members = self.epoch_store.validator_set_for_epoch(epoch)
+                return verify_commit_certificate_for_members(certificate, members)
+            imported = self.rules_engine.import_certified_history(
+                response, verify_historical_certificate)
+        except Exception as exc:
+            raise P2PError("ruleset history bootstrap rejected: " + str(exc)) from exc
+        return imported
 
     async def synchronize_governance_from_peer(self, peer_id: str, host: str, port: int,
                                                limit: int = 100) -> int:
