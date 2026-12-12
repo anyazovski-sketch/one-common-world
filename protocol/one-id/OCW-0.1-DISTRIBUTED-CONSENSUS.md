@@ -113,15 +113,27 @@ The bootstrap validator set is configured explicitly. The network's constitution
 - Publish validator-set changes, commit certificates, and auditable state checkpoints.
 - Independently review cryptographic code, deterministic execution, key custody, and the complete view-change protocol before production use.
 
-## 11. Current reference implementation
+## 11. Deterministic Registry application
+
+The reference `SQLiteRegistry.apply_consensus_command(epoch, height, command, value_hash)` is the application boundary for finalized BFT values. Accepted commands are strictly typed as `identity.genesis` or `identity.transition`; they carry the full signed ONE ID document and, for threshold recovery, the request ID.
+
+The applier recomputes the canonical command digest, revalidates the genesis document or adjacent transition against the current Registry head, and applies the identity update plus a `consensus_applied` ledger row in the same SQLite transaction. The ledger key is (epoch, height): an exact replay is a no-op, while a different digest at the same slot is rejected. Recovery request consumption is part of that same transaction.
+
+Each P2P node configured with a BFT engine automatically binds the engine's finality callback to its local Registry applier. Direct `identity.publish` is disabled in this configuration. Thus a replica does not expose a new current ONE ID revision until its local BFT engine has verified a COMMIT quorum.
+
+This is still a per-node SQLite application adapter, not proof that all nodes are globally synchronized: message delivery, commit-certificate archival, rollback-resistant storage, and recovery of lagging replicas remain operational requirements.
+
+## 12. Current reference implementation
 
 - `node/src/ocw_node/consensus.py`: validator-set constraints, signed vote primitives, QC verification, and durable per-round anti-equivocation.
 - `node/src/ocw_node/bft.py`: signed proposal/prepare/commit/view-change/new-view messages, prepared-lock proofs, safe leader rotation, durable state, and commit callback.
-- `node/src/ocw_node/p2p.py`: `consensus.propose` and `consensus.message` transport integration; direct identity publishing is disabled when BFT is configured.
+- `node/src/ocw_node/p2p.py`: `consensus.propose` and `consensus.message` transport integration; finality callback binding; direct identity publishing disabled when BFT is configured.
+- `node/src/ocw_node/distributed_one_id.py`: atomic, idempotent consensus command application to the local Registry.
 - `node/tests/test_bft.py`: commit finality, view-change lock preservation, rejection of conflicting proposals, quorum requirements, and restart persistence.
+- `node/tests/test_distributed_one_id.py` and `node/tests/test_p2p.py`: command replay/conflict protection and replicated Registry application after BFT finality.
 
-The implementation is a reference engine. Its command semantics are supplied by the deployment's deterministic validator/commit handler; it is not yet a production registry or a permissionless consensus network.
+The implementation is a reference engine with a deterministic Registry adapter; it is not yet a production registry or a permissionless consensus network.
 
-## 12. Non-goals and explicit limitations
+## 13. Non-goals and explicit limitations
 
 This baseline does not claim permissionless validator membership, global consensus, censorship resistance, production availability, or resistance to compromise of more than f validators. It does not change ONE ID lifecycle rules or the ONE token economy. Basic social participation remains independent of token balances and transaction fees.
