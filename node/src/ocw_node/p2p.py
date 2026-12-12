@@ -562,6 +562,7 @@ class P2PNode:
             return {"attestation": dict(result)}
         if message_type == "treasury.snapshot.get":
             self._require_bootstrap_ready()
+            self._require_treasury_integrity()
             if self.treasury_snapshot_path is None or not self.treasury_snapshot_path.is_file():
                 raise P2PError("this peer has no published Treasury snapshot")
             offset, chunk_size = payload.get("offset", 0), payload.get("chunk_size", 512 * 1024)
@@ -1710,6 +1711,8 @@ class P2PNode:
             raise P2PError("recovery requires at least two sources and a page limit from 1 to 100")
         if self.consensus_engine is None or self.treasury_integrity_monitor.healthy:
             raise P2PError("BFT must be configured and Treasury must be quarantined")
+        if self.treasury_snapshot_anchor_verifier is None:
+            raise P2PError("a trusted snapshot checkpoint anchor verifier is required")
         async with self._treasury_recovery_lock:
             self.treasury_integrity_monitor.invalidate("TREASURY_SNAPSHOT_FAST_RECOVERY_IN_PROGRESS")
             active_epoch = self.consensus_engine.members.epoch
@@ -1867,8 +1870,10 @@ class P2PNode:
                 return history
 
             suffix_candidates = []
-            for peer_id, host, port in selected_snapshot_group:
+            source_addresses = {peer_id: (host, port) for peer_id, host, port in sources}
+            for peer_id, _document in selected_snapshot_group:
                 try:
+                    host, port = source_addresses[peer_id]
                     suffix = await fetch_suffix(peer_id, host, port)
                     coordinates = tuple((item["epoch"], item["height"], item["value_hash"]) for item in suffix)
                     suffix_candidates.append((peer_id, coordinates, suffix))
