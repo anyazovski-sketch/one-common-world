@@ -74,9 +74,8 @@ def test_duplicate_json_members_are_rejected():
         strict_json_loads('{"role":"user","role":"admin"}')
 
 
-def test_floating_point_and_unsafe_integers_are_rejected():
-    with pytest.raises(OCWCryptoError):
-        canonicalize_event({"amount": 1.25})
+def test_jcs_numbers_and_unsafe_integers():
+    assert canonicalize_event({"amount": 1.25}) == b'{"amount":1.25}'
     with pytest.raises(OCWCryptoError):
         canonicalize_event({"amount": 2**53})
 
@@ -129,3 +128,13 @@ def test_generated_keypair_signs_and_verifies():
     assert raw_public_key_bytes(public_key) == raw_public_key_bytes(
         private_key.public_key()
     )
+
+def test_default_schema_path_resolves_from_installed_package():
+    vector = load_vector()
+    private_key = private_key_from_seed(
+        bytes.fromhex(vector["private_seed_hex_test_only"])
+    )
+    signed = sign_event(vector["event_without_signature"], private_key)
+    # This test is run from the repository checkout; the default lookup must
+    # resolve to the repository protocol schema directory.
+    validate_event(signed)
