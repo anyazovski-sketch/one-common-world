@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OCW Signed Event",
-  "description": "Common envelope for an OCW 0.1 signed event. Schema validation does not verify the signature. Canonical serialization and the exact signature preimage are specified separately and remain an open interoperability requirement.",
+  "description": "Common envelope for an OCW 0.1 signed event. Signature verification follows protocol/signatures/OCW-0.1-CANONICAL-EVENT-SIGNATURES.md: RFC 8785 JCS over the top-level event object with signature omitted, prefixed by OCW-EVENT-V1 LF, then verified with Ed25519.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -72,7 +72,8 @@
           "pattern": "^[A-Za-z0-9_-]{86}$",
           "description": "64-byte Ed25519 signature encoded as unpadded base64url."
         }
-      }
+      },
+      "description": "Ed25519 signature over the canonical event bytes defined in the OCW 0.1 signature specification."
     }
   }
 }
