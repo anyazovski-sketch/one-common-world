@@ -30,13 +30,14 @@ from .decision_ledger import ConstitutionalDecisionLedger, DecisionLedgerError
 from .bft import value_digest
 from .constitutional_rules import ACTIVATION_OPERATION, RulesEngineError
 from .validator_attestation import ValidatorStateAttestationService, ValidatorAttestationError
+from .treasury_security import create_replica_attestation
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get"}
 
 
 class P2PError(ValueError):
@@ -160,7 +161,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -169,6 +170,9 @@ class P2PNode:
         if treasury_snapshot_anchor_verifier is not None and not callable(treasury_snapshot_anchor_verifier):
             raise P2PError("treasury_snapshot_anchor_verifier must be callable")
         self.treasury_snapshot_anchor_verifier = treasury_snapshot_anchor_verifier
+        if treasury_replica_attestation_provider is not None and not callable(treasury_replica_attestation_provider):
+            raise P2PError("treasury_replica_attestation_provider must be callable")
+        self.treasury_replica_attestation_provider = treasury_replica_attestation_provider
         if treasury_ledger is not None and not all(callable(getattr(treasury_ledger, name, None))
                 for name in ("validate_consensus_command", "apply_consensus_command")):
             raise P2PError("treasury_ledger does not implement the consensus Ledger interface")
@@ -464,6 +468,33 @@ class P2PNode:
             if not isinstance(result, Mapping):
                 raise P2PError("state attestation provider returned a non-object")
             return {"attestation": dict(result)}
+        if message_type == "treasury.replica.attestation.get":
+            self._require_bootstrap_ready()
+            if self.treasury_ledger is None or self.consensus_engine is None:
+                raise P2PError("Treasury Ledger and BFT engine are required for replica attestation")
+            provider = self.treasury_replica_attestation_provider
+            if provider is None:
+                raise P2PError("Treasury replica attestation provider is not configured")
+            epoch, height, nonce = payload.get("epoch"), payload.get("height"), payload.get("nonce")
+            if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0
+                    or isinstance(height, bool) or not isinstance(height, int) or height < 0
+                    or not isinstance(nonce, str) or not 16 <= len(nonce) <= 256):
+                raise P2PError("Treasury replica attestation requires valid epoch, height and fresh nonce")
+            if (self.consensus_engine.members.epoch != epoch
+                    or getattr(self.consensus_engine, "last_committed_height", height) < height):
+                raise P2PError("Treasury replica is not synchronized to the requested BFT position")
+            result = provider(epoch, height, nonce)
+            if hasattr(result, "__await__"):
+                result = await result
+            if not isinstance(result, Mapping):
+                raise P2PError("Treasury replica attestation provider returned a non-object")
+            attestation = dict(result)
+            if (attestation.get("validator_id") != getattr(self.consensus_engine, "validator_id", None)
+                    or attestation.get("epoch") != epoch or attestation.get("height") != height
+                    or attestation.get("nonce") != nonce
+                    or attestation.get("ledger_id") != self.treasury_ledger.ledger_id):
+                raise P2PError("Treasury replica provider returned evidence for another validator or scope")
+            return {"attestation": attestation}
         if message_type == "validator.independence.get":
             self._require_bootstrap_ready()
             if self.independence_evidence_provider is None:
