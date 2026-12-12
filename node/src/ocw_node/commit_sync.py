@@ -188,6 +188,16 @@ class CommitCertificateStore:
             certificates.append(certificate)
         return certificates
 
+    def epoch_tip_height(self, epoch: int) -> int:
+        """Return the highest archived height for an epoch, or -1 when absent."""
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
+            raise CommitCertificateError("invalid epoch")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT MAX(height) AS h FROM commit_certificates WHERE epoch=?",
+                (epoch,)).fetchone()
+        return -1 if row["h"] is None else row["h"]
+
     def export_epoch_range(self, epoch: int, start_height: int, limit: int,
                            validator_set) -> list[dict[str, Any]]:
         """Export a bounded historical epoch range after verifying every certificate."""
