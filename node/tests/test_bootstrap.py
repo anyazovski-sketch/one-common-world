@@ -89,9 +89,9 @@ class FakeNode:
         self.consensus_engine = None
         self.certificate_store = None
         self.checkpoint_manager = None
-        self.bootstrap_required = False
-        self.bootstrap_ready = True
-        self.bootstrap_stage = "not_required"
+        self.bootstrap_required = True
+        self.bootstrap_ready = False
+        self.bootstrap_stage = "quarantined"
         self._bootstrap_in_progress = False
         self.calls = []
         self.rules_fail = rules_fail
