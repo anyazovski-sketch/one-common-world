@@ -9,6 +9,7 @@ from ocw_node.bootstrap import BootstrapError, UnifiedNodeBootstrap
 from ocw_node.consensus import ValidatorSet
 from ocw_node.crypto import generate_keypair
 from ocw_node.epoch_transition import validator_set_hash
+from ocw_node.treasury_security import ExternalEd25519Signer, create_replica_attestation
 
 
 class FakeEpochStore:
@@ -94,7 +95,20 @@ class FakeMultiSourceVerifier:
 class FakeNode:
     def __init__(self, tmp_path, rules_fail=False):
         private, _ = generate_keypair()
+        self.private_key = private
         self.members = ValidatorSet(0, {"v0": private.public_key()}, 0)
+        class FakeTreasuryLedger:
+            ledger_id = "ocw:treasury:one"
+            _sequence_base = 0
+            journal = []
+            last_hash = "sha256:" + "0" * 64
+            def export_snapshot_state(self):
+                return {"balances": {}, "reservations": {}, "payments": {}}
+        self.treasury_ledger = FakeTreasuryLedger()
+        signer = ExternalEd25519Signer(private.public_key(), private.sign)
+        self.treasury_replica_attestation_provider = lambda epoch, height, nonce: create_replica_attestation(
+            self.treasury_ledger, "v0", epoch, height, nonce, signer
+        )
         self.epoch_store = FakeEpochStore(self.members)
         self.registry = object()
         self.state_db = str(tmp_path / "observer-node.sqlite")
@@ -179,7 +193,7 @@ def test_unified_bootstrap_runs_stages_in_order_and_admits_only_at_end(tmp_path,
     assert report.completed_stages == [
         "trust_anchor", "validator_epochs", "checkpoint", "registry",
         "ruleset_history", "census", "governance", "finality",
-        "multi_source_verification", "admitted",
+        "multi_source_verification", "treasury_replica_audit", "admitted",
     ]
     assert node.bootstrap_required is True
     assert node.bootstrap_ready is True
