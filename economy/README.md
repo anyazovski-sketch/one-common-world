@@ -25,6 +25,7 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 - [ONE Transaction Fee Specification](ONE-TRANSACTION-FEE-SPEC.md)
 - [ONE Treasury Governance Protocol](ONE-TREASURY-GOVERNANCE-PROTOCOL.md) (legacy architecture reference)
 - [ONE Autonomous Treasury Protocol](ONE-AUTONOMOUS-TREASURY-PROTOCOL.md)
+- [ONE Autonomous Allocation Algorithm](ONE-AUTONOMOUS-ALLOCATION-ALGORITHM.md)
 - [OCW 0.1 Technical Specification](../docs/OCW-0.1-TECHNICAL-SPECIFICATION.md)
 
 ## Reward policy recorded by the project
@@ -37,6 +38,6 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 
 This directory currently defines policy and specifications; it does not yet contain a production wallet, transaction engine, treasury, or reward engine.
 
-Before production activation, the project must approve genesis allocation and custody, creator reward trigger, reward payout ledger, wallet key custody/recovery, treasury operational parameters, and transaction settlement integration. The accepted operating direction is a fully algorithmic Autonomous Treasury: routine allocations and payments are executed by deterministic, public protocol rules without manual user votes or discretionary treasury officers. Allocation formulas, limits, custody thresholds, emergency controls, and other operational parameters still require specification and adoption. The Autonomous Treasury Protocol is a specification only; no production Treasury has been deployed.
+Before production activation, the project must approve genesis allocation and custody, creator reward trigger, reward payout ledger, wallet key custody/recovery, treasury operational parameters, and transaction settlement integration. The accepted operating direction is a fully algorithmic Autonomous Treasury: routine allocations and payments are executed by deterministic, public protocol rules without manual user votes or discretionary treasury officers. The allocation formula and eligibility/scoring architecture are specified in ONE Autonomous Allocation Algorithm. Its numerical weights, threshold, caps, allocation epoch, reserve target, evidence standards, custody thresholds, emergency controls, and other activation parameters still require adoption. The Autonomous Treasury Protocol is a specification only; no production Treasury has been deployed.
 
 No implementation may invent local network-wide economic parameters or claim production readiness without conformance tests and security review.
