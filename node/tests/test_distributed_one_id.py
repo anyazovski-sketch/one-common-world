@@ -137,3 +137,34 @@ def test_guardian_rejects_tampered_signed_request():
     request["expires_at"] = (now + timedelta(minutes=30)).isoformat(timespec="seconds").replace("+00:00", "Z")
     with pytest.raises(DistributedOneIDError):
         GuardianNode("g0", guardians["g0"]).approve(doc, request, now=now)
+
+
+
+def test_consensus_applier_is_atomic_idempotent_and_rejects_conflicting_height(tmp_path):
+    from ocw_node.bft import value_digest
+
+    doc, _, _ = make_identity()
+    registry = SQLiteRegistry(tmp_path / "consensus-registry.sqlite")
+    command = {"operation": "identity.genesis", "document": doc}
+    digest = value_digest(command)
+    assert registry.apply_consensus_command(4, 1, command, digest) is True
+    assert registry.get_current(doc["one_id"]) == doc
+    assert registry.apply_consensus_command(4, 1, command, digest) is False
+    conflicting = {"operation": "identity.genesis", "document": {**doc, "display_name": "other"}}
+    with pytest.raises(DistributedOneIDError, match="conflicting command"):
+        registry.apply_consensus_command(4, 1, conflicting, value_digest(conflicting))
+
+
+def test_consensus_applier_commits_valid_transition_and_rejects_replay(tmp_path):
+    from ocw_node.bft import value_digest
+
+    doc, controller, _ = make_identity()
+    registry = SQLiteRegistry(tmp_path / "consensus-transition.sqlite")
+    registry.register_genesis(doc)
+    replacement, _ = generate_keypair()
+    rotated = rotate_controller_key(doc, controller, replacement)
+    command = {"operation": "identity.transition", "document": rotated}
+    digest = value_digest(command)
+    assert registry.apply_consensus_command(4, 2, command, digest) is True
+    assert registry.get_current(doc["one_id"]) == rotated
+    assert registry.apply_consensus_command(4, 2, command, digest) is False
