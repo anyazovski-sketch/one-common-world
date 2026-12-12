@@ -19,7 +19,7 @@ default interval is 30 seconds; deployments may set
 
 Each cycle:
 
-1. Verify the local append-only Ledger hash chain.
+1. Verify the local append-only Ledger hash chain and re-read the complete durable journal, including any snapshotted prefix, to validate sequence, hash links and final commitment.
 2. Resolve the active BFT validator set and latest locally finalized height.
 3. Generate a fresh unpredictable nonce.
 4. Collect signed replica attestations from distinct active validators over
