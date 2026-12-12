@@ -247,17 +247,27 @@ class EpochTransitionStore:
         return True
 
     def add(self, certificate: Mapping[str, Any]) -> bool:
+        if not isinstance(certificate, Mapping) or not isinstance(certificate.get("transition"), Mapping):
+            raise EpochTransitionError("malformed epoch transition certificate")
+        transition = _transition_statement(certificate["transition"])
+        digest = transition_hash(transition)
+        # Exact replay is idempotent even after later epochs have been accepted.
+        with self._connect() as db:
+            row = db.execute("SELECT transition_hash FROM epoch_transitions WHERE to_epoch=?",
+                             (transition["to_epoch"],)).fetchone()
+            if row:
+                if row["transition_hash"] == digest:
+                    return False
+                raise EpochTransitionError("conflicting transition already stored for this epoch")
         chain = self._load_chain()
         current = self.genesis_set if not chain else self._set_from_transition(chain[-1]["transition"])
         previous = ZERO_HASH if not chain else transition_hash(chain[-1]["transition"])
         last_height = 0 if not chain else chain[-1]["transition"]["activation_height"]
         self._verify_against(certificate, current, previous, last_height)
-        transition = certificate["transition"]
-        digest = transition_hash(transition)
         encoded = rfc8785.dumps(dict(certificate))
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT transition_hash,certificate_json FROM epoch_transitions WHERE to_epoch=?",
+            row = db.execute("SELECT transition_hash FROM epoch_transitions WHERE to_epoch=?",
                              (transition["to_epoch"],)).fetchone()
             if row:
                 if row["transition_hash"] != digest:
