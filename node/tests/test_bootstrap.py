@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -118,7 +119,8 @@ class FakeNode:
 
     async def request(self, peer, host, port, message_type, payload):
         if message_type == "governance.sync":
-            return {"proposals": [], "offset": 0, "total_count": 0}
+            return {"proposals": [], "offset": 0, "total_count": 0,
+                    "state_hash": hashlib.sha256(b"OCW-GOVERNANCE-STATE-V1\\n").hexdigest()}
         if message_type == "consensus.sync.request":
             return {"certificates": []}
         raise AssertionError(message_type)
