@@ -2,6 +2,8 @@ import asyncio
 
 import pytest
 
+from ocw_node.bft import BFTStateMachine
+from ocw_node.consensus import ValidatorSet
 from ocw_node.crypto import generate_keypair
 from ocw_node.distributed_one_id import SQLiteRegistry
 from ocw_node.one_id import create_one_id
@@ -75,4 +77,22 @@ def test_received_message_id_is_durably_replay_protected(tmp_path):
         await node._consume_message_id("peer-a", "unique-message-identifier-123")
         with pytest.raises(P2PError, match="replayed"):
             await node._consume_message_id("peer-a", "unique-message-identifier-123")
+    asyncio.run(scenario())
+
+
+
+def test_p2p_routes_proposals_to_bft_and_disables_direct_identity_publish(tmp_path):
+    async def scenario():
+        keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+        members = ValidatorSet(9, {name: key.public_key() for name, key in keys.items()}, 1)
+        engine = BFTStateMachine("v0", keys["v0"], members, tmp_path / "bft.sqlite")
+        node = P2PNode(keys["v0"], {}, SQLiteRegistry(tmp_path / "registry.sqlite"),
+                       tmp_path / "p2p.sqlite", consensus_engine=engine)
+        result = await node._dispatch("consensus.propose", {
+            "height": 1, "value": {"operation": "identity.genesis", "one_id": "one:test"}
+        })
+        assert result["accepted"] is True
+        assert result["outbound_count"] == 2
+        with pytest.raises(P2PError, match="direct identity.publish is disabled"):
+            await node._dispatch("identity.publish", {"document": {"one_id": "one:test"}})
     asyncio.run(scenario())
