@@ -17,6 +17,7 @@ import rfc8785
 from cryptography.exceptions import InvalidSignature
 
 from .crypto import raw_public_key_bytes
+from .one_id import _document_hash, verify_one_id, verify_one_id_transition
 from .commit_sync import CommitCertificateError, CommitCertificateStore
 
 CHECKPOINT_DOMAIN = b"OCW-STATE-CHECKPOINT-V1\n"
@@ -97,8 +98,80 @@ def export_snapshot(registry, epoch: int, height: int) -> dict[str, Any]:
     return snapshot
 
 
+def _validator_set_hash(members) -> str:
+    material = {
+        validator_id: _b64e(raw_public_key_bytes(public_key))
+        for validator_id, public_key in sorted(members.validators.items())
+    }
+    return hashlib.sha256(b"OCW-VALIDATOR-SET-V1\\n" + rfc8785.dumps({
+        "epoch": members.epoch, "validators": material
+    })).hexdigest()
+
+
+def _validate_snapshot_contents(snapshot: Mapping[str, Any]) -> None:
+    tables = snapshot["tables"]
+    identities: dict[str, tuple[int, str, dict[str, Any]]] = {}
+    histories: dict[str, list[tuple[int, str, dict[str, Any], str | None]]] = {}
+    for row in tables["transitions"]:
+        if not isinstance(row, list) or len(row) != 5:
+            raise CheckpointError("invalid transition row")
+        one_id, revision, digest, document_json, request_id = row
+        try:
+            document = json.loads(document_json)
+        except (TypeError, ValueError) as exc:
+            raise CheckpointError("invalid transition document JSON") from exc
+        if (not verify_one_id(document) or document.get("one_id") != one_id
+                or document.get("revision") != revision or _document_hash(document) != digest):
+            raise CheckpointError("transition document or hash is invalid")
+        transition = document.get("transition", {})
+        if request_id is not None and transition.get("nonce") != request_id:
+            raise CheckpointError("transition recovery request binding is invalid")
+        histories.setdefault(one_id, []).append((revision, digest, document, request_id))
+    for one_id, history in histories.items():
+        history.sort(key=lambda item: item[0])
+        previous = None
+        for expected_revision, (revision, _digest, document, _request_id) in enumerate(history, 1):
+            if revision != expected_revision:
+                raise CheckpointError("ONE ID transition history has a revision gap")
+            if previous is None:
+                if revision != 1:
+                    raise CheckpointError("ONE ID history does not start at genesis")
+            elif not verify_one_id_transition(previous, document):
+                raise CheckpointError("ONE ID transition chain is invalid")
+            previous = document
+        identities[one_id] = (history[-1][0], history[-1][1], history[-1][2])
+    for row in tables["identities"]:
+        if not isinstance(row, list) or len(row) != 5:
+            raise CheckpointError("invalid identity row")
+        one_id, revision, digest, document_json, _status = row
+        try:
+            document = json.loads(document_json)
+        except (TypeError, ValueError) as exc:
+            raise CheckpointError("invalid current identity JSON") from exc
+        if (not verify_one_id(document) or document.get("one_id") != one_id
+                or document.get("revision") != revision or _document_hash(document) != digest):
+            raise CheckpointError("current ONE ID document or hash is invalid")
+        head = identities.get(one_id)
+        if head is None or head[0] != revision or head[1] != digest:
+            raise CheckpointError("current ONE ID does not match transition history")
+    if set(identities) != {row[0] for row in tables["identities"]}:
+        raise CheckpointError("snapshot contains orphaned transition histories")
+    consumed = {row[0]: (row[1], row[2]) for row in tables["consumed_requests"]}
+    transition_requests = {
+        request_id: one_id
+        for one_id, history in histories.items()
+        for _revision, _digest, _document, request_id in history
+        if request_id is not None
+    }
+    if any(transition_requests.get(request_id) != one_id for request_id, (one_id, _hash) in consumed.items()):
+        raise CheckpointError("snapshot contains an unbound consumed recovery request")
+    epoch_rows = sorted(row[1] for row in tables["consensus_applied"] if row[0] == snapshot["epoch"])
+    if epoch_rows != list(range(snapshot["height"] + 1)):
+        raise CheckpointError("snapshot consensus ledger is not contiguous through checkpoint height")
+
+
 def _checkpoint_statement(epoch: int, height: int, state_root: str,
-                          validator_id: str) -> dict[str, Any]:
+                          validator_set_hash: str, validator_id: str) -> dict[str, Any]:
     if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (epoch, height)):
         raise CheckpointError("invalid checkpoint epoch or height")
     if not isinstance(state_root, str) or len(state_root) != 64:
@@ -109,6 +182,8 @@ def _checkpoint_statement(epoch: int, height: int, state_root: str,
         raise CheckpointError("invalid state root") from exc
     if len(raw) != 32 or state_root != state_root.lower():
         raise CheckpointError("invalid state root")
+    if not isinstance(validator_set_hash, str) or len(validator_set_hash) != 64:
+        raise CheckpointError("invalid validator set hash")
     if not isinstance(validator_id, str) or not validator_id:
         raise CheckpointError("invalid validator id")
     return {
@@ -117,6 +192,7 @@ def _checkpoint_statement(epoch: int, height: int, state_root: str,
         "epoch": epoch,
         "height": height,
         "state_root": state_root,
+        "validator_set_hash": validator_set_hash,
         "validator_id": validator_id,
     }
 
@@ -185,7 +261,8 @@ class StateCheckpointManager:
         last_certificate = self._verify_prefix(height)
         snapshot = export_snapshot(self.registry, self.engine.members.epoch, height)
         statement = _checkpoint_statement(self.engine.members.epoch, height,
-                                          snapshot["state_root"], self.engine.validator_id)
+                                          snapshot["state_root"], _validator_set_hash(self.engine.members),
+                                          self.engine.validator_id)
         encoded = rfc8785.dumps(statement)
         signature = self.engine.private_key.sign(CHECKPOINT_DOMAIN + encoded)
         vote = {**statement, "signature": _b64e(signature)}
@@ -204,12 +281,16 @@ class StateCheckpointManager:
         return vote
 
     def verify_certificate(self, certificate: Mapping[str, Any]) -> bool:
-        required = {"protocol", "protocol_version", "epoch", "height", "state_root", "votes"}
+        required = {"protocol", "protocol_version", "epoch", "height", "state_root",
+                    "validator_set_hash", "votes"}
         if not isinstance(certificate, Mapping) or set(certificate) != required:
             raise CheckpointError("malformed checkpoint certificate")
         if certificate["protocol"] != "ocw-state-checkpoint" or certificate["protocol_version"] != "0.1.0":
             raise CheckpointError("unsupported checkpoint certificate")
         epoch, height, root = certificate["epoch"], certificate["height"], certificate["state_root"]
+        expected_members_hash = _validator_set_hash(self.engine.members)
+        if certificate["validator_set_hash"] != expected_members_hash:
+            raise CheckpointError("checkpoint validator-set hash mismatch")
         if epoch != self.engine.members.epoch:
             raise CheckpointError("checkpoint belongs to an unconfigured validator epoch")
         if isinstance(height, bool) or not isinstance(height, int) or height < 0:
@@ -218,12 +299,15 @@ class StateCheckpointManager:
             raise CheckpointError("checkpoint certificate is below quorum")
         signers = set()
         for vote in certificate["votes"]:
-            fields = {"protocol", "protocol_version", "epoch", "height", "state_root", "validator_id", "signature"}
+            fields = {"protocol", "protocol_version", "epoch", "height", "state_root",
+                      "validator_set_hash", "validator_id", "signature"}
             if not isinstance(vote, Mapping) or set(vote) != fields:
                 raise CheckpointError("malformed checkpoint vote")
-            statement = _checkpoint_statement(vote["epoch"], vote["height"], vote["state_root"], vote["validator_id"])
+            statement = _checkpoint_statement(vote["epoch"], vote["height"], vote["state_root"],
+                                               vote["validator_set_hash"], vote["validator_id"])
             if (vote["protocol"] != "ocw-state-checkpoint" or vote["protocol_version"] != "0.1.0"
-                    or vote["epoch"] != epoch or vote["height"] != height or vote["state_root"] != root):
+                    or vote["epoch"] != epoch or vote["height"] != height or vote["state_root"] != root
+                    or vote["validator_set_hash"] != expected_members_hash):
                 raise CheckpointError("checkpoint vote does not match certificate statement")
             signer = vote["validator_id"]
             if signer in signers:
@@ -253,6 +337,7 @@ class StateCheckpointManager:
             "epoch": first["epoch"],
             "height": first["height"],
             "state_root": first["state_root"],
+            "validator_set_hash": first["validator_set_hash"],
             "votes": [dict(vote) for vote in votes],
         }
         self.verify_certificate(certificate)
@@ -307,6 +392,7 @@ class StateCheckpointManager:
             raise CheckpointError("snapshot table rows must be arrays")
         if _merkle_root(snapshot) != certificate["state_root"]:
             raise CheckpointError("snapshot Merkle root mismatch")
+        _validate_snapshot_contents(snapshot)
         self.certificate_store.verify(last)
         if last["height"] != certificate["height"] or last["epoch"] != certificate["epoch"]:
             raise CheckpointError("last commit certificate does not anchor this checkpoint")
