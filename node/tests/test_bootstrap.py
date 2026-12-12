@@ -77,6 +77,7 @@ class FakeDecisionLedger:
 
 class FakeMultiSourceVerifier:
     validator_set = SimpleNamespace(quorum_size=1)
+    verify_evidence = staticmethod(lambda evidence: True)
 
     async def verify(self, *, expected_epoch, expected_height, checkpoint_certificate, evidence):
         return {"status": "verified", "epoch": expected_epoch, "height": expected_height,
