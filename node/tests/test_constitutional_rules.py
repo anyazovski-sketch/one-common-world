@@ -116,6 +116,7 @@ def test_certified_ruleset_history_bootstraps_from_trusted_genesis_and_is_idempo
     package = {
         "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
         "genesis_hash": source.history()[0]["ruleset_hash"],
+        "start_revision": 1, "has_more": False,
         "activations": [{"epoch": 0, "height": 17, "commit_certificate": certificate}],
     }
     target = ConstitutionalRulesEngine(tmp_path / "target.sqlite3", default_ruleset(), lambda bundle: True)
@@ -128,14 +129,37 @@ def test_certified_ruleset_history_rejects_wrong_genesis_and_missing_certificate
     target = ConstitutionalRulesEngine(tmp_path / "target.sqlite3", default_ruleset(), lambda bundle: True)
     wrong = {
         "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
-        "genesis_hash": "0" * 64, "activations": [],
+        "genesis_hash": "0" * 64, "start_revision": 1, "has_more": False, "activations": [],
     }
     with pytest.raises(RulesEngineError, match="genesis anchor"):
         target.import_certified_history(wrong, lambda cert: True)
     empty = {
         "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
         "genesis_hash": target.history()[0]["ruleset_hash"],
+        "start_revision": 1, "has_more": False,
         "activations": [{"epoch": 0, "height": 1, "commit_certificate": None}],
     }
     with pytest.raises(RulesEngineError, match="valid historical BFT"):
         target.import_certified_history(empty, lambda cert: True)
+
+
+
+def test_ruleset_activation_positions_must_strictly_increase(tmp_path):
+    engine = ConstitutionalRulesEngine(tmp_path / "rules.sqlite3", default_ruleset(), lambda bundle: True)
+    first_bundle = {
+        "state": "accepted",
+        "proposal": {"proposal_id": "p-first", "kind": "constitution_amendment",
+                     "payload": {"rules_patch": {"governance.quorum": {"numerator": 3, "denominator": 4}}}},
+        "decision": {"state": "accepted"},
+    }
+    first = engine.activation_command(first_bundle)
+    assert engine.apply_consensus_command(0, 20, first)
+    second_bundle = {
+        "state": "accepted",
+        "proposal": {"proposal_id": "p-second", "kind": "constitution_amendment",
+                     "payload": {"rules_patch": {"governance.quorum": {"numerator": 2, "denominator": 3}}}},
+        "decision": {"state": "accepted"},
+    }
+    second = engine.activation_command(second_bundle)
+    with pytest.raises(RulesEngineError, match="after the previous activation"):
+        engine.apply_consensus_command(0, 20, second)
