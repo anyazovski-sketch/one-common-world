@@ -768,3 +768,65 @@ the node must remain quarantined.
 
 See `../economy/ONE-TREASURY-SNAPSHOT-DISASTER-RECOVERY.md` for the normative
 protocol and disaster-handling requirements.
+
+
+## ONE Treasury Distributed Replication & BFT Consensus
+
+Treasury operations can be submitted as application commands through the
+existing OCW BFT engine. Each validator checks the proposed operation against
+its local Ledger state before PREPARE. Only a quorum-finalized command is
+applied to the durable local Treasury journal.
+
+\`\`\`python
+result = await p2p_node.submit_treasury_event(
+    event_type="treasury.reservation.created.v1",
+    payload={
+        "reservation_id": "reserve-001",
+        "award_id": "award-001",
+        "beneficiary_one_id": "oneid-recipient",
+        "destination_wallet": "wallet-recipient",
+        "amount_atomic": "2500",
+    },
+    idempotency_key="allocation-001",
+    height=next_bft_height,
+)
+\`\`\`
+
+The BFT position is bound into the Ledger event ID as
+\`bft:<epoch>:<height>\`. Treasury event positions must advance monotonically
+within each validator epoch. The existing BFT engine provides 2f+1 commit
+certificates; the Treasury does not introduce a separate consensus protocol.
+
+Observers can use \ `await p2p_node.synchronize_from_peer(...)\` to import a
+contiguous range of quorum-certified commands without voting. Every certificate
+is verified against the trusted validator set for its epoch before the
+corresponding Treasury event is applied.
+
+### Quorum-certified Treasury snapshots
+
+A snapshot can be certified against the exact current Treasury state:
+
+\`\`\`python
+report = ledger.create_snapshot(
+    "./data/treasury.snapshot.json",
+    certificate={"pending": True},
+)
+certificate = await p2p_node.submit_treasury_snapshot_checkpoint(
+    report, height=next_bft_height
+)
+ledger.create_snapshot(
+    "./data/treasury.snapshot.json",
+    certificate=certificate,
+)
+\`\`\`
+
+Recovery can use
+\`snapshot_verifier=p2p_node.verify_treasury_snapshot_certificate\`.
+The P2P node must be configured with
+\`treasury_snapshot_anchor_verifier\`, an external rollback-resistant anchor
+callback that returns literal \`True\` only when the checkpoint is the latest
+trusted state for that ledger. Without this callback, the snapshot verifier
+fails closed. A valid old BFT certificate alone does not prevent rollback.
+
+See \ `../economy/ONE-TREASURY-DISTRIBUTED-REPLICATION-CONSENSUS.md\` for the
+protocol, recovery rules, trust assumptions and production limitations.
