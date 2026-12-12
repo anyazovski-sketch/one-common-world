@@ -37,7 +37,7 @@ P2PNode with `require_bootstrap=True`; the compatibility default is false.
 Before network bootstrap, the operator MUST configure:
 1. the revision-1 genesis Rules Engine hash;
 2. the genesis ValidatorSet and its expected hash;
-3. P2P peer identity pins and validator-ID-to-address mappings;
+3. P2P peer identity pins, validator-ID-to-address mappings, and TLS client/server contexts;
 4. the joining node's own Ed25519 key;
 5. a fresh, empty ONE ID Registry and fresh BFT state database;
 6. Rules Engine, Census and Governance instances sharing the same Registry and
@@ -175,6 +175,10 @@ database. The Registry must also be empty. A bootstrap exception leaves the node
 quarantined; operators must fix the cause and restart/re-run verification.
 
 ## 6. P2P synchronization
+
+Production bootstrap requires both P2P TLS client and server contexts
+(`require_tls=True` by default). Set `require_tls=False` only for isolated
+local tests/development networks.
 
 The coordinator uses existing authenticated P2P requests:
 - `consensus.epoch.get`
