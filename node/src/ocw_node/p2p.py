@@ -203,7 +203,8 @@ class P2PNode:
                     self._require_ruleset_ready()
                     self.rules_engine.verify_command(value)
             self.consensus_engine.value_validator = validate_application_value
-        self.validator_retired = False
+        self.validator_retired = (not getattr(self.consensus_engine, "is_validator", True)
+                                  if self.consensus_engine is not None else False)
         if not isinstance(require_bootstrap, bool):
             raise P2PError("require_bootstrap must be boolean")
         self.bootstrap_required = require_bootstrap
@@ -908,7 +909,7 @@ class P2PNode:
                 self._require_ruleset_ready()
                 self.rules_engine.verify_command(value)
         engine.value_validator = validate_application_value
-        self.validator_retired = False
+        self.validator_retired = not getattr(engine, "is_validator", True)
         def apply_synced_application_command(epoch, height, value, digest):
             if value.get("operation") == "governance.decision":
                 if self.decision_ledger is None:
@@ -974,6 +975,8 @@ class P2PNode:
 
     def activate_validator_epoch(self, next_height: int) -> bool:
         self._require_bootstrap_ready()
+        if self.validator_retired:
+            raise P2PError("observer node cannot activate a validator epoch")
         if self.epoch_store is None or self.consensus_engine is None:
             raise P2PError("validator epoch transition store is not configured")
         target_epoch = self.consensus_engine.members.epoch + 1
