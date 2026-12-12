@@ -398,6 +398,49 @@ class TreasuryLedger:
             if accepted is not True:
                 raise PersistenceError("JOURNAL_ALLOCATION_AUTHORIZATION_INVALID")
         if entry.event_type == "economy.reward.claimed.v1":
+            required = {
+                "claim_id", "reward_type", "source_id", "beneficiary_one_id",
+                "destination_wallet", "beneficiary_role", "amount_atomic",
+                "eligibility_proof_digest", "identity_binding_digest",
+                "authorization_proof", "registered_coauthor_one_ids",
+            }
+            if not isinstance(payload, dict) or set(payload) != required:
+                raise PersistenceError("JOURNAL_REWARD_CLAIM_SCHEMA_INVALID")
+            if not all(isinstance(payload[key], str) and payload[key]
+                       for key in required - {"registered_coauthor_one_ids"}):
+                raise PersistenceError("JOURNAL_REWARD_CLAIM_SCHEMA_INVALID")
+            coauthors = payload["registered_coauthor_one_ids"]
+            if (not isinstance(coauthors, list)
+                    or any(not isinstance(item, str) or not item for item in coauthors)
+                    or len(coauthors) != len(set(coauthors))):
+                raise PersistenceError("JOURNAL_REWARD_CLAIM_SCHEMA_INVALID")
+            if (not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["eligibility_proof_digest"])
+                    or not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["identity_binding_digest"])):
+                raise PersistenceError("JOURNAL_REWARD_CLAIM_PROOF_DIGEST_INVALID")
+            rules = {
+                "REFERENDUM_VOTE": ("VOTER", "100"),
+                "ACCEPTED_INITIATIVE": ("ORIGINAL_AUTHOR", "10000"),
+            }
+            if rules.get(payload["reward_type"]) != (
+                    payload["beneficiary_role"], payload["amount_atomic"]):
+                raise PersistenceError("JOURNAL_REWARD_CLAIM_RULE_INVALID")
+            if payload["reward_type"] == "ACCEPTED_INITIATIVE" and coauthors:
+                raise PersistenceError("JOURNAL_INITIATIVE_COAUTHOR_POLICY_REQUIRED")
+            expected_claim_id = "reward:" + sha256(canonical_bytes({
+                "reward_type": payload["reward_type"],
+                "source_id": payload["source_id"],
+                "beneficiary_one_id": payload["beneficiary_one_id"],
+            })).hexdigest()
+            expected_postings = (
+                Posting(wallet_account_id(payload["destination_wallet"]),
+                        "DEBIT", payload["amount_atomic"]),
+                Posting("REWARD_RESERVE_AVAILABLE", "CREDIT", payload["amount_atomic"]),
+            )
+            if (payload["claim_id"] != expected_claim_id
+                    or entry.idempotency_key != expected_claim_id
+                    or not re.fullmatch(r"bft:[0-9]+:[0-9]+", entry.event_id)
+                    or entry.postings != expected_postings):
+                raise PersistenceError("JOURNAL_REWARD_CLAIM_BINDING_INVALID")
             if self.reward_eligibility_validator is None:
                 raise PersistenceError("JOURNAL_REWARD_ELIGIBILITY_VERIFIER_REQUIRED")
             try:
