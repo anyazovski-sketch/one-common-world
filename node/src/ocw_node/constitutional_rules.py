@@ -169,7 +169,10 @@ class ConstitutionalRulesEngine:
             row = db.execute("SELECT ruleset_hash,ruleset_json FROM constitutional_rulesets WHERE revision=1").fetchone()
             encoded = rfc8785.dumps(genesis)
             if row is None:
-                db.execute("INSERT INTO constitutional_rulesets VALUES(1,?,NULL,0,0,?,NULL)",
+                db.execute("""INSERT INTO constitutional_rulesets
+                    (revision,ruleset_hash,previous_hash,activation_epoch,activation_height,
+                     ruleset_json,proposal_id,activation_command_json)
+                    VALUES(1,?,NULL,0,0,?,NULL,NULL)""",
                            (ruleset_hash(genesis), encoded))
             elif row[0] != ruleset_hash(genesis) or bytes(row[1]) != encoded:
                 raise RulesEngineError("configured genesis ruleset conflicts with persisted trust anchor")
