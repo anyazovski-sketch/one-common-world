@@ -249,7 +249,7 @@ class BFTStateMachine:
         if target <= state["view"]:
             raise BFTError("target view must advance monotonically")
         message = self._view_change(height, target)
-        return self.receive(message)
+        return [message, *self.receive(message)]
 
     def _validate_view_change(self, message: Mapping[str, Any], height: int, target: int) -> tuple[int, str, Any] | None:
         if message["kind"] != "VIEW_CHANGE" or message["height"] != height or message["view"] != target:
