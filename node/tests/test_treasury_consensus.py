@@ -248,3 +248,27 @@ def test_p2p_treasury_submission_finalizes_and_replicates_across_nodes(tmp_path)
             await node.close()
 
     asyncio.run(scenario())
+
+
+def test_treasury_rejects_out_of_order_consensus_positions(tmp_path):
+    _members, _nodes, ledgers = _cluster(tmp_path)
+    ledger = ledgers["v0"]
+    genesis = _command(
+        "treasury.genesis.funded.v1",
+        {"amount_atomic": "1000"},
+        "genesis:opening",
+    )
+    ledger.apply_consensus_command(2, 8, genesis, value_digest(genesis))
+    reserve = _command(
+        "treasury.reservation.created.v1",
+        {
+            "reservation_id": "late-reservation",
+            "award_id": "late-award",
+            "beneficiary_one_id": "oneid-late",
+            "destination_wallet": "wallet-late",
+            "amount_atomic": "100",
+        },
+        "late-reservation-key",
+    )
+    with pytest.raises(Exception, match="CONSENSUS_POSITION_NOT_MONOTONIC"):
+        ledger.validate_consensus_command(2, 7, reserve, value_digest(reserve))
