@@ -311,6 +311,13 @@ class BFTStateMachine:
                 raise BFTError("PREPARE belongs to a stale or future view")
             digest = message["payload"].get("value_hash")
             _hash_text(digest)
+            inner_vote = message["payload"].get("vote")
+            from .consensus import verify_vote
+            verify_vote(inner_vote, self.members)
+            if inner_vote["validator_id"] != message["sender"] or (
+                inner_vote["height"], inner_vote["round"], inner_vote["phase"], inner_vote["value_hash"]
+            ) != (height, view, "PREPARE", digest):
+                raise BFTError("PREPARE envelope and inner validator vote do not match")
             if not self._persist_message(message):
                 return []
             votes = [m["payload"]["vote"] for m in self._messages(height, view, "PREPARE")]
@@ -334,6 +341,13 @@ class BFTStateMachine:
                 raise BFTError("COMMIT belongs to a stale or future view")
             digest = message["payload"].get("value_hash")
             _hash_text(digest)
+            inner_vote = message["payload"].get("vote")
+            from .consensus import verify_vote
+            verify_vote(inner_vote, self.members)
+            if inner_vote["validator_id"] != message["sender"] or (
+                inner_vote["height"], inner_vote["round"], inner_vote["phase"], inner_vote["value_hash"]
+            ) != (height, view, "COMMIT", digest):
+                raise BFTError("COMMIT envelope and inner validator vote do not match")
             if state["prepared_hash"] is not None and state["prepared_hash"] != digest:
                 raise BFTError("COMMIT conflicts with the local prepared lock")
             if not self._persist_message(message):
