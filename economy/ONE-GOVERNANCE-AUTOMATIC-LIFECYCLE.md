@@ -102,9 +102,13 @@ proof remain fail-closed and record the proposal-specific error in
   validators receive identical signed ballots and certified Census evidence.
 - Wall-clock execution is used only to decide when to submit a deterministic
   transition proposal. Wall-clock time is not itself a consensus decision;
-  validators agree on the exact timestamp in the BFT command. Operators must
-  still maintain synchronized clocks to avoid late/early proposal attempts. A
-  future consensus-height-based clock can remove this operational dependency.
+  validators agree on the exact timestamp in the BFT command. Each validator
+  also checks its local wall clock before accepting a new transition proposal;
+  this is a conservative not-before guard, not a cryptographic network clock.
+  Operators must still maintain synchronized clocks to avoid late/early
+  proposal attempts. Historical BFT replay skips the wall-clock check because
+  the archived commit certificate is authoritative. A future consensus-height-
+  based or quorum-attested clock can remove this operational dependency.
 - Co-authored initiative reward allocation remains blocked until its policy is
   ratified. The unresolved creator reward trigger is not included.
 - This is reference implementation code, not production certification.
@@ -112,7 +116,8 @@ proof remain fail-closed and record the proposal-specific error in
 ## Tests
 
 The lifecycle tests verify deterministic discussion/voting deadlines,
-BFT-command submission, commit-gated state application, missing-policy
-fail-closed behavior, and mandatory BFT/Rules Engine binding. End-to-end
+BFT-command submission, commit-gated state application, restart-idempotent
+replay, missing-policy fail-closed behavior, and mandatory BFT/Rules Engine
+binding. End-to-end
 BFT/reward execution remains covered by the Governance-to-Reward integration
 tests.
