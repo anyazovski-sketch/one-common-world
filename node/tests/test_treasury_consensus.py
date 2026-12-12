@@ -129,3 +129,78 @@ def test_treasury_consensus_command_digest_and_position_are_bound(tmp_path):
     assert ledger.journal[0].event_id == "bft:0:4"
     assert ledger.apply_consensus_command(0, 4, command, digest) is False
     assert len(ledger.journal) == 1
+
+
+def test_p2p_treasury_submission_finalizes_and_replicates_across_nodes(tmp_path):
+    import asyncio
+
+    from ocw_node.distributed_one_id import SQLiteRegistry
+    from ocw_node.p2p import P2PNode, node_id_for_key
+
+    async def scenario():
+        keys = {f"unused-{i}": generate_keypair()[0] for i in range(4)}
+        # Validator IDs are the authenticated P2P node IDs used by the peer map.
+        validator_keys = {node_id_for_key(key.public_key()): key for key in keys.values()}
+        members = ValidatorSet(
+            0, {name: key.public_key() for name, key in validator_keys.items()}, 1
+        )
+        nodes = {}
+        ledgers = {}
+        addresses = {}
+        for validator_id, key in validator_keys.items():
+            trusted = {
+                node_id: peer_key.public_key()
+                for node_id, peer_key in validator_keys.items()
+                if node_id != validator_id
+            }
+            ledger = TreasuryLedger(storage_path=tmp_path / f"{validator_id}-ledger.jsonl")
+            engine = BFTStateMachine(
+                validator_id, key, members, tmp_path / f"{validator_id}-bft.sqlite"
+            )
+            node = P2PNode(
+                key, trusted,
+                SQLiteRegistry(tmp_path / f"{validator_id}-registry.sqlite"),
+                tmp_path / f"{validator_id}-p2p.sqlite",
+                consensus_engine=engine,
+                treasury_ledger=ledger,
+            )
+            host, port = await node.start("127.0.0.1", 0)
+            nodes[validator_id] = node
+            ledgers[validator_id] = ledger
+            addresses[validator_id] = (host, port)
+
+        for validator_id, node in nodes.items():
+            node.consensus_peers = {
+                peer_id: address for peer_id, address in addresses.items()
+                if peer_id != validator_id
+            }
+
+        leader_id = nodes[next(iter(nodes))].consensus_engine.leader(0)
+        await nodes[leader_id].submit_treasury_event(
+            "treasury.genesis.funded.v1",
+            {"amount_atomic": "90000"},
+            "genesis:opening",
+            0,
+        )
+        # A non-leader submits the next command; the request is forwarded to the leader.
+        sender_id = next(item for item in nodes if item != leader_id)
+        await nodes[sender_id].submit_treasury_event(
+            "treasury.reservation.created.v1",
+            {
+                "reservation_id": "p2p-reservation",
+                "award_id": "p2p-award",
+                "beneficiary_one_id": "oneid-p2p",
+                "destination_wallet": "wallet-p2p",
+                "amount_atomic": "30000",
+            },
+            "p2p-reservation-key",
+            1,
+        )
+        assert {ledger.available_atomic for ledger in ledgers.values()} == {60000}
+        assert {ledger.reserved_atomic for ledger in ledgers.values()} == {30000}
+        assert len({ledger.last_hash for ledger in ledgers.values()}) == 1
+        assert all(ledger.verify_hash_chain() for ledger in ledgers.values())
+        for node in nodes.values():
+            await node.close()
+
+    asyncio.run(scenario())
