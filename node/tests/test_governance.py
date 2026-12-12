@@ -92,7 +92,9 @@ def test_governance_proposal_replicates_over_pinned_p2p(tmp_path):
         proposal = source_store.create_proposal(
             participant_doc["one_id"], participant_key, "validator_set",
             "Validator candidates", "Rotate the validator committee.",
-            {"new_validators": [{"validator_id": "candidate-1", "public_key": "A" * 43}],
+            {"new_validators": [{"validator_id": "candidate-1",
+                                  "public_key": participant_doc["controller"]["public_key"],
+                                  "candidate_one_id": participant_doc["one_id"]}],
              "fault_tolerance": 0, "activation_height": 100}, now=1)
         source = P2PNode(node_a_key, {node_b_id: node_b_key.public_key()}, registry_a,
                          tmp_path / "p2p-a.sqlite", governance_store=source_store)
