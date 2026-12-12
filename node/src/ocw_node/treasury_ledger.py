@@ -7,6 +7,9 @@ import re
 import threading
 from typing import Any
 import rfc8785
+from pathlib import Path
+
+from ocw_node.treasury_persistence import PersistenceError, TreasuryJournalStore
 
 class LedgerError(ValueError):
     """Deterministic ledger validation failure."""
@@ -69,7 +72,7 @@ def _synchronized(method):
 
 class TreasuryLedger:
     """Append-only double-entry ledger with atomic reservations and replay guards."""
-    def __init__(self, ledger_id: str = "ocw:treasury:one"):
+    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None):
         self.ledger_id = ledger_id
         self._lock = threading.RLock()
         self._balances = {k: 0 for k in ACCOUNTS}
@@ -78,6 +81,10 @@ class TreasuryLedger:
         self._reservations: dict[str, dict[str, Any]] = {}
         self._payments: dict[str, dict[str, Any]] = {}
         self._last_hash = "sha256:" + "0"*64
+        self._store = TreasuryJournalStore(storage_path) if storage_path is not None else None
+        self._loading = False
+        if self._store is not None:
+            self._recover_from_store()
 
     @property
     def journal(self): return tuple(self._journal)
@@ -125,11 +132,104 @@ class TreasuryLedger:
         digest = "sha256:" + sha256(canonical_bytes(body)).hexdigest()
         entry = JournalEntry(len(self._journal)+1,event_id,event_type,source,
                              idempotency_key,tuple(postings),self._last_hash,digest,dict(payload))
+        if self._store is not None and not self._loading:
+            self._store.append({
+                "ledger_id": self.ledger_id, "sequence": entry.sequence,
+                "event_id": entry.event_id, "event_type": entry.event_type,
+                "source": entry.source, "idempotency_key": entry.idempotency_key,
+                "payload": entry.payload,
+                "postings": [p.__dict__ for p in entry.postings],
+                "previous_hash": entry.previous_hash, "event_hash": entry.event_hash,
+            })
         self._balances = projected
         self._journal.append(entry)
         self._idempotency[key] = fingerprint
         self._last_hash = digest
         return True
+
+
+    def _recover_from_store(self):
+        """Rebuild derived state from the durable journal; fail closed on any defect."""
+        try:
+            records = self._store.read_all()
+            self._loading = True
+            for index, record in enumerate(records, start=1):
+                required = {"ledger_id", "sequence", "event_id", "event_type", "source",
+                            "idempotency_key", "payload", "postings", "previous_hash", "event_hash"}
+                if set(record) != required or record.get("ledger_id") != self.ledger_id:
+                    raise PersistenceError("JOURNAL_RECORD_SCHEMA_INVALID")
+                if record.get("sequence") != index or not isinstance(record.get("payload"), dict):
+                    raise PersistenceError("JOURNAL_SEQUENCE_INVALID")
+                raw_postings = record.get("postings")
+                if not isinstance(raw_postings, list):
+                    raise PersistenceError("JOURNAL_POSTINGS_INVALID")
+                try:
+                    postings = [Posting(**item) for item in raw_postings]
+                except (TypeError, KeyError) as exc:
+                    raise PersistenceError("JOURNAL_POSTINGS_INVALID") from exc
+                before_hash = self._last_hash
+                try:
+                    self._commit(
+                        event_id=record["event_id"], event_type=record["event_type"],
+                        source=record["source"], idempotency_key=record["idempotency_key"],
+                        payload=record["payload"], postings=postings,
+                    )
+                except LedgerError as exc:
+                    raise PersistenceError("JOURNAL_FINANCIAL_INVARIANT_FAILED") from exc
+                entry = self._journal[-1]
+                if (entry.previous_hash != record["previous_hash"]
+                        or entry.event_hash != record["event_hash"]
+                        or before_hash != record["previous_hash"]):
+                    raise PersistenceError("JOURNAL_HASH_MISMATCH")
+                self._restore_derived_state(entry)
+            if not self.verify_hash_chain():
+                raise PersistenceError("JOURNAL_HASH_CHAIN_INVALID")
+        except PersistenceError:
+            raise
+        except Exception as exc:
+            raise PersistenceError("JOURNAL_RECOVERY_FAILED") from exc
+        finally:
+            self._loading = False
+
+    def _restore_derived_state(self, entry):
+        payload = entry.payload
+        if entry.event_type == "treasury.reservation.created.v1":
+            amount = parse_atomic(payload["amount_atomic"], True)
+            reservation_id = payload["reservation_id"]
+            if reservation_id in self._reservations:
+                raise PersistenceError("JOURNAL_DUPLICATE_RESERVATION")
+            self._reservations[reservation_id] = {
+                "payload": dict(payload), "event_id": entry.event_id,
+                "original": amount, "settled": 0, "released": 0,
+            }
+        elif entry.event_type == "treasury.reservation.released.v1":
+            reservation = self._reservations.get(payload["reservation_id"])
+            amount = parse_atomic(payload["amount_atomic"], True)
+            if reservation is None:
+                raise PersistenceError("JOURNAL_RESERVATION_NOT_FOUND")
+            remaining = reservation["original"] - reservation["settled"] - reservation["released"]
+            if amount > remaining:
+                raise PersistenceError("JOURNAL_RESERVATION_EXCEEDED")
+            reservation["released"] += amount
+        elif entry.event_type == "treasury.payment.settled.v1":
+            reservation = self._reservations.get(payload["reservation_id"])
+            amount = parse_atomic(payload["amount_atomic"], True)
+            if reservation is None:
+                raise PersistenceError("JOURNAL_RESERVATION_NOT_FOUND")
+            if payload["destination_wallet"] != reservation["payload"]["destination_wallet"]:
+                raise PersistenceError("JOURNAL_RECIPIENT_MISMATCH")
+            remaining = reservation["original"] - reservation["settled"] - reservation["released"]
+            if amount > remaining:
+                raise PersistenceError("JOURNAL_RESERVATION_EXCEEDED")
+            payment_id = payload["payment_id"]
+            if payment_id in self._payments:
+                raise PersistenceError("JOURNAL_DUPLICATE_PAYMENT")
+            reservation["settled"] += amount
+            self._payments[payment_id] = {
+                "reservation_id": payload["reservation_id"], "amount": amount,
+                "destination_wallet": payload["destination_wallet"],
+                "authorization_digest": payload["authorization_digest"], "status": "SETTLED",
+            }
 
     @_synchronized
     def fund_genesis(self, amount_atomic, event_id, idempotency_key="genesis:opening"):
