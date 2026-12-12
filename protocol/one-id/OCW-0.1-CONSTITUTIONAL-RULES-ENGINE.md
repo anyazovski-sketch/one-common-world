@@ -59,18 +59,27 @@ Applications must:
 5. require validators to verify ruleset activation commands before PREPARE;
 6. persist and synchronize the append-only ruleset history with BFT commit certificates.
 
-The initial reference module provides deterministic ruleset validation, allow-listed
-patching, accepted-amendment activation command construction, chain verification,
-and idempotent persistence. Full runtime wiring into GovernanceStore, Census,
-validator epoch transition and P2P anti-entropy is a subsequent integration step;
-until then this module MUST NOT be described as automatically enforcing all
-constitutional rules across the network.
+The reference implementation now wires the Rules Engine into GovernanceStore,
+Constitutional Identity Census, BFT pre-PREPARE validation, Commit Certificate
+application, P2P synchronization and startup recovery for ruleset activation
+commands. Production Governance and Census instances must share one Rules Engine;
+production BFT governance nodes reject construction without it unless the
+explicit legacy compatibility flag is enabled. A Census vote resolves its ruleset
+from the engine at the certified checkpoint height, not from caller input.
+Governance pins thresholds and voting duration to the ruleset hash certified by
+that Census. A new vote is rejected when its Census uses a superseded ruleset.
 
 ## Security limitations
 
 The verifier callback must independently validate proposal signatures, the
 quorum-certified Census attachment, every ballot and the deterministic tally.
 The engine does not make a local verifier trustworthy by itself. BFT validator
-membership remains permissioned and its genesis set must be pinned. Cross-database
-atomicity, privacy-preserving Census proofs, rollback-resistant storage, and
-adversarial multi-node testing remain open work.
+membership remains permissioned and its genesis set must be pinned. The revision-1
+genesis ruleset remains an operator-pinned provisional trust anchor until a
+network-wide constitutional genesis ratification procedure is finalized. The
+closed executable rule surface does not yet cover every constitutional article
+or all validator epoch-transition policy. Cross-database atomicity,
+privacy-preserving Census proofs, rollback-resistant storage, and adversarial
+multi-node testing remain open work. Checkpoint bootstrap must also restore the
+same ruleset activation history; a checkpoint snapshot alone does not establish
+the missing ruleset chain.
