@@ -30,3 +30,18 @@ The first reference components are in `src/ocw_node/distributed_one_id.py`:
 Example storage is SQLite and is intentionally a single-node reference adapter. It is not a distributed consensus implementation. Production nodes require replicated state, quorum finality, fork quarantine/resolution, peer authentication, and independent security review.
 
 See `../protocol/one-id/OCW-0.1-DISTRIBUTED-INFRASTRUCTURE.md` for the protocol and security requirements.
+
+## ONE ID P2P Network Layer
+
+The asynchronous transport is implemented in `src/ocw_node/p2p.py`:
+
+- `P2PNode` serves and sends length-prefixed TCP messages.
+- Ed25519-signed envelopes identify each node and authenticate every message.
+- Peer keys must be explicitly pinned by the operator; discovery never silently establishes trust.
+- Durable per-sender message IDs prevent transport replay after restart.
+- Supported messages: ping, identity.publish, identity.get, recovery.request, and recovery.approval.
+- Registry and Guardian operations are delegated to the existing ONE ID components.
+
+The reference accepts an optional TLS context. Without TLS it is suitable only for local tests/development. P2P transport is not consensus: the SQLite Registry remains a single-node adapter. Production deployment still needs TLS provisioning, peer enrollment/discovery, replication anti-entropy, consensus/finality, fork resolution, rate limiting, and independent review.
+
+See `../protocol/one-id/OCW-0.1-P2P-NETWORK-LAYER.md`.
