@@ -193,15 +193,15 @@ class CommitCertificateStore:
             raise CommitCertificateError("missing certified height before this command")
         applied = False
         operation = certificate["value"].get("operation")
-        if operation == "governance.decision":
+        if operation in {"governance.decision", "governance.ruleset.activate"}:
             if self.command_handler is None:
-                raise CommitCertificateError("governance decision certificate has no application handler")
+                raise CommitCertificateError("governance application certificate has no application handler")
             try:
                 applied = self.command_handler(
                     certificate["epoch"], certificate["height"],
                     certificate["value"], certificate["value_hash"])
             except Exception as exc:
-                raise CommitCertificateError("finalized governance decision could not be applied: " + str(exc)) from exc
+                raise CommitCertificateError("finalized governance application command could not be applied: " + str(exc)) from exc
         elif operation != "validator.epoch_transition":
             try:
                 applied = self.registry.apply_consensus_command(
@@ -243,7 +243,7 @@ class CommitCertificateStore:
             operation = certificate["value"].get("operation")
             if operation == "governance.decision":
                 if self.command_handler is None:
-                    raise CommitCertificateError("governance decision recovery has no application handler")
+                    raise CommitCertificateError("governance application recovery has no application handler")
                 if self.command_handler(certificate["epoch"], height, certificate["value"],
                                         certificate["value_hash"]):
                     recovered += 1
