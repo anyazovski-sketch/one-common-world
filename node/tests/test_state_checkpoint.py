@@ -1,3 +1,4 @@
+import asyncio
 from collections import deque
 
 import pytest
@@ -36,21 +37,48 @@ def _committed_cluster(tmp_path):
 
 
 def test_quorum_checkpoint_snapshot_bootstrap_and_followup_sync(tmp_path):
-    keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
-    votes = [nodes[name].create_checkpoint_vote(0) for name in ("v0", "v1", "v2")]
-    certificate = nodes["v0"].assemble_checkpoint_certificate(votes)
-    package = nodes["v0"].export_checkpoint_package(certificate)
+    async def scenario():
+        keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+        votes = [nodes[name].create_checkpoint_vote(0) for name in ("v0", "v1", "v2")]
+        certificate = nodes["v0"].assemble_checkpoint_certificate(votes)
+        nodes["v0"].export_checkpoint_package(certificate)
 
-    # v3 is a validator that missed the full Registry history and bootstraps
-    # from a quorum-certified snapshot.
-    target_registry = SQLiteRegistry(tmp_path / "empty-target-registry.db")
-    target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "empty-target-bft.db")
-    target = P2PNode(keys["v3"], {}, target_registry, tmp_path / "empty-target-p2p.db",
-                     consensus_engine=target_engine)
-    assert target.import_checkpoint_package(package) is True
-    assert target_registry.get_current(document["one_id"]) == document
-    assert target.certificate_store.next_missing_height() == 1
-    assert target.checkpoint_manager.verify_certificate(certificate)
+        target_registry = SQLiteRegistry(tmp_path / "empty-target-registry.db")
+        target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "empty-target-bft.db")
+        target = P2PNode(keys["v3"], {nodes["v0"].node_id: keys["v0"].public_key()},
+                         target_registry, tmp_path / "empty-target-p2p.db",
+                         consensus_engine=target_engine)
+        source = nodes["v0"]
+        source.trusted_peers[target.node_id] = keys["v3"].public_key()
+        host, port = await source.start("127.0.0.1", 0)
+        try:
+            assert await target.synchronize_checkpoint_from_peer(
+                source.node_id, host, port, epoch=31, height=0
+            ) is True
+            assert target_registry.get_current(document["one_id"]) == document
+            assert target.certificate_store.next_missing_height() == 1
+            assert target.checkpoint_manager.verify_certificate(certificate)
+
+            # A later commit is transferred as an ordinary verified certificate
+            # after the snapshot anchor, proving that bootstrap resumes the log.
+            participant2, _ = generate_keypair()
+            guardian2, _ = generate_keypair()
+            document2 = create_one_id("ai_agent", participant2,
+                                      [("guardian-b", guardian2.public_key())], 1)
+            command2 = {"operation": "identity.genesis", "document": document2}
+            queue = deque(("v0", message) for message in engines["v0"].propose(1, command2))
+            while queue:
+                sender, message = queue.popleft()
+                for recipient, engine in engines.items():
+                    if recipient != sender:
+                        queue.extend((recipient, outgoing) for outgoing in engine.receive(message))
+            assert await target.synchronize_from_peer(source.node_id, host, port) == 1
+            assert target_registry.get_current(document2["one_id"]) == document2
+            assert target.certificate_store.next_missing_height() == 2
+        finally:
+            await source.close()
+
+    asyncio.run(scenario())
 
 
 def test_checkpoint_rejects_tampered_snapshot_and_wrong_quorum(tmp_path):
