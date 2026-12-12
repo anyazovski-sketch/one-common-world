@@ -70,7 +70,7 @@ def test_checkpoint_rejects_tampered_snapshot_and_wrong_quorum(tmp_path):
     target = P2PNode(keys["v3"], {}, target_registry, tmp_path / "tamper-target-p2p.db",
                      consensus_engine=target_engine)
     with pytest.raises(CheckpointError, match="Merkle root mismatch"):
-        target.import_checkpoint_package(tampered)
+        target.checkpoint_manager.import_package(tampered)
 
     bad = dict(certificate)
     bad["votes"] = votes[:2]
