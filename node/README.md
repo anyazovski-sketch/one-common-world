@@ -58,8 +58,15 @@ The BFT state machine is implemented in `src/ocw_node/bft.py` on top of the vote
 - A prepared lock includes the value and its PREPARE quorum proof. A new leader must collect `2f + 1` VIEW_CHANGE messages and carry forward the highest prepared value.
 - Vote locks, received messages, view, prepared state, and committed state are persisted in SQLite.
 - COMMIT messages may arrive before the local PREPARE quorum; they are retained and evaluated once the local prepared lock is established.
-- The optional `commit_handler(height, value, digest)` callback runs only after a COMMIT quorum has been verified.
+- The `commit_handler(height, value, digest)` callback runs only after a COMMIT quorum has been verified.
+- Constructing a `P2PNode` with this engine binds finality to `SQLiteRegistry.apply_consensus_command(...)`; identity commands are applied atomically and idempotently.
 
 P2P integration uses `consensus.propose` to submit a value to the current leader and `consensus.message` to relay signed BFT messages. The configured `consensus_peers` map controls message fan-out. Direct `identity.publish` is rejected whenever a BFT engine is configured, so a caller cannot silently bypass consensus.
 
-This remains a reference implementation, not a production-ready public-chain consensus service. The command validator and commit handler must deterministically validate and apply ONE ID state transitions; callbacks must be idempotent. It still needs independent protocol review, crash/rollback hardening, timeout scheduling, retransmission and anti-entropy, checkpoint/snapshot transfer, multi-process partition testing, and production key custody. Membership remains permissioned per epoch and is not Sybil-resistant open validator admission. See `../protocol/one-id/OCW-0.1-DISTRIBUTED-CONSENSUS.md`.
+Consensus command format:
+- Genesis: `{"operation":"identity.genesis","document":<ONE ID revision-1 document>}`
+- Transition: `{"operation":"identity.transition","document":<next revision>}`; threshold recovery additionally carries `request_id`.
+
+The Registry stores an applied-command ledger keyed by (epoch, height). It atomically applies the identity change and ledger entry in one SQLite transaction, returns an idempotent no-op for the exact same command, and rejects a different command at an already occupied consensus height. The applier rechecks command digest, genesis/transition signatures, adjacent revision, prior-document link, and recovery request replay rules.
+
+This remains a reference implementation, not a production-ready public-chain consensus service. The Registry applier is deterministic and idempotent for a fixed committed command, but consensus certificate archival, rollback-resistant storage, automatic view timeouts, retransmission, anti-entropy, checkpoint/snapshot transfer, multi-process partition testing, and production key custody remain outstanding. It still needs independent protocol review, crash/rollback hardening, timeout scheduling, retransmission and anti-entropy, checkpoint/snapshot transfer, multi-process partition testing, and production key custody. Membership remains permissioned per epoch and is not Sybil-resistant open validator admission. See `../protocol/one-id/OCW-0.1-DISTRIBUTED-CONSENSUS.md`.
