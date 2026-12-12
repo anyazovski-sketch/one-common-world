@@ -103,9 +103,9 @@ Current project decisions:
 - A transaction fee MUST NOT be zero.
 - ONE has exactly two decimal places: 1 ONE = 100 indivisible atomic units; 1 atomic unit = 0.01 ONE. Values smaller than 0.01 ONE MUST be rejected, not rounded.
 - All balances, transfers, fees, rewards, and ledger entries MUST be represented as integer counts of atomic units. Floating-point arithmetic MUST NOT be used.
-- The accepted fee model is a fixed component of **0.01 ONE (1 atomic unit)** plus a strictly positive percentage component, calculated with integer arithmetic and upward rounding to the next atomic unit.
+- The accepted fee model is a fixed component of **0.01 ONE (1 atomic unit)** plus a percentage component of **0.5% (50 basis points)**, calculated with integer arithmetic and upward rounding to the next atomic unit.
 - Fee collection redistributes existing ONE and MUST NOT create new tokens.
-- Exact numerical fee parameters and routing shares require a separate governance decision; see [ONE Transaction Fee Specification](../economy/ONE-TRANSACTION-FEE-SPEC.md).
+- Fee-routing shares require a separate governance decision; see [ONE Transaction Fee Specification](../economy/ONE-TRANSACTION-FEE-SPEC.md).
 - A wallet is linked to a ONE ID.
 - The fee mechanism and reward rules MUST be transparent and auditable.
 
@@ -146,7 +146,7 @@ The protocol uses semantic versioning (SemVer). Breaking changes require a major
 
 ## 16. Open issues
 
-The following are intentionally unresolved and MUST be settled before claiming interoperability or production readiness: canonical JSON rules and signature preimage; ONE ID document format and cryptographic key identifiers; distributed identity-control protocol and recovery thresholds; node discovery, trust configuration, replication, and conflict resolution; API endpoint definitions and error model; numerical ONE fee parameter (percentage rate), fee-routing shares, and treasury replenishment flow; genesis allocation record and auditable ledger format; privacy-preserving, Sybil-resistant participation and voting eligibility.
+The following are intentionally unresolved and MUST be settled before claiming interoperability or production readiness: canonical JSON rules and signature preimage; ONE ID document format and cryptographic key identifiers; distributed identity-control protocol and recovery thresholds; node discovery, trust configuration, replication, and conflict resolution; API endpoint definitions and error model; fee-routing shares, and treasury replenishment flow; genesis allocation record and auditable ledger format; privacy-preserving, Sybil-resistant participation and voting eligibility.
 
 ---
 
