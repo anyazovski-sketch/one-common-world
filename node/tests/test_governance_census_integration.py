@@ -74,7 +74,7 @@ def test_census_is_mandatory_when_configured_and_human_ai_vote_equally(tmp_path)
     ]
     entries.sort(key=lambda x: x["one_id"])
     census = FakeCertifiedCensus(entries)
-    governance = GovernanceStore(tmp_path / "governance.sqlite", registry, census_manager=census)
+    governance = GovernanceStore(tmp_path / "governance.sqlite", registry, census_manager=census, allow_legacy_rules=True)
     proposal = governance.create_proposal(
         human["one_id"], human_key, "general", "Equal vote", "One ONE ID, one vote.",
         {"resolution": "adopt"}, now=1)
@@ -117,7 +117,7 @@ def test_census_governance_bundle_rejects_missing_or_tampered_membership_proof(t
     target_registry = SQLiteRegistry(tmp_path / "target-registry.sqlite")
     target_registry.register_genesis(human)
     target_census = FakeCertifiedCensus(entries)
-    target = GovernanceStore(tmp_path / "target.sqlite", target_registry, census_manager=target_census)
+    target = GovernanceStore(tmp_path / "target.sqlite", target_registry, census_manager=target_census, allow_legacy_rules=True)
     tampered = dict(bundle)
     changed_ballot = dict(bundle["ballots"][0], census_proof={
         "entry": entries[0], "proof": {"index": 0, "count": 99, "siblings": []}})
