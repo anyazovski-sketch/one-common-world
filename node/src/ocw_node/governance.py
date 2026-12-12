@@ -354,7 +354,7 @@ class GovernanceStore:
             state = "accepted" if quorum_met and approval_met else "rejected"
             decision = {"protocol": "ocw-governance-decision", "protocol_version": "0.1.0",
                         "proposal_id": proposal_id, "proposal_hash": _digest(json.loads(row["proposal_json"])),
-                        "electorate_size": electorate_size, "electorate_snapshot_hash": _digest(electorate),
+                        "electorate_size": electorate_size, "electorate_snapshot_hash": (_digest(electorate) if census_binding is None else census_statement["census_root"]),
                         "ballots_cast": cast,
                         "yes": yes, "no": no, "abstain": abstain,
                         "quorum_met": quorum_met, "approval_met": approval_met,
