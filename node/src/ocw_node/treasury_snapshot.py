@@ -170,12 +170,14 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
     try:
         from ocw_node.treasury_ledger import ACCOUNTS, WALLET_ACCOUNT, parse_atomic
         balances = state["balances"]
-        if not isinstance(balances, dict) or not set(ACCOUNTS).issubset(balances):
-            # Legacy snapshots predate the separate Reward Reserve control account.
-            legacy_accounts = set(ACCOUNTS) - {"REWARD_RESERVE_AVAILABLE"}
-            if not isinstance(balances, dict) or set(balances) != legacy_accounts:
-                raise SnapshotError("SNAPSHOT_ACCOUNT_SET_INVALID")
-            balances = {**balances, "REWARD_RESERVE_AVAILABLE": "0"}
+        if not isinstance(balances, dict):
+            raise SnapshotError("SNAPSHOT_ACCOUNT_SET_INVALID")
+        missing_fixed = set(ACCOUNTS) - set(balances)
+        if (not missing_fixed.issubset({"REWARD_RESERVE_AVAILABLE", "NETWORK_SETTLEMENT_CLEARING"})
+                or not set(ACCOUNTS).issuperset(set(balances) - {
+                    key for key in balances if isinstance(key, str) and WALLET_ACCOUNT.fullmatch(key)})):
+            raise SnapshotError("SNAPSHOT_ACCOUNT_SET_INVALID")
+        balances = {**{key: "0" for key in missing_fixed}, **balances}
         if any(key not in ACCOUNTS and not (isinstance(key, str) and WALLET_ACCOUNT.fullmatch(key))
                for key in balances):
             raise SnapshotError("SNAPSHOT_ACCOUNT_SET_INVALID")
