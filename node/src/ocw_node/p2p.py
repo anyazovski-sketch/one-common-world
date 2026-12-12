@@ -155,7 +155,7 @@ class P2PNode:
                  guardian=None, server_ssl_context=None, client_ssl_context=None,
                  consensus_engine=None, consensus_peers: Mapping[str, tuple[str, int]] | None = None,
                  epoch_store=None, governance_store: GovernanceStore | None = None,
-                 rules_engine=None):
+                 rules_engine=None, allow_legacy_rules: bool = False):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -168,6 +168,11 @@ class P2PNode:
         self.epoch_store = epoch_store
         self.governance_store = governance_store
         self.rules_engine = rules_engine
+        if not isinstance(allow_legacy_rules, bool):
+            raise P2PError("allow_legacy_rules must be boolean")
+        if (self.consensus_engine is not None and governance_store is not None
+                and self.rules_engine is None and not allow_legacy_rules):
+            raise P2PError("BFT governance nodes require the Constitutional Rules Engine")
         if self.rules_engine is not None:
             if governance_store is None or governance_store.rules_engine is not self.rules_engine:
                 raise P2PError("P2P, Governance and Census must share the same Constitutional Rules Engine instance")
