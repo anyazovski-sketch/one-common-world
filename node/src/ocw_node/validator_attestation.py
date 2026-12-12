@@ -21,6 +21,7 @@ from .multi_source_verification import (
     state_commitment,
 )
 from .state_checkpoint import _validate_snapshot_contents, export_snapshot
+from .epoch_transition import validator_set_hash
 
 
 class ValidatorAttestationError(ValueError):
@@ -106,9 +107,7 @@ class ValidatorStateAttestationService:
                 "genesis_epoch": self.epoch_store.genesis_set.epoch,
                 "anchored_transitions": chain,
                 "active_epoch": epoch,
-                "active_validator_set_hash": __import__(
-                    "ocw_node.epoch_transition", fromlist=["validator_set_hash"]
-                ).validator_set_hash(members),
+                "active_validator_set_hash": validator_set_hash(members),
             })
         except Exception as exc:
             raise ValidatorAttestationError("validator epoch history verification failed: " + str(exc)) from exc
