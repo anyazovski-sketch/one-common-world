@@ -640,3 +640,42 @@ custody, remote attestation of the execution environment, chunked snapshots,
 or protection against a validator whose operator controls its signing key and
 all local stores. Independent adversarial multi-node testing and a security
 audit remain required before production.
+
+
+## Validator Independence & Anti-Collusion Protocol
+
+The reference implementation in `src/ocw_node/validator_independence.py`
+adds an independence gate after the Multi-Source verifier has found a unique
+matching 2f+1 state-attestation quorum.
+
+- Validators publish Ed25519-signed, epoch-bound profiles covering opaque
+  control, organization and key-custody domains, plus provider, region, ASN,
+  network and software-build claims.
+- The verifier requires external callbacks to validate control/operator
+  credentials, infrastructure evidence and independent coordination telemetry.
+  A validator signature alone is not proof of distinct ownership.
+- Validators sharing one verified control domain count as one independent
+  controller. The default minimum is the BFT quorum size.
+- Infrastructure concentration is checked across provider, region, ASN,
+  network and combined failure domains.
+- Independently authenticated coordination signals can flag synchronized view
+  changes, identical message timing, correlated outages and shared control
+  planes. Signals are evidence for review, not proof of guilt.
+- Missing profiles, failed evidence verification, insufficient independent
+  controllers, excessive infrastructure concentration or suspicious
+  coordination fail closed.
+
+The P2P endpoint `validator.independence.get` exposes signed profiles and
+observer signals through a configured
+`independence_evidence_provider(epoch, height, validator_ids)`. The
+`MultiSourceStateVerifier` now requires a `ValidatorIndependenceAssessor`,
+and `UnifiedNodeBootstrap` requires an explicit independent result before
+admission. Network Recovery inherits the same gate.
+
+Production configuration must provide governance-approved credential issuers,
+revocation checking, independent infrastructure evidence and genuinely
+independent telemetry observers. The included callbacks are integration
+boundaries, not automatic proof providers. Opaque identifiers and evidence
+references should be used instead of publishing personal data or raw IP
+addresses. See
+`../protocol/one-id/OCW-0.1-VALIDATOR-INDEPENDENCE-AND-ANTI-COLLUSION.md`.
