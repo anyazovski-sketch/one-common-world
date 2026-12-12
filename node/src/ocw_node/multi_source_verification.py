@@ -105,7 +105,8 @@ class MultiSourceStateVerifier:
     def __init__(self, validator_set, peer_to_validator: Mapping[str, str],
                  fetch_attestation: Callable[[str], Any],
                  verify_checkpoint_certificate: Callable[[Mapping[str, Any]], Any],
-                 verify_evidence: Callable[[Mapping[str, Any]], Any]):
+                 verify_evidence: Callable[[Mapping[str, Any]], Any],
+                 independence_assessor):
         self.validator_set = validator_set
         self.peer_to_validator = dict(peer_to_validator)
         self.fetch_attestation = fetch_attestation
@@ -113,6 +114,9 @@ class MultiSourceStateVerifier:
         if not callable(verify_evidence):
             raise MultiSourceVerificationError("independent local evidence verifier is mandatory")
         self.verify_evidence = verify_evidence
+        if not callable(getattr(independence_assessor, "assess", None)):
+            raise MultiSourceVerificationError("ValidatorIndependenceAssessor is mandatory")
+        self.independence_assessor = independence_assessor
         if len(set(self.peer_to_validator.values())) != len(self.peer_to_validator):
             raise MultiSourceVerificationError("peer map contains duplicate validator identities")
         if any(v not in validator_set.validators for v in self.peer_to_validator.values()):
@@ -177,6 +181,15 @@ class MultiSourceStateVerifier:
         result = await self._call(self.verify_evidence, evidence or {})
         if result is not True:
             raise MultiSourceVerificationError("local recovery evidence failed independent verification")
+        independence = await self._call(
+            self.independence_assessor.assess,
+            epoch=expected_epoch, height=expected_height,
+            validator_ids=sorted(set(signers)),
+        )
+        if (not isinstance(independence, Mapping)
+                or independence.get("status") != "independent"
+                or independence.get("validator_ids") != sorted(set(signers))):
+            raise MultiSourceVerificationError("validator independence assessment failed closed")
         representative = accepted[signers[0]]
         return {
             "status": "verified",
@@ -188,4 +201,5 @@ class MultiSourceStateVerifier:
             "quorum": self.validator_set.quorum_size,
             "rejected_sources": sorted(rejected),
             "commitments": {field: representative[field] for field in COMPONENTS},
+            "independence": dict(independence),
         }
