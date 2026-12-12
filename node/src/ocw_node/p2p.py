@@ -172,6 +172,9 @@ class P2PNode:
                 if previous_commit_handler is not None:
                     previous_commit_handler(height, value, digest)
             self.consensus_engine.commit_handler = apply_finalized_command
+            # Close the crash window between BFT finality, certificate archival,
+            # and local Registry application.
+            self.certificate_store.recover_after_restart()
         self.state_db = str(state_db)
         self.server = None
         self._seen_lock = asyncio.Lock()
