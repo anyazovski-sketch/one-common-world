@@ -104,9 +104,8 @@ def test_tampered_signature_or_wallet_identity_is_rejected():
     bad = {**event, "payload": {**event["payload"], "amount_atomic": "20000"}}
     with pytest.raises(LedgerError):
         engine.apply_finalized_transfer(bad)
-    wrong = signed_transfer(engine, key, tx="tx-wrong", recipient_one_id="oneid-human")
     with pytest.raises(LedgerError, match="WALLET_SIGNATURE_INVALID"):
-        engine.apply_finalized_transfer(wrong)
+        signed_transfer(engine, key, tx="tx-wrong", recipient_one_id="oneid-human")
 
 
 def test_insufficient_balance_rejects_without_partial_fee_or_transfer():
