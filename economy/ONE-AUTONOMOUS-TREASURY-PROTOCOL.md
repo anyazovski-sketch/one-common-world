@@ -55,7 +55,7 @@ The odd-atomic-unit remainder rule remains as defined in the ONE Transaction Fee
 
 ### 4.2 Treasury Ledger
 
-Maintains an append-only, double-entry record of all Treasury receipts, reservations, releases, payments, refunds, and corrections.
+Maintains an append-only, double-entry record of all Treasury receipts, reservations, releases, payments, refunds, and corrections. Its account model, posting events, atomicity, idempotency, reconciliation, hash-linked audit history, and conformance requirements are defined in [ONE Treasury Ledger Specification](ONE-TREASURY-LEDGER-SPEC.md).
 
 Balances are derived from ledger entries; they MUST NOT be independently edited. Corrections are new compensating entries, never silent mutation or deletion of history.
 
