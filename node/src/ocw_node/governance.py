@@ -355,7 +355,7 @@ class GovernanceStore:
         closed = int(time.time()) if now is None else now
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT state,proposal_json FROM governance_proposals WHERE proposal_id=?",
+            row = db.execute("SELECT state,proposal_json,voting_started_at FROM governance_proposals WHERE proposal_id=?",
                              (proposal_id,)).fetchone()
             if row is None or row["state"] != "voting":
                 raise GovernanceError("proposal is not in voting state")
@@ -368,6 +368,11 @@ class GovernanceStore:
             if census_binding is not None:
                 census_statement = json.loads(census_binding["census_certificate_json"])["statement"]
                 electorate_size = census_statement["entry_count"]
+                if self.rules_engine is not None:
+                    duration = self.rules_engine.get_by_hash(census_statement["ruleset_hash"])["rules"]["governance"]["vote_duration_seconds"]
+                    if (row["voting_started_at"] is None or closed < row["voting_started_at"]
+                            or closed - row["voting_started_at"] < duration):
+                        raise GovernanceError("constitutional voting period has not elapsed")
             if electorate_size < 1:
                 raise GovernanceError("proposal has no frozen electorate snapshot")
             ballots = [json.loads(x["ballot_json"]) for x in db.execute(
