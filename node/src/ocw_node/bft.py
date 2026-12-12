@@ -296,6 +296,8 @@ class BFTStateMachine:
             if kind in {"PROPOSE", "PREPARE", "COMMIT"} and message["payload"].get("value_hash") != state["committed_hash"]:
                 raise BFTError("height is already committed to another value")
             return []
+        if view < state["view"] and kind in {"PROPOSE", "PREPARE", "COMMIT", "VIEW_CHANGE"}:
+            return []
         if kind == "PROPOSE":
             if view != state["view"] or message["sender"] != self.leader(view):
                 raise BFTError("proposal is not from the current view leader")
@@ -365,8 +367,10 @@ class BFTStateMachine:
             return []
         if kind == "VIEW_CHANGE":
             target = message["payload"].get("target_view")
-            if target != view or target <= state["view"]:
-                raise BFTError("view change must target a later view")
+            if target != view:
+                raise BFTError("view-change target does not match message view")
+            if target <= state["view"]:
+                return []
             self._validate_view_change(message, height, target)
             if not self._persist_message(message):
                 return []
