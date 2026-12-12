@@ -716,3 +716,55 @@ restrict file permissions. Do not treat this adapter as production custody.
 
 Tests cover restart recovery, restored reservation and settled-payment state,
 tampered records, truncated tails, ledger identity mismatch, and write failures.
+
+
+## ONE Treasury Ledger Snapshot & Disaster Recovery
+
+The Ledger can create a checkpoint and recover from that checkpoint plus the
+journal suffix:
+
+```python
+from ocw_node.treasury_ledger import TreasuryLedger
+
+ledger = TreasuryLedger(
+    ledger_id="ocw:treasury:one",
+    storage_path="./data/treasury-ledger.jsonl",
+)
+# The certificate must be issued by the network's validator quorum.
+ledger.create_snapshot(
+    "./data/treasury-ledger.snapshot.json",
+    certificate=quorum_certificate,
+)
+
+recovered = TreasuryLedger(
+    ledger_id="ocw:treasury:one",
+    storage_path="./data/treasury-ledger.jsonl",
+    snapshot_path="./data/treasury-ledger.snapshot.json",
+    snapshot_verifier=verify_snapshot_quorum_certificate,
+)
+```
+
+The snapshot stores balances, reservations, payment states and the
+idempotency index. It is RFC 8785 canonicalized and written using a temporary
+file, file fsync, atomic rename and directory fsync. Recovery requires a
+certificate-verifier callback that returns literal `True`, checks the journal
+hash chain through the snapshot anchor, restores checkpoint state, and replays
+only the suffix after the checkpoint. Without a snapshot, the Ledger performs
+full journal replay.
+
+Payment authorization is now a hash-chained metadata event, so an authorization
+survives restart and cannot silently disappear between authorization and
+settlement. It carries no monetary postings and does not change account
+balances.
+
+**Important:** a snapshot hash is not a consensus certificate. The callback
+must verify real quorum signatures, the correct validator epoch, and the
+certificate's binding to the exact ledger/checkpoint/hash. Certifying validators
+must independently validate snapshot state against the journal prefix. The
+reference library does not implement BFT certificate production, replicated
+storage, anti-rollback hardware anchoring or automated peer repair. If a
+certificate or journal anchor cannot be verified, recovery fails closed and
+the node must remain quarantined.
+
+See `../economy/ONE-TREASURY-SNAPSHOT-DISASTER-RECOVERY.md` for the normative
+protocol and disaster-handling requirements.
