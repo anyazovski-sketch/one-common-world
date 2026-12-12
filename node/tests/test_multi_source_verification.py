@@ -60,7 +60,7 @@ def test_multi_source_requires_distinct_validator_quorum():
 
 
 def test_one_malicious_source_cannot_override_quorum_state():
-    pairs, members, peers, commitments, cert, verifier = setup_sources()
+    pairs, members, peers, commitments, cert, verifier, profiles = setup_sources()
     original = verifier.fetch_attestation
     async def fetch(peer):
         item = await original(peer)
@@ -81,7 +81,7 @@ def test_one_malicious_source_cannot_override_quorum_state():
 
 
 def test_conflicting_sources_without_quorum_fail_closed():
-    pairs, members, peers, commitments, cert, verifier = setup_sources()
+    pairs, members, peers, commitments, cert, verifier, profiles = setup_sources()
     original = verifier.fetch_attestation
     async def fetch(peer):
         item = await original(peer)
@@ -101,7 +101,7 @@ def test_conflicting_sources_without_quorum_fail_closed():
 
 
 def test_peer_cannot_impersonate_another_validator():
-    pairs, members, peers, commitments, cert, verifier = setup_sources()
+    pairs, members, peers, commitments, cert, verifier, profiles = setup_sources()
     original = verifier.fetch_attestation
     async def fetch(peer):
         item = await original(peer)
@@ -117,7 +117,7 @@ def test_peer_cannot_impersonate_another_validator():
 
 
 def test_duplicate_validator_sources_rejected():
-    pairs, members, peers, commitments, cert, verifier = setup_sources()
+    pairs, members, peers, commitments, cert, verifier, profiles = setup_sources()
     with pytest.raises(MultiSourceVerificationError, match="duplicate"):
         MultiSourceStateVerifier(members, {"peer0": "v0", "peer1": "v0"},
                                  verifier.fetch_attestation, lambda cert: True, lambda evidence: True,
@@ -126,14 +126,14 @@ def test_duplicate_validator_sources_rejected():
 
 
 def test_local_evidence_verifier_is_mandatory():
-    pairs, members, peers, commitments, cert, verifier = setup_sources()
+    pairs, members, peers, commitments, cert, verifier, profiles = setup_sources()
     with pytest.raises(MultiSourceVerificationError, match="local evidence verifier is mandatory"):
         MultiSourceStateVerifier(members, peers, verifier.fetch_attestation,
                                  verifier.verify_checkpoint_certificate, None, verifier.independence_assessor)
 
 
 def test_local_evidence_mismatch_fails_closed():
-    pairs, members, peers, commitments, cert, verifier = setup_sources()
+    pairs, members, peers, commitments, cert, verifier, profiles = setup_sources()
     verifier.verify_evidence = lambda evidence: False
     with pytest.raises(MultiSourceVerificationError, match="local recovery evidence"):
         asyncio.run(verifier.verify(expected_epoch=0, expected_height=10,
