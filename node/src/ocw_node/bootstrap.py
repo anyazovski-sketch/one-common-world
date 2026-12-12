@@ -312,6 +312,8 @@ class UnifiedNodeBootstrap:
             self.report.node_role = "validator" if getattr(engine, "is_validator", True) else "observer"
             census = node.governance_store.census_manager
             census.checkpoint_manager = node.checkpoint_manager
+            if hasattr(node, "configure_validator_attestation_service"):
+                node.configure_validator_attestation_service()
             if not await node.synchronize_checkpoint_from_peer(
                 self.peer_id, self.host, self.port,
                 self.checkpoint_epoch, self.checkpoint_height,
