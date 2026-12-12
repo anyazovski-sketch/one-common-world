@@ -79,6 +79,7 @@ class TreasuryLedger:
         self._balances = {k: 0 for k in ACCOUNTS}
         self._journal: list[JournalEntry] = []
         self._idempotency: dict[tuple[str,str], str] = {}
+        self._event_ids: dict[str, str] = {}
         self._reservations: dict[str, dict[str, Any]] = {}
         self._payments: dict[str, dict[str, Any]] = {}
         self._sequence_base = 0
@@ -114,6 +115,14 @@ class TreasuryLedger:
         if key in self._idempotency:
             if self._idempotency[key] == fingerprint: return False
             raise LedgerError("IDEMPOTENCY_DUPLICATE")
+        event_fingerprint = "sha256:" + sha256(canonical_bytes({
+            "source": source, "idempotency_key": idempotency_key,
+            "fingerprint": fingerprint,
+        })).hexdigest()
+        if event_id in self._event_ids:
+            if self._event_ids[event_id] == event_fingerprint:
+                return False
+            raise LedgerError("EVENT_ID_CONFLICT")
         metadata_only = event_type == "treasury.payment.authorized.v1" and len(postings) == 0
         if not event_type.endswith(".v1") or (len(postings) < 2 and not metadata_only):
             raise LedgerError("SCHEMA_INVALID")
@@ -150,6 +159,7 @@ class TreasuryLedger:
         self._balances = projected
         self._journal.append(entry)
         self._idempotency[key] = fingerprint
+        self._event_ids[event_id] = event_fingerprint
         self._last_hash = digest
         return True
 
@@ -173,6 +183,7 @@ class TreasuryLedger:
                 {"source": source, "idempotency_key": key, "fingerprint": fingerprint}
                 for (source, key), fingerprint in sorted(self._idempotency.items())
             ],
+            "event_ids": dict(sorted(self._event_ids.items())),
         }
 
     def create_snapshot(self, snapshot_path, certificate):
@@ -382,6 +393,50 @@ class TreasuryLedger:
             Posting("TREASURY_RESERVED","CREDIT",amount_atomic)])
         if ok: r["settled"] += amount; p["status"] = "SETTLED"
         return ok
+
+    def _consensus_event(self, epoch, height, value, digest):
+        from ocw_node.bft import value_digest
+        if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0
+                or isinstance(height, bool) or not isinstance(height, int) or height < 0):
+            raise LedgerError("CONSENSUS_POSITION_INVALID")
+        if not isinstance(value, dict) or value.get("operation") != "treasury.ledger_event":
+            raise LedgerError("CONSENSUS_COMMAND_INVALID")
+        if value_digest(value) != digest:
+            raise LedgerError("CONSENSUS_COMMAND_HASH_MISMATCH")
+        required = {"operation", "event_type", "payload", "idempotency_key"}
+        if set(value) != required or not isinstance(value["payload"], dict):
+            raise LedgerError("CONSENSUS_COMMAND_SCHEMA_INVALID")
+        event = {
+            "event_id": f"bft:{epoch}:{height}",
+            "event_type": value["event_type"],
+            "idempotency_key": value["idempotency_key"],
+            "payload": value["payload"],
+        }
+        if not isinstance(event["idempotency_key"], str) or not event["idempotency_key"]:
+            raise LedgerError("CONSENSUS_IDEMPOTENCY_KEY_INVALID")
+        return event
+
+    @_synchronized
+    def validate_consensus_command(self, epoch, height, value, digest):
+        event = self._consensus_event(epoch, height, value, digest)
+        shadow = TreasuryLedger(self.ledger_id)
+        shadow._balances = dict(self._balances)
+        shadow._journal = list(self._journal)
+        shadow._idempotency = dict(self._idempotency)
+        shadow._event_ids = dict(self._event_ids)
+        shadow._reservations = {key: dict(item) for key, item in self._reservations.items()}
+        shadow._payments = {key: dict(item) for key, item in self._payments.items()}
+        shadow._sequence_base = self._sequence_base
+        shadow._base_hash = self._base_hash
+        shadow._last_hash = self._last_hash
+        shadow.process_event(event)
+        return True
+
+    @_synchronized
+    def apply_consensus_command(self, epoch, height, value, digest):
+        event = self._consensus_event(epoch, height, value, digest)
+        self.validate_consensus_command(epoch, height, value, digest)
+        return self.process_event(event)
 
     @_synchronized
     def process_event(self, event):
