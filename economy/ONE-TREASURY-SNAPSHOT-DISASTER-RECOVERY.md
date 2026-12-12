@@ -186,3 +186,12 @@ preserved, and an interrupted publication remains fail-closed on restart.
 Multi-process writer exclusion, automatic snapshot scheduling, remote
 object-store transfer, HSM/KMS integration and a production rollback-anchor
 service remain deployment requirements.
+
+
+The compacted journal is paired with a durable
+`<journal>.snapshot-anchor` manifest containing the Ledger ID, snapshot
+sequence, last event hash and snapshot hash. The loader requires this manifest
+for compacted journals and checks it against the snapshot file; a missing
+snapshot, missing manifest or mismatched manifest fails closed. The manifest
+is published last during recovery so an interrupted multi-file handoff cannot
+be mistaken for a valid compacted journal.
