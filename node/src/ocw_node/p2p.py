@@ -773,6 +773,7 @@ class P2PNode:
         imported = 0
         offset = 0
         total = None
+        state_hash = None
         while total is None or offset < total:
             response = await self.request(peer_id, host, port, "governance.sync",
                                           {"limit": limit, "offset": offset})
@@ -782,10 +783,14 @@ class P2PNode:
                     or isinstance(page_total, bool) or not isinstance(page_total, int)
                     or page_total < 0 or response.get("offset") != offset):
                 raise P2PError("peer returned an invalid Governance page")
+            page_hash = response.get("state_hash")
+            if not isinstance(page_hash, str) or len(page_hash) != 64:
+                raise P2PError("Governance page has no valid state commitment")
             if total is None:
                 total = page_total
-            elif page_total != total:
-                raise P2PError("Governance proposal set changed during bootstrap pagination")
+                state_hash = page_hash
+            elif page_total != total or page_hash != state_hash:
+                raise P2PError("Governance state changed during bootstrap pagination")
             if len(bundles) != min(limit, max(0, total - offset)):
                 raise P2PError("Governance page has a gap or is incomplete")
             for bundle in bundles:
