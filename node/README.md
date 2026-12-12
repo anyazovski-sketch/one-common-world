@@ -885,7 +885,7 @@ When a node is configured with a Treasury Ledger and an external
 `treasury_replica_attestation_provider`, P2P automatically creates a
 `TreasuryIntegrityMonitor` and starts it with the node server. The default
 interval is 30 seconds and can be changed with `treasury_integrity_interval`.
-The monitor checks the local append-only hash chain and collects fresh
+The monitor checks the in-memory hash chain and re-reads the complete durable journal (including any snapshotted prefix) to validate sequence, hash links and final commitment, then collects fresh
 nonce-bound signed attestations from the active validator set at the latest
 locally finalized BFT height. It requires a consistent validator quorum and an
 exact local match for Ledger sequence, last event hash and exported-state hash.
