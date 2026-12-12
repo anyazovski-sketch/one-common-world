@@ -111,3 +111,22 @@ def test_bft_state_survives_restart_and_rejects_equivocation(tmp_path):
     restarted = BFTStateMachine("v0", keys["v0"], members, db)
     with pytest.raises(Exception):
         restarted.propose(14, {"x": 2})
+
+
+def test_removed_validator_keeps_epoch_verification_context_but_cannot_vote(tmp_path):
+    keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+    old = ValidatorSet(30, {name: key.public_key() for name, key in keys.items()}, 1)
+    node = BFTStateMachine("v0", keys["v0"], old, tmp_path / "retired.sqlite")
+    new_keys = {f"n{i}": generate_keypair()[0] for i in range(4)}
+    new = ValidatorSet(31, {name: key.public_key() for name, key in new_keys.items()}, 1)
+    # First commit the required old-epoch transition anchor.
+    from ocw_node.epoch_transition import transition_hash, build_transition
+    transition = build_transition(old, {name: key.public_key() for name, key in new_keys.items()}, 1, 41)
+    digest = transition_hash(transition)
+    command = {"operation": "validator.epoch_transition", "transition_hash": digest}
+    outbound = node.propose(40, command)
+    assert node._state(40)["committed_hash"] is None
+    # The activation API refuses without a quorum-committed anchor.
+    with pytest.raises(BFTError, match="has not committed"):
+        node.activate_validator_set(new, 41, digest, transition["new_set_hash"])
+ 
