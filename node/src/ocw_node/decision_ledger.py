@@ -140,6 +140,6 @@ class ConstitutionalDecisionLedger:
             raise DecisionLedgerError("limit must be between 1 and 100")
         with self._connect() as db:
             rows = db.execute(
-                "SELECT bundle_json FROM finalized_decisions ORDER BY height LIMIT ? OFFSET ?",
-                (limit, start_height)).fetchall()
+                "SELECT bundle_json FROM finalized_decisions WHERE height>=? ORDER BY epoch,height LIMIT ?",
+                (start_height, limit)).fetchall()
         return [json.loads(row["bundle_json"]) for row in rows]
