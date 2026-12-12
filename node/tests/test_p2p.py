@@ -244,3 +244,35 @@ def test_state_attestation_p2p_endpoint_requires_provider_and_returns_signed_pay
         with pytest.raises(P2PError, match="provider is not configured"):
             await disabled._dispatch("state.attestation.get", {"epoch": 3, "height": 42})
     asyncio.run(scenario())
+
+
+
+def test_validator_independence_evidence_p2p_endpoint(tmp_path):
+    async def scenario():
+        key, _ = generate_keypair()
+        registry = SQLiteRegistry(tmp_path / "independence-registry.sqlite")
+        async def provider(epoch, height, validator_ids):
+            return {
+                "profiles": {validator_id: {"validator_id": validator_id}
+                             for validator_id in validator_ids},
+                "signals": [],
+            }
+        node = P2PNode(
+            key, {}, registry, tmp_path / "independence-p2p.sqlite",
+            independence_evidence_provider=provider,
+        )
+        result = await node._dispatch("validator.independence.get", {
+            "epoch": 2, "height": 90, "validator_ids": ["v1", "v2"],
+        })
+        assert set(result["independence_evidence"]) == {"profiles", "signals"}
+        assert set(result["independence_evidence"]["profiles"]) == {"v1", "v2"}
+        with pytest.raises(P2PError, match="distinct validator IDs"):
+            await node._dispatch("validator.independence.get", {
+                "epoch": 2, "height": 90, "validator_ids": ["v1", "v1"],
+            })
+        disabled = P2PNode(key, {}, registry, tmp_path / "disabled-independence.sqlite")
+        with pytest.raises(P2PError, match="provider is not configured"):
+            await disabled._dispatch("validator.independence.get", {
+                "epoch": 2, "height": 90, "validator_ids": ["v1"],
+            })
+    asyncio.run(scenario())
