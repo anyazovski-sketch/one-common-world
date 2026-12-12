@@ -70,7 +70,7 @@ class GovernanceStore:
                  quorum_numerator: int = 1, quorum_denominator: int = 2,
                  approval_numerator: int = 2, approval_denominator: int = 3,
                  census_manager=None, allow_legacy_electorate: bool = False,
-                 rules_engine=None):
+                 rules_engine=None, allow_legacy_rules: bool = False):
         for n, d, label in ((quorum_numerator, quorum_denominator, "quorum"),
                             (approval_numerator, approval_denominator, "approval")):
             if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, d)) or d <= 0 or n < 0 or n > d:
@@ -83,6 +83,11 @@ class GovernanceStore:
         self.approval_numerator, self.approval_denominator = approval_numerator, approval_denominator
         self.census_manager = census_manager
         self.rules_engine = rules_engine
+        if not isinstance(allow_legacy_rules, bool):
+            raise GovernanceError("allow_legacy_rules must be boolean")
+        self.allow_legacy_rules = allow_legacy_rules
+        if self.census_manager is not None and self.rules_engine is None and not self.allow_legacy_rules:
+            raise GovernanceError("a Constitutional Rules Engine is mandatory when Census is configured")
         if self.rules_engine is not None and (
             self.census_manager is None or self.census_manager.rules_engine is not self.rules_engine
         ):
