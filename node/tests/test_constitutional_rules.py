@@ -62,3 +62,32 @@ def test_activation_rejects_stale_parent_and_tampered_rules(tmp_path):
     bad = dict(command, ruleset=dict(command["ruleset"], revision=9))
     with pytest.raises(RulesEngineError):
         engine.verify_command(bad)
+
+
+
+def test_checkpoint_resolves_only_the_ruleset_active_at_that_height(tmp_path):
+    engine = ConstitutionalRulesEngine(tmp_path / "rules.sqlite3", default_ruleset(), lambda bundle: True)
+    genesis_hash = engine.active_hash
+    bundle = {
+        "state": "accepted",
+        "proposal": {"proposal_id": "p-height", "kind": "constitution_amendment",
+                     "payload": {"rules_patch": {"governance.quorum": {"numerator": 3, "denominator": 4}}}},
+        "decision": {"state": "accepted"},
+    }
+    command = engine.activation_command(bundle)
+    assert engine.apply_consensus_command(2, 50, command)
+    assert engine.hash_at(2, 49) == genesis_hash
+    assert engine.hash_at(2, 50) == command["ruleset_hash"]
+    assert engine.hash_at(3, 0) == command["ruleset_hash"]
+    with pytest.raises(RulesEngineError):
+        engine.verify_checkpoint_ruleset(2, 49, command["ruleset_hash"])
+    assert engine.verify_checkpoint_ruleset(2, 50, command["ruleset_hash"])
+
+
+def test_ruleset_genesis_mismatch_is_rejected(tmp_path):
+    database = tmp_path / "rules.sqlite3"
+    ConstitutionalRulesEngine(database, default_ruleset(), lambda bundle: True)
+    changed = default_ruleset()
+    changed["rules"]["governance"]["quorum"] = {"numerator": 2, "denominator": 3}
+    with pytest.raises(RulesEngineError, match="trust anchor"):
+        ConstitutionalRulesEngine(database, changed, lambda bundle: True)
