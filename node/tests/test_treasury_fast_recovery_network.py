@@ -85,7 +85,6 @@ def test_p2p_snapshot_fast_recovery_from_two_pinned_peers(tmp_path):
 
         local_journal = tmp_path / "recovering-ledger.jsonl"
         recovering_ledger = TreasuryLedger(storage_path=local_journal)
-        local_journal.write_bytes(b"damaged local journal\n")
         receiver_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "v3-bft.sqlite")
         trusted = {node_id_for_key(keys[name].public_key()): keys[name].public_key()
                    for name in ("v1", "v2")}
@@ -102,6 +101,8 @@ def test_p2p_snapshot_fast_recovery_from_two_pinned_peers(tmp_path):
         receiver.treasury_integrity_monitor.audit_provider = lambda: {
             "accepted": True, "status": "quorum_consistent", "local_match": True,
         }
+        # Simulate runtime corruption after startup; BFT state remains available.
+        local_journal.write_bytes(b"damaged local journal\n")
         try:
             result = await receiver.recover_treasury_from_snapshot_network(
                 rollback_anchor_verifier=lambda epoch, height, digest:
