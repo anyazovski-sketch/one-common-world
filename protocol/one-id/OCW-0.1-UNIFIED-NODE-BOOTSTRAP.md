@@ -316,3 +316,31 @@ This is a risk-reduction control, not proof of beneficial ownership or absence
 of collusion. Credential issuer governance, revocation, transparency logs,
 independent monitoring and appeal procedures remain production requirements.
 See `OCW-0.1-VALIDATOR-INDEPENDENCE-AND-ANTI-COLLUSION.md`.
+
+
+## Treasury replica audit admission gate
+
+Unified Node Bootstrap performs a mandatory `treasury_replica_audit` stage
+after checkpoint, finality, Ruleset, Census, Governance and multi-source
+verification, and before admission. The joining node must have a locally
+recovered Treasury Ledger. It creates a fresh unpredictable nonce and requests
+`treasury.replica.attestation.get` from configured validator peers. Each
+report is signed by the validator key and bound to the active validator epoch,
+requested BFT height, ledger ID and nonce. The response is also authenticated
+by the pinned P2P peer identity; the coordinator maps validator public keys to
+their corresponding peer identities and rejects responses from another peer.
+
+The coordinator requires one matching signed quorum and fails closed on valid
+divergence, insufficient quorum, stale nonce, wrong epoch/height/ledger, or
+missing peer trust/address configuration. It then independently hashes the
+local Ledger's exported state and requires exact equality of sequence, last
+event hash and state hash with the quorum commitment. No replica is selected
+as a repair source and no history is modified. Observers do not need a
+validator signing key. Validator nodes must configure an external
+`treasury_replica_attestation_provider(epoch, height, nonce)`.
+
+The audit is performed at the configured bootstrap checkpoint height. It is
+not continuous divergence monitoring, does not prove operator independence,
+and does not implement HSM/KMS, an external rollback anchor, or automatic
+repair. Deployments must ensure validator peer addresses and pinned P2P
+identities correspond to the operator-verified active ValidatorSet.
