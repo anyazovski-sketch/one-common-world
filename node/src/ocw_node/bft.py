@@ -215,7 +215,7 @@ class BFTStateMachine:
         if state["prepared_hash"] and state["prepared_hash"] != digest:
             raise BFTError("leader is locked on a different prepared value")
         msg = self._emit("PROPOSE", height, view, {"value": value, "value_hash": digest})
-        return self.receive(msg)
+        return [msg, *self.receive(msg)]
 
     def _prepare(self, height: int, view: int, digest: str) -> dict[str, Any]:
         vote = self.vote_store.cast_vote(self.private_key, self.validator_id, self.members,
@@ -396,7 +396,7 @@ class BFTStateMachine:
             if value is None:
                 return []
             proposal = self._emit("PROPOSE", height, view, {"value": value, "value_hash": digest})
-            return self.receive(proposal)
+            return [proposal, *self.receive(proposal)]
         raise BFTError("unsupported BFT message")
 
 
