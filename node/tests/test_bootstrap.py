@@ -140,6 +140,7 @@ def _make_bootstrap(node):
         node, "peer", "127.0.0.1", 9000, 0, 7,
         lambda members: object(),
         expected_genesis_validator_set_hash=validator_set_hash(node.members),
+        expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
     )
 
 
@@ -186,9 +187,24 @@ def test_unified_bootstrap_defaults_to_non_validator_observer(tmp_path, monkeypa
     bootstrap = UnifiedNodeBootstrap(
         node, "peer", "127.0.0.1", 9000, 0, 7,
         expected_genesis_validator_set_hash=validator_set_hash(node.members),
+        expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
     )
     report = asyncio.run(bootstrap.run())
 
     assert report.status == "admitted"
     assert report.node_role == "observer"
     assert node.consensus_engine.is_validator is False
+
+
+
+def test_unified_bootstrap_requires_operator_pinned_genesis_ruleset_hash(tmp_path):
+    node = FakeNode(tmp_path)
+    bootstrap = UnifiedNodeBootstrap(
+        node, "peer", "127.0.0.1", 9000, 0, 7,
+        expected_genesis_validator_set_hash=validator_set_hash(node.members),
+    )
+    with pytest.raises(BootstrapError, match="genesis Ruleset hash is mandatory"):
+        asyncio.run(bootstrap.run())
+    assert node.bootstrap_ready is False
+    assert node.bootstrap_stage == "quarantined"
+    assert node.calls == []
