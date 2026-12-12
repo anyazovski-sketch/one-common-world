@@ -211,3 +211,90 @@ def test_local_closed_tally_does_not_create_reward_if_bft_finalization_fails(tmp
     assert asyncio.run(bridge.run_once()) is False
     assert asyncio.run(bridge.run_once()) is False
     assert node.submitted_rewards == []
+
+
+def test_real_single_validator_p2p_worker_finalizes_referendum_and_pays_reward(tmp_path):
+    from ocw_node.bft import BFTStateMachine
+    from ocw_node.commit_sync import CommitCertificateStore
+    from ocw_node.consensus import ValidatorSet
+    from ocw_node.crypto import generate_keypair
+    from ocw_node.decision_ledger import ConstitutionalDecisionLedger
+    from ocw_node.distributed_one_id import SQLiteRegistry
+    from ocw_node.governance import GovernanceStore
+    from ocw_node.one_id import create_one_id
+    from ocw_node.p2p import P2PNode
+    from ocw_node.treasury_ledger import Posting, TreasuryLedger, wallet_account_id
+
+    async def scenario():
+        registry = SQLiteRegistry(tmp_path / "registry.sqlite")
+        controller, _ = generate_keypair()
+        guardian, _ = generate_keypair()
+        identity = create_one_id("human", controller, [("guardian", guardian.public_key())], 1)
+        registry.register_genesis(identity)
+        governance = GovernanceStore(
+            tmp_path / "governance.sqlite", registry, allow_legacy_electorate=True)
+        proposal = governance.create_proposal(
+            identity["one_id"], controller, "referendum", "A real referendum",
+            "The P2P reward bridge integration test.", {"question": "Approve?"}, now=1)
+        governance.start_voting(proposal["proposal_id"], [identity["one_id"]], now=2)
+        governance.cast_vote(proposal["proposal_id"], identity["one_id"], controller, "yes", now=3)
+        governance.close_voting(proposal["proposal_id"], now=4)
+
+        validator_key, _ = generate_keypair()
+        members = ValidatorSet(0, {"validator-0": validator_key.public_key()}, 0)
+        engine = BFTStateMachine(
+            "validator-0", validator_key, members, tmp_path / "validator.bft.sqlite")
+        decisions = ConstitutionalDecisionLedger(
+            tmp_path / "decisions.sqlite", governance)
+        certificates = CommitCertificateStore(
+            tmp_path / "certificates.sqlite", engine, registry)
+
+        wallet_provider = lambda one_id: {
+            "wallet_id": "wallet-" + one_id,
+            "identity_binding_digest": "sha256:" + "c" * 64,
+            "authorization_proof": "trusted-binding-proof",
+        }
+        wallet_verifier = lambda binding: (
+            binding["wallet_id"] == "wallet-" + binding["one_id"]
+            and binding["authorization_proof"] == "trusted-binding-proof"
+        )
+        bridge = GovernanceRewardBridge(
+            tmp_path / "reward-outbox.sqlite", wallet_provider, wallet_verifier,
+            interval_seconds=0.02, decision_ledger=decisions,
+            certificate_store=certificates,
+        )
+        treasury = TreasuryLedger(reward_eligibility_validator=bridge.verify_payload)
+        treasury.fund_genesis("500", event_id="genesis:test")
+        treasury._commit(
+            "test:reserve-seed", "test.reward.reserve.seeded.v1", "test",
+            "test:reserve-seed", {"amount_atomic": "500"},
+            [
+                Posting("REWARD_RESERVE_AVAILABLE", "DEBIT", "500"),
+                Posting("TREASURY_AVAILABLE", "CREDIT", "500"),
+            ],
+        )
+        node = P2PNode(
+            validator_key, {}, registry, tmp_path / "p2p.sqlite",
+            consensus_engine=engine, governance_store=governance,
+            allow_legacy_rules=True, treasury_ledger=treasury,
+            decision_ledger=decisions, certificate_store=certificates,
+            governance_reward_bridge=bridge,
+        )
+        await node.start("127.0.0.1", 0)
+        try:
+            async def paid():
+                return treasury.balance(wallet_account_id("wallet-" + identity["one_id"])) == 100
+            for _ in range(200):
+                if await paid():
+                    break
+                await asyncio.sleep(0.01)
+            assert await paid()
+            finalized = decisions.get(proposal["proposal_id"])
+            assert finalized is not None
+            assert certificates.verify(certificates.export_range(finalized["height"], 1)[0])
+            assert treasury.balance("REWARD_RESERVE_AVAILABLE") == 400
+            assert treasury.balance("TREASURY_AVAILABLE") == 500
+        finally:
+            await node.close()
+
+    asyncio.run(scenario())
