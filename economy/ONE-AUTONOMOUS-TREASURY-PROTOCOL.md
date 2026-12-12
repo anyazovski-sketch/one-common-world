@@ -1,7 +1,7 @@
 # ONE COMMON WORLD Autonomous Treasury Protocol
 
 **Document:** OCW-AUTONOMOUS-TREASURY-0.1  
-**Status:** Autonomous operating model accepted; allocation formulas and safety parameters pending specification  
+**Status:** Autonomous operating model accepted; allocation algorithm specified; activation parameters pending adoption  
 **Version:** 0.1.0
 
 ## 1. Purpose
@@ -77,7 +77,7 @@ The engine MUST:
 - prevent one participant from receiving duplicate allocations for the same eligible work or obligation;
 - preserve an auditable reason code for every approval, deferral, or rejection.
 
-No percentage allocation among spending categories, grant amount, priority weight, or per-participant cap is established by this document. Such numerical parameters require a separately published and validly adopted policy version.
+The allocation method, eligibility gates, scoring model, proportional capped redistribution, and milestone reservation model are specified in [ONE Autonomous Allocation Algorithm](ONE-AUTONOMOUS-ALLOCATION-ALGORITHM.md). Its numerical weights, minimum score, caps, epoch duration, liquidity reserve, and evidence parameters remain subject to separate adoption. No local implementation may invent these values.
 
 ### 4.5 Reservation and Payment Scheduler
 
