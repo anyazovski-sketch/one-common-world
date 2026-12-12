@@ -135,6 +135,7 @@ class BFTStateMachine:
         if raw_public_key_bytes(private_key.public_key()) != raw_public_key_bytes(members.validators[validator_id]):
             raise BFTError("local key does not match validator membership")
         self.validator_id, self.private_key, self.members = validator_id, private_key, members
+        self.active = True
         self.commit_handler = commit_handler
         self.database = str(database)
         self.vote_store = PersistentVoteStore(database)
@@ -210,11 +211,14 @@ class BFTStateMachine:
         if later is not None:
             raise BFTError("old epoch already committed beyond the activation boundary")
         if self.validator_id not in new_members.validators:
+            self.members = new_members
+            self.active = False
             return False
         if raw_public_key_bytes(self.private_key.public_key()) != raw_public_key_bytes(
                 new_members.validators[self.validator_id]):
             raise BFTError("local validator key does not match the new epoch membership")
         self.members = new_members
+        self.active = True
         return True
 
     def _persist_message(self, message: Mapping[str, Any]) -> bool:
@@ -241,6 +245,8 @@ class BFTStateMachine:
         return sign_message(self.private_key, kind, self.members.epoch, height, view, payload, self.validator_id)
 
     def propose(self, height: int, value: Any) -> list[dict[str, Any]]:
+        if not self.active:
+            raise BFTError("local node is not an active validator in this epoch")
         state = self._state(height)
         view = state["view"]
         if self.leader(view) != self.validator_id:
@@ -320,6 +326,8 @@ class BFTStateMachine:
         })
 
     def receive(self, message: Mapping[str, Any]) -> list[dict[str, Any]]:
+        if not self.active:
+            raise BFTError("local node is not an active validator in this epoch")
         verify_message(message, self.members)
         height, view, kind = message["height"], message["view"], message["kind"]
         state = self._state(height)
