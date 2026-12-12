@@ -172,3 +172,40 @@ validator-set transition certificates, snapshot proofs, automatic peer schedulin
 or cryptographic state roots. Validator membership remains permissioned per epoch.
 A node must not infer that a later isolated certificate proves all earlier history.
 Conflicting certificates are quarantined; there is no automatic fork winner.
+
+
+## 15. Quorum-certified state checkpoints and snapshots
+
+The reference implementation adds `node/src/ocw_node/state_checkpoint.py`.
+
+A checkpoint commits to a deterministic Merkle root over the Registry tables
+(`identities`, `transitions`, `consumed_requests`, and `consensus_applied`).
+Node-local audit timestamps are normalized because they are not consensus state.
+A checkpoint certificate contains at least 2f+1 distinct Ed25519 signatures from
+the configured validator set over the exact (epoch, height, state_root) tuple.
+
+A validator can issue a checkpoint vote only after verifying every commit certificate
+from genesis or from its previously installed certified checkpoint through the
+requested height, and confirming that its Registry has a contiguous consensus-applied
+ledger prefix. A persistent per-height vote lock prevents signing a second state root
+for the same epoch and height.
+
+A checkpoint package carries the quorum certificate, snapshot, and final commit
+certificate at the checkpoint height. Import verifies the quorum signatures, snapshot
+Merkle root, table layout, and final commit certificate. Snapshot installation is
+allowed only into an empty Registry. The joining node records the checkpoint anchor,
+then resumes ordinary commit-certificate anti-entropy at height + 1.
+
+P2P supports `consensus.checkpoint.get`; application APIs include
+`node.create_checkpoint_vote(height)`,
+`node.assemble_checkpoint_certificate(votes)`,
+`node.export_checkpoint_package(certificate)`,
+`node.import_checkpoint_package(package)`, and
+`await node.synchronize_checkpoint_from_peer(peer_id, host, port, epoch, height)`.
+
+The checkpoint is not a trustless shortcut: the validator set and epoch must already
+be trusted, and a quorum is assumed to have verified the full history before signing.
+Validator-set transition proofs, succinct proofs for partial snapshot downloads,
+snapshot size streaming/chunking, automatic checkpoint scheduling, and rollback-resistant
+storage are not yet implemented. Current snapshot transfer is bounded by the P2P frame
+limit; large production registries need chunked transfer and resumable verification.
