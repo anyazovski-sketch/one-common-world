@@ -247,12 +247,18 @@ class UnifiedNodeBootstrap:
 
     async def run(self) -> BootstrapReport:
         node = self.node
+        pre_quarantined = (getattr(node, "bootstrap_required", False) is True
+                           and getattr(node, "bootstrap_ready", True) is False)
         node.bootstrap_required = True
         node.bootstrap_ready = False
         node.bootstrap_stage = "quarantined"
         node._bootstrap_in_progress = True
         self.report.status = "quarantined"
         try:
+            if not pre_quarantined:
+                raise BootstrapError(
+                    "construct P2PNode with require_bootstrap=True before exposing its server"
+                )
             self._require_configuration()
 
             self._stage("trust_anchor")
