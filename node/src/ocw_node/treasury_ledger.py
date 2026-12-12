@@ -175,6 +175,36 @@ class TreasuryLedger:
         return True
 
 
+    def verify_persistence_integrity(self):
+        """Verify the complete durable journal, including any snapshotted prefix."""
+        with self._lock:
+            if self._store is None:
+                return True
+            try:
+                records = self._store.read_all()
+            except PersistenceError:
+                return False
+            previous = "sha256:" + "0" * 64
+            required = {"ledger_id", "sequence", "event_id", "event_type", "source",
+                        "idempotency_key", "payload", "postings", "previous_hash", "event_hash"}
+            for sequence, record in enumerate(records, start=1):
+                if (not isinstance(record, dict) or set(record) != required
+                        or record.get("ledger_id") != self.ledger_id
+                        or record.get("sequence") != sequence
+                        or record.get("previous_hash") != previous
+                        or not isinstance(record.get("payload"), dict)
+                        or not isinstance(record.get("postings"), list)):
+                    return False
+                body = {key: record[key] for key in (
+                    "ledger_id", "sequence", "event_id", "event_type", "source",
+                    "idempotency_key", "payload", "postings", "previous_hash")}
+                expected = "sha256:" + sha256(canonical_bytes(body)).hexdigest()
+                if record.get("event_hash") != expected:
+                    return False
+                previous = expected
+            return (len(records) == self._sequence_base + len(self._journal)
+                    and previous == self._last_hash)
+
     def export_snapshot_state(self):
         """Return deterministic, JSON-safe state for a signed checkpoint."""
         return {
