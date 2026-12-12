@@ -120,6 +120,69 @@ def _vote_qc(votes: list[Mapping[str, Any]], members: ValidatorSet,
     return normalized
 
 
+class BFTObserverContext:
+    """Verification-only BFT context for non-validator nodes.
+
+    It verifies commit/checkpoint certificates and stores imported committed
+    state, but it has no validator key and cannot propose, vote or create
+    checkpoint signatures.
+    """
+
+    def __init__(self, members: ValidatorSet, database: str | Path):
+        self.members = members
+        self.database = str(database)
+        self.is_validator = False
+        self.active = False
+        self.validator_id = None
+        self.value_validator = None
+        self.commit_handler = None
+        self.admission_gate = None
+        self.vote_store = PersistentVoteStore(database)
+        with sqlite3.connect(self.database) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS bft_state (
+                epoch INTEGER NOT NULL, height INTEGER NOT NULL, view INTEGER NOT NULL,
+                prepared_view INTEGER, prepared_hash TEXT, prepared_value BLOB, prepared_qc BLOB,
+                committed_hash TEXT, committed_value BLOB,
+                PRIMARY KEY(epoch,height))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS bft_messages (
+                epoch INTEGER NOT NULL, height INTEGER NOT NULL, view INTEGER NOT NULL,
+                kind TEXT NOT NULL, sender TEXT NOT NULL, message_json BLOB NOT NULL,
+                PRIMARY KEY(epoch,height,view,kind,sender))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS bft_locks (
+                epoch INTEGER NOT NULL, height INTEGER NOT NULL, view INTEGER NOT NULL,
+                value_hash TEXT NOT NULL, PRIMARY KEY(epoch,height,view))""")
+
+    def _state(self, height: int) -> dict[str, Any]:
+        with sqlite3.connect(self.database) as db:
+            row = db.execute(
+                "SELECT view,prepared_view,prepared_hash,prepared_value,prepared_qc,committed_hash,committed_value "
+                "FROM bft_state WHERE epoch=? AND height=?", (self.members.epoch, height)
+            ).fetchone()
+            if row is None:
+                db.execute("INSERT INTO bft_state(epoch,height,view) VALUES(?,?,0)",
+                           (self.members.epoch, height))
+                return {"view": 0, "prepared_view": None, "prepared_hash": None,
+                        "prepared_value": None, "prepared_qc": None,
+                        "committed_hash": None, "committed_value": None}
+        return {"view": row[0], "prepared_view": row[1], "prepared_hash": row[2],
+                "prepared_value": json.loads(row[3]) if row[3] else None,
+                "prepared_qc": json.loads(row[4]) if row[4] else None,
+                "committed_hash": row[5],
+                "committed_value": json.loads(row[6]) if row[6] else None}
+
+    def _save_state(self, height: int, **fields: Any) -> None:
+        current = self._state(height)
+        current.update(fields)
+        with sqlite3.connect(self.database) as db:
+            db.execute("""INSERT OR REPLACE INTO bft_state
+                (epoch,height,view,prepared_view,prepared_hash,prepared_value,prepared_qc,committed_hash,committed_value)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (self.members.epoch, height, current["view"], current["prepared_view"],
+                 current["prepared_hash"], current["prepared_value"],
+                 current["prepared_qc"], current["committed_hash"],
+                 current["committed_value"]))
+
+
 class BFTStateMachine:
     """Single-replica PBFT-style engine.
 
@@ -135,6 +198,7 @@ class BFTStateMachine:
         if raw_public_key_bytes(private_key.public_key()) != raw_public_key_bytes(members.validators[validator_id]):
             raise BFTError("local key does not match validator membership")
         self.validator_id, self.private_key, self.members = validator_id, private_key, members
+        self.is_validator = True
         self.active = True
         self.commit_handler = commit_handler
         self.value_validator = None
