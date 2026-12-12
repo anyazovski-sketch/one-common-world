@@ -125,3 +125,12 @@ This is a permissioned-epoch bootstrap mechanism, not a trustless proof of valid
 membership or a zero-knowledge/partial-state proof. Snapshot streaming/chunking,
 validator-set transition certificates, automatic checkpoint scheduling, and
 rollback-resistant storage remain future work.
+
+
+Checkpoint certificates also commit to a hash of the exact sorted validator IDs and
+public keys, not only the numeric epoch. Snapshot import independently validates
+ONE ID genesis documents, every adjacent transition and document hash, current
+identity heads, recovery-request bindings, and the contiguous consensus ledger
+before installation. Node-local audit timestamps are normalized and are not treated
+as consensus state. The current unchunked P2P checkpoint package is capped at
+900,000 canonical JSON bytes; larger registries require chunked/resumable transfer.
