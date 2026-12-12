@@ -63,7 +63,7 @@ def _snapshot_and_suffix(tmp_path):
     suffix_command = {
         "operation": "treasury.ledger_event",
         "event_type": "treasury.reservation.released.v1",
-        "payload": {"reservation_id": "fast-r1", "amount_atomic": "2000"},
+        "payload": {"reservation_id": "fast-r1", "amount_atomic": "2000", "reason": "fast recovery test"},
         "idempotency_key": "fast-release",
     }
     _deliver(nodes, [("v0", nodes["v0"].propose(3, suffix_command))])
