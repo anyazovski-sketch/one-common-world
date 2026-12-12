@@ -1,0 +1,353 @@
+"""Unified, fail-closed bootstrap admission for ONE COMMON WORLD nodes.
+
+The coordinator orchestrates the existing validator-epoch, checkpoint, Registry,
+Rules Engine, Census, Governance and BFT certificate components. It is not a new
+consensus mechanism: every imported object is verified by its owning subsystem.
+"""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any, Callable, Mapping
+
+from .commit_sync import verify_commit_certificate_for_members
+from .epoch_transition import validator_set_hash
+from .p2p import P2PError
+from .state_checkpoint import _validate_snapshot_contents, export_snapshot
+
+
+BOOTSTRAP_PROTOCOL = "ocw-unified-node-bootstrap"
+BOOTSTRAP_VERSION = "0.1.0"
+STAGES = (
+    "trust_anchor",
+    "validator_epochs",
+    "checkpoint",
+    "registry",
+    "ruleset_history",
+    "census",
+    "governance",
+    "finality",
+    "admitted",
+)
+
+
+class BootstrapError(RuntimeError):
+    """Bootstrap failed; the node must remain quarantined."""
+
+
+@dataclass
+class BootstrapReport:
+    protocol: str
+    protocol_version: str
+    status: str
+    completed_stages: list[str] = field(default_factory=list)
+    checkpoint_epoch: int | None = None
+    checkpoint_height: int | None = None
+    ruleset_revision: int | None = None
+    ruleset_hash: str | None = None
+    validator_epoch: int | None = None
+    registry_state_root: str | None = None
+    census_certificates: int = 0
+    governance_proposals: int = 0
+    finalized_decisions: int = 0
+    error: str | None = None
+
+
+class UnifiedNodeBootstrap:
+    """Sequentially synchronize and verify a joining node before enabling participation.
+
+    The joining node must be constructed with:
+      * a pinned P2P trust set and configured consensus peer addresses;
+      * an EpochTransitionStore rooted in the operator-pinned genesis set;
+      * a fresh Registry;
+      * a Rules Engine rooted in the operator-pinned genesis ruleset;
+      * a Census manager using that Rules Engine (its checkpoint manager is
+        attached after the BFT engine is created);
+      * a GovernanceStore using the same Registry, Census manager and Rules Engine.
+
+    engine_factory(members) must return a fresh BFTStateMachine for the selected
+    validator set. The checkpoint import itself rejects a non-fresh BFT engine.
+    """
+
+    def __init__(
+        self,
+        node,
+        peer_id: str,
+        host: str,
+        port: int,
+        checkpoint_epoch: int,
+        checkpoint_height: int,
+        engine_factory: Callable[[Any], Any],
+        *,
+        expected_genesis_validator_set_hash: str | None = None,
+        governance_page_size: int = 50,
+        certificate_batch_size: int = 100,
+    ):
+        self.node = node
+        self.peer_id = peer_id
+        self.host = host
+        self.port = port
+        self.checkpoint_epoch = checkpoint_epoch
+        self.checkpoint_height = checkpoint_height
+        self.engine_factory = engine_factory
+        self.expected_genesis_validator_set_hash = expected_genesis_validator_set_hash
+        self.governance_page_size = governance_page_size
+        self.certificate_batch_size = certificate_batch_size
+        self.report = BootstrapReport(
+            BOOTSTRAP_PROTOCOL, BOOTSTRAP_VERSION, "quarantined",
+            checkpoint_epoch=checkpoint_epoch, checkpoint_height=checkpoint_height,
+        )
+        self._governance_bundles: list[dict[str, Any]] = []
+
+    def _stage(self, stage: str) -> None:
+        self.node.bootstrap_stage = stage
+
+    def _complete(self, stage: str) -> None:
+        self.report.completed_stages.append(stage)
+
+    def _require_configuration(self) -> None:
+        node = self.node
+        if node.epoch_store is None:
+            raise BootstrapError("EpochTransitionStore is required")
+        if node.rules_engine is None or node.governance_store is None:
+            raise BootstrapError("Rules Engine and Governance Store must be configured before bootstrap")
+        census = node.governance_store.census_manager
+        if census is None or census.rules_engine is not node.rules_engine:
+            raise BootstrapError("Governance and Census must share the configured Rules Engine")
+        if node.governance_store.registry is not node.registry:
+            raise BootstrapError("Governance and P2P must share the same ONE ID Registry")
+        if node.governance_store.rules_engine is not node.rules_engine:
+            raise BootstrapError("Governance and P2P must share the same Rules Engine")
+        if self.peer_id not in node.trusted_peers:
+            raise BootstrapError("bootstrap peer is not in the local P2P trust pinset")
+        if not isinstance(self.host, str) or not self.host or isinstance(self.port, bool) or not 1 <= self.port <= 65535:
+            raise BootstrapError("invalid bootstrap peer address")
+        if any(isinstance(x, bool) or not isinstance(x, int) or x < 0
+               for x in (self.checkpoint_epoch, self.checkpoint_height)):
+            raise BootstrapError("invalid checkpoint epoch or height")
+        if not callable(self.engine_factory):
+            raise BootstrapError("a fresh BFT engine factory is required")
+        if not 1 <= self.governance_page_size <= 100 or not 1 <= self.certificate_batch_size <= 100:
+            raise BootstrapError("invalid bootstrap page/batch size")
+
+    async def _sync_governance_pages(self) -> list[dict[str, Any]]:
+        offset = 0
+        total = None
+        bundles: list[dict[str, Any]] = []
+        while total is None or offset < total:
+            response = await self.node.request(
+                self.peer_id, self.host, self.port, "governance.sync",
+                {"limit": self.governance_page_size, "offset": offset},
+            )
+            page = response.get("proposals")
+            page_total = response.get("total_count")
+            if (not isinstance(page, list) or len(page) > self.governance_page_size
+                    or isinstance(page_total, bool) or not isinstance(page_total, int)
+                    or page_total < 0 or response.get("offset") != offset):
+                raise BootstrapError("peer returned an invalid Governance page")
+            if total is None:
+                total = page_total
+            elif page_total != total:
+                raise BootstrapError("Governance proposal count changed during bootstrap")
+            expected = min(self.governance_page_size, max(0, total - offset))
+            if len(page) != expected:
+                raise BootstrapError("Governance pagination contains a gap or incomplete page")
+            for bundle in page:
+                if not isinstance(bundle, Mapping):
+                    raise BootstrapError("Governance page contains a non-object bundle")
+                bundles.append(dict(bundle))
+            offset += len(page)
+            if not page:
+                break
+        return bundles
+
+    async def _sync_post_checkpoint_certificates(self) -> int:
+        store = self.node.certificate_store
+        imported = 0
+        while True:
+            start = store.next_missing_height()
+            response = await self.node.request(
+                self.peer_id, self.host, self.port, "consensus.sync.request",
+                {"start_height": start, "limit": self.certificate_batch_size},
+            )
+            certificates = response.get("certificates")
+            if not isinstance(certificates, list) or len(certificates) > self.certificate_batch_size:
+                raise BootstrapError("peer returned an invalid BFT certificate batch")
+            if not certificates:
+                break
+            expected = start
+            for certificate in certificates:
+                if not isinstance(certificate, Mapping) or certificate.get("height") != expected:
+                    raise BootstrapError("BFT certificate history has a gap or is out of order")
+                store.import_and_apply(certificate)
+                expected += 1
+            imported += len(certificates)
+            if len(certificates) < self.certificate_batch_size:
+                break
+        return imported
+
+    async def _verify_historical_decisions(self) -> int:
+        node = self.node
+        ledger = node.decision_ledger
+        if ledger is None:
+            raise BootstrapError("Constitutional Decision Ledger is not configured")
+        finalized_count = 0
+        for bundle in self._governance_bundles:
+            if bundle.get("state") not in {"accepted", "rejected"}:
+                continue
+            proposal = bundle.get("proposal", {})
+            proposal_id = proposal.get("proposal_id")
+            if not isinstance(proposal_id, str):
+                raise BootstrapError("closed Governance bundle has no proposal ID")
+            current = ledger.get(proposal_id)
+            if current is None:
+                response = await node.request(
+                    self.peer_id, self.host, self.port, "governance.finalized.get",
+                    {"proposal_id": proposal_id},
+                )
+                finalized = response.get("finalized")
+                certificate = response.get("commit_certificate")
+                if not isinstance(finalized, Mapping) or not isinstance(certificate, Mapping):
+                    raise BootstrapError("closed Governance decision has no BFT finality certificate")
+                epoch = certificate.get("epoch")
+                members = node._verified_validator_set_for_epoch(epoch)
+                verify_commit_certificate_for_members(certificate, members)
+                expected_command = ledger.command_for(finalized.get("bundle", {}))
+                if (certificate.get("height") != finalized.get("height")
+                        or certificate.get("value_hash") != finalized.get("command_hash")
+                        or certificate.get("value") != expected_command):
+                    raise BootstrapError("BFT certificate does not bind the requested Governance decision")
+                ledger.apply_consensus_command(
+                    certificate["epoch"], certificate["height"],
+                    expected_command, certificate["value_hash"],
+                )
+                current = ledger.get(proposal_id)
+            if (current is None or current["bundle"] != bundle
+                    or current["decision_hash"] != __import__("hashlib").sha256(
+                        __import__("rfc8785").dumps(dict(bundle["decision"]))).hexdigest()):
+                raise BootstrapError("Governance decision ledger does not match the certified proposal bundle")
+            finalized_count += 1
+        return finalized_count
+
+    async def run(self) -> BootstrapReport:
+        node = self.node
+        node.bootstrap_required = True
+        node.bootstrap_ready = False
+        node.bootstrap_stage = "quarantined"
+        node._bootstrap_in_progress = True
+        self.report.status = "quarantined"
+        try:
+            self._require_configuration()
+
+            self._stage("trust_anchor")
+            genesis_hash = validator_set_hash(node.epoch_store.genesis_set)
+            if (self.expected_genesis_validator_set_hash is not None
+                    and genesis_hash != self.expected_genesis_validator_set_hash):
+                raise BootstrapError("operator-pinned genesis validator-set hash mismatch")
+            self._complete("trust_anchor")
+
+            self._stage("validator_epochs")
+            await node.synchronize_epoch_from_peer(self.peer_id, self.host, self.port)
+            if node.epoch_store.latest_set.epoch != self.checkpoint_epoch:
+                raise BootstrapError("trusted validator epoch chain does not reach the checkpoint epoch")
+            members = node.epoch_store.validator_set_for_epoch(self.checkpoint_epoch)
+            for transition in node.epoch_store.export_anchored_chain():
+                if transition["commit_certificate"] is None:
+                    raise BootstrapError("validator epoch transition is missing its old-set BFT anchor")
+            self.report.validator_epoch = members.epoch
+            self._complete("validator_epochs")
+
+            self._stage("checkpoint")
+            if node.consensus_engine is not None:
+                raise BootstrapError("bootstrap requires a fresh BFT engine; an existing engine is unsafe")
+            engine = self.engine_factory(members)
+            node.attach_consensus_engine(engine, self.checkpoint_height, epoch=self.checkpoint_epoch)
+            census = node.governance_store.census_manager
+            census.checkpoint_manager = node.checkpoint_manager
+            if not await node.synchronize_checkpoint_from_peer(
+                self.peer_id, self.host, self.port,
+                self.checkpoint_epoch, self.checkpoint_height,
+            ):
+                raise BootstrapError("checkpoint package was not imported")
+            self._complete("checkpoint")
+
+            self._stage("registry")
+            snapshot = export_snapshot(node.registry, self.checkpoint_epoch, self.checkpoint_height)
+            _validate_snapshot_contents(snapshot)
+            package = node.checkpoint_manager.get_package(self.checkpoint_epoch, self.checkpoint_height)
+            if snapshot["state_root"] != package["certificate"]["state_root"]:
+                raise BootstrapError("imported ONE ID Registry differs from the certified checkpoint")
+            self.report.registry_state_root = snapshot["state_root"]
+            self._complete("registry")
+
+            self._stage("ruleset_history")
+            await node.synchronize_ruleset_history_from_peer(
+                self.peer_id, self.host, self.port,
+            )
+            node.rules_engine.require_bootstrap_verified()
+            self.report.ruleset_revision = node.rules_engine.active_revision
+            self.report.ruleset_hash = node.rules_engine.active_hash
+            self._complete("ruleset_history")
+
+            self._stage("census")
+            self._governance_bundles = await self._sync_governance_pages()
+            census_count = 0
+            for bundle in self._governance_bundles:
+                attachment = bundle.get("census")
+                if attachment is None:
+                    if bundle.get("state") != "discussion":
+                        raise BootstrapError("voting-stage Governance bundle is missing its Census attachment")
+                    continue
+                census.census_manager if False else None
+                node.governance_store.census_manager.store(
+                    attachment["certificate"], attachment["entries"],
+                    attachment["checkpoint_certificate"],
+                )
+                census_count += 1
+            self.report.census_certificates = census_count
+            self._complete("census")
+
+            self._stage("governance")
+            for bundle in self._governance_bundles:
+                node.governance_store.import_proposal_bundle(bundle)
+            self.report.governance_proposals = len(self._governance_bundles)
+            # Every transition must have a ratified Governance authorization under
+            # the now-complete historical Rules Engine and Census.
+            for package in node.epoch_store.export_anchored_chain():
+                transition = package["transition_certificate"]["transition"]
+                authorization = package["governance_bundle"]
+                if not isinstance(authorization, Mapping):
+                    raise BootstrapError("validator epoch transition has no constitutional authorization")
+                node.governance_store.verify_governed_validator_transition(authorization, transition)
+            self._complete("governance")
+
+            self._stage("finality")
+            await self._sync_post_checkpoint_certificates()
+            self.report.finalized_decisions = await self._verify_historical_decisions()
+            for package in node.epoch_store.export_anchored_chain():
+                proposal_id = package["governance_bundle"]["proposal"]["proposal_id"]
+                if node.decision_ledger.get(proposal_id) is None:
+                    raise BootstrapError("validator-set authorization is not BFT-finalized in the decision ledger")
+            self._complete("finality")
+
+            self._stage("admitted")
+            # Re-resolve every validator epoch with constitutional authorizations enabled.
+            node._bootstrap_in_progress = False
+            for package in node.epoch_store.export_anchored_chain():
+                epoch = package["transition_certificate"]["transition"]["to_epoch"]
+                node._verified_validator_set_for_epoch(epoch)
+            if not node.rules_engine.bootstrap_verified:
+                raise BootstrapError("Rules Engine readiness was lost during bootstrap")
+            node.bootstrap_ready = True
+            node.bootstrap_stage = "admitted"
+            self.report.status = "admitted"
+            self._complete("admitted")
+            return self.report
+        except Exception as exc:
+            node.bootstrap_ready = False
+            node.bootstrap_stage = "quarantined"
+            self.report.status = "quarantined"
+            self.report.error = f"{type(exc).__name__}: {str(exc)}"
+            raise BootstrapError(self.report.error) from exc
+        finally:
+            node._bootstrap_in_progress = False
