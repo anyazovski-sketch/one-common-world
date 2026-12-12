@@ -208,3 +208,27 @@ Autonomous allocation reservations use
 independent authorization verifier on every validator and during journal
 recovery. The gateway accepts proof from the adopted OAAA policy; it does not
 calculate or invent unapproved scoring weights, thresholds, caps or epochs.
+
+
+## 7. Reward claim event
+
+`economy.reward.claimed.v1` contains a deterministic claim ID, reward type,
+referendum/initiative source ID, beneficiary ONE ID and wallet, beneficiary
+role, exact atomic amount, governance eligibility proof digest, identity
+binding digest, authorization proof reference, and submission-time registered
+co-author ONE IDs.
+
+Only two fixed reward rules are accepted by the reference Ledger:
+
+- `REFERENDUM_VOTE`: role `VOTER`, amount `100` atomic units (1 ONE).
+- `ACCEPTED_INITIATIVE`: role `ORIGINAL_AUTHOR`, amount `10000` atomic units (100 ONE).
+
+The Ledger requires a trusted reward eligibility verifier and a BFT event ID.
+Settlement debits the restricted Reward Reserve and credits the beneficiary
+wallet in one balanced journal entry. Claim-scope fingerprints prevent a
+second payment for the same reward type, source ID and beneficiary ONE ID.
+These fingerprints are included in snapshots and rebuilt from the journal.
+
+If submission-time registered initiative co-authors exist, the reference
+implementation rejects the claim until an adopted deterministic split rule
+exists. See [ONE Reward Engine & Reward Reserve Distribution](ONE-REWARD-ENGINE-AND-DISTRIBUTION.md).
