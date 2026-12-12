@@ -187,7 +187,7 @@ class BFTStateMachine:
         return names[view % len(names)]
 
     def activate_validator_set(self, new_members: ValidatorSet, activation_height: int,
-                               transition_digest: str) -> bool:
+                               transition_digest: str, expected_set_hash: str) -> bool:
         """Switch epochs only after the old BFT log commits the exact transition anchor."""
         if new_members.epoch != self.members.epoch + 1:
             raise BFTError("validator epoch must advance exactly one epoch")
@@ -195,6 +195,9 @@ class BFTStateMachine:
             raise BFTError("invalid validator epoch activation height")
         if not isinstance(transition_digest, str) or len(transition_digest) != 64:
             raise BFTError("invalid transition digest")
+        from .epoch_transition import validator_set_hash
+        if validator_set_hash(new_members) != expected_set_hash:
+            raise BFTError("new validator set does not match the authorized transition hash")
         anchor_height = activation_height - 1
         anchor = self._state(anchor_height)
         expected = {"operation": "validator.epoch_transition", "transition_hash": transition_digest}
