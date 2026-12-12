@@ -84,6 +84,8 @@ class FakeNode:
         self.decision_ledger = FakeDecisionLedger()
         self.trusted_peers = {"peer": private.public_key()}
         self.consensus_peers = {}
+        self.client_ssl_context = object()
+        self.server_ssl_context = object()
         self.consensus_engine = None
         self.certificate_store = None
         self.checkpoint_manager = None
