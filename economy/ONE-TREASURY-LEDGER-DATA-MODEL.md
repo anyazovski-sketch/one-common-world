@@ -33,7 +33,10 @@ Account codes and normal-balance conventions are protocol constants:
 | `TREASURY_FEE_INCOME` | Income | Credit | Settled Treasury fee receipts |
 | `TREASURY_SETTLEMENT_OUTFLOW` | Expense | Debit | Settled Treasury payments |
 | `TREASURY_RECOVERY_INCOME` | Income | Credit | Finalized refunds/recoveries |
-| `TREASURY_CORRECTION_EQUITY` | Equity | Credit | Explicitly authorized correction counterpart only |\n| `REWARD_RESERVE_AVAILABLE` | Restricted asset | Debit | Separate Reward Reserve control balance; reward payout rules remain separate |\n| `NETWORK_SETTLEMENT_CLEARING` | Settlement liability | Credit | Counterpart for externally proven wallet deposits/locked ONE |\n| `WALLET:<sha256(wallet_id)>` | Participant asset | Debit | Deterministic wallet subaccount; raw wallet IDs are not account strings |
+| `TREASURY_CORRECTION_EQUITY` | Equity | Credit | Explicitly authorized correction counterpart only |
+| `REWARD_RESERVE_AVAILABLE` | Restricted asset | Debit | Separate Reward Reserve control balance; reward payout rules remain separate |
+| `NETWORK_SETTLEMENT_CLEARING` | Settlement liability | Credit | Counterpart for externally proven wallet deposits/locked ONE |
+| `WALLET:<sha256(wallet_id)>` | Participant asset | Debit | Deterministic wallet subaccount; raw wallet IDs are not account strings |
 
 No opening balance is implied or authorized by this chart. The correction account must never be used as a routine balancing plug.
 
@@ -70,7 +73,10 @@ The following entries are balanced double-entry examples. Control-account projec
 | Unspent reservation released | TREASURY_AVAILABLE | TREASURY_RESERVED |
 | Refund/recovery finalized | TREASURY_REFUND_CLEARING | TREASURY_RECOVERY_INCOME |
 | Refund clearing reconciled | TREASURY_AVAILABLE | TREASURY_REFUND_CLEARING |
-| Genesis funding recognized | TREASURY_AVAILABLE | TREASURY_OPENING_EQUITY |\n| Wallet transfer | Recipient wallet + Treasury fee share + Reward Reserve share | Sender wallet |\n| Wallet deposit proven by external settlement | Wallet subaccount | NETWORK_SETTLEMENT_CLEARING |
+| Genesis funding recognized | TREASURY_AVAILABLE | TREASURY_OPENING_EQUITY |
+| Wallet transfer | Recipient wallet + Treasury fee share + Reward Reserve share | Sender wallet |
+| Wallet deposit proven by external settlement | Wallet subaccount | NETWORK_SETTLEMENT_CLEARING |
+| Reward claim settled | Beneficiary wallet | REWARD_RESERVE_AVAILABLE |
 
 The exact debit/credit effects must be represented consistently in the balance projection. For example, a credit to a debit-normal asset reduces that asset. Every event is validated against available/reserved constraints and the linked authorization/finality proofs.
 
@@ -104,7 +110,11 @@ Registered event types:
 - `treasury.refund.received.v1`
 - `treasury.refund.reconciled.v1`
 - `treasury.journal.corrected.v1`
-- `treasury.checkpoint.committed.v1`\n- `treasury.autonomous.reservation.created.v1`\n- `economy.wallet.deposit.settled.v1`\n- `economy.wallet.transfer.settled.v1`
+- `treasury.checkpoint.committed.v1`
+- `treasury.autonomous.reservation.created.v1`
+- `economy.wallet.deposit.settled.v1`
+- `economy.wallet.transfer.settled.v1`
+- `economy.reward.claimed.v1`
 
 Unknown event types and unsupported major schema versions are rejected.
 
