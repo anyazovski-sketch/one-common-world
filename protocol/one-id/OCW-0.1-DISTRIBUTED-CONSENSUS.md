@@ -209,3 +209,12 @@ Validator-set transition proofs, succinct proofs for partial snapshot downloads,
 snapshot size streaming/chunking, automatic checkpoint scheduling, and rollback-resistant
 storage are not yet implemented. Current snapshot transfer is bounded by the P2P frame
 limit; large production registries need chunked transfer and resumable verification.
+
+
+Checkpoint certificates also commit to a hash of the exact sorted validator IDs and
+public keys, not only the numeric epoch. Snapshot import independently validates
+ONE ID genesis documents, every adjacent transition and document hash, current
+identity heads, recovery-request bindings, and the contiguous consensus ledger
+before installation. Node-local audit timestamps are normalized and are not treated
+as consensus state. The current unchunked P2P checkpoint package is capped at
+900,000 canonical JSON bytes; larger registries require chunked/resumable transfer.
