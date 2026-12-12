@@ -1045,3 +1045,43 @@ delivery policy is met. Failed certification or distribution leaves the
 current snapshot untouched and does not rotate history. See
 `../economy/ONE-TREASURY-SNAPSHOT-LIFECYCLE-SCHEDULER.md` for the protocol
 and trust assumptions.
+
+
+## ONE Wallet & Atomic Fee Routing
+
+The reference implementation is in `src/ocw_node/one_wallet.py`. Configure a
+trusted ONE ID wallet-record resolver through
+`WalletAuthorizationPolicy`, then provide
+`policy.verify_payload` to `TreasuryLedger` as
+`wallet_transfer_validator` **before** journal recovery and before accepting
+BFT application commands. Every validator must use an independently trusted,
+consistent registry view.
+
+`ONEWalletEngine.prepare_transfer` creates a signed transfer event.
+`submit_transfer` can use `P2PNode.submit_treasury_event`; proposal does not
+change balances. After BFT finality, the existing Treasury Ledger event handler
+applies the transfer atomically. Sender, recipient, Treasury and Reward Reserve
+postings share one durable event. Fee values are integer atomic units:
+1 atomic unit fixed + 50 bps rounded upward; Reward Reserve receives floor
+half and Treasury receives the remainder.
+
+Wallet deposits use `economy.wallet.deposit.settled.v1` and require a
+`wallet_deposit_validator` callback that verifies a real finalized external
+settlement/lock proof and ONE ID binding. The callback is mandatory on every
+validator and during journal recovery. The included tests use a test-only
+proof stub; it is not suitable for production.
+
+## Autonomous Treasury Allocation Gateway
+
+`src/ocw_node/treasury_allocation_gateway.py` accepts a proof-bearing OAAA
+allocation decision and prepares
+`treasury.autonomous.reservation.created.v1`. Configure the adopted policy
+proof verifier as `allocation_authorization_validator` on each
+`TreasuryLedger` **before** recovery and BFT validation. The gateway does not
+invent or compute unapproved OAAA scoring weights, thresholds, caps, epochs or
+liquidity reserves. BFT validators verify the proof before a reservation moves
+funds from `TREASURY_AVAILABLE` to `TREASURY_RESERVED`.
+
+See `../economy/ONE-WALLET-ATOMIC-TRANSFER-IMPLEMENTATION.md` and
+`../economy/ONE-AUTONOMOUS-ALLOCATION-GATEWAY.md` for trust boundaries,
+deployment configuration and remaining production requirements.
