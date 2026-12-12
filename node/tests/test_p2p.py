@@ -1,14 +1,11 @@
 import asyncio
 
 import pytest
-import asyncio
 
 from ocw_node.crypto import generate_keypair
 from ocw_node.distributed_one_id import SQLiteRegistry
 from ocw_node.one_id import create_one_id
-from ocw_node.p2p import (
-    P2PError, P2PNode, create_envelope, node_id_for_key, verify_envelope,
-)
+from ocw_node.p2p import P2PError, P2PNode, create_envelope, node_id_for_key, verify_envelope
 
 
 def test_signed_envelope_requires_pinned_peer_and_rejects_tampering():
@@ -27,47 +24,45 @@ def test_signed_envelope_requires_pinned_peer_and_rejects_tampering():
 
 def test_two_nodes_exchange_signed_ping(tmp_path):
     async def scenario():
-    key_a, _ = generate_keypair()
-    key_b, _ = generate_keypair()
-    id_a, id_b = node_id_for_key(key_a.public_key()), node_id_for_key(key_b.public_key())
-    registry_a = SQLiteRegistry(tmp_path / "a-registry.sqlite")
-    registry_b = SQLiteRegistry(tmp_path / "b-registry.sqlite")
-    node_a = P2PNode(key_a, {id_b: key_b.public_key()}, registry_a, tmp_path / "a-state.sqlite")
-    node_b = P2PNode(key_b, {id_a: key_a.public_key()}, registry_b, tmp_path / "b-state.sqlite")
-    host, port = await node_b.start("127.0.0.1", 0)
-    try:
-        result = await node_a.request(id_b, host, port, "ping", {})
-        assert result["node_id"] == id_b
-        assert result["protocol_version"] == "0.1.0"
-    finally:
-        await node_b.close()
+        key_a, _ = generate_keypair()
+        key_b, _ = generate_keypair()
+        id_a, id_b = node_id_for_key(key_a.public_key()), node_id_for_key(key_b.public_key())
+        registry_a = SQLiteRegistry(tmp_path / "a-registry.sqlite")
+        registry_b = SQLiteRegistry(tmp_path / "b-registry.sqlite")
+        node_a = P2PNode(key_a, {id_b: key_b.public_key()}, registry_a, tmp_path / "a-state.sqlite")
+        node_b = P2PNode(key_b, {id_a: key_a.public_key()}, registry_b, tmp_path / "b-state.sqlite")
+        host, port = await node_b.start("127.0.0.1", 0)
+        try:
+            result = await node_a.request(id_b, host, port, "ping", {})
+            assert result["node_id"] == id_b
+            assert result["protocol_version"] == "0.1.0"
+        finally:
+            await node_b.close()
     asyncio.run(scenario())
 
 
 def test_identity_document_can_be_replicated_to_peer(tmp_path):
     async def scenario():
-    key_a, _ = generate_keypair()
-    key_b, _ = generate_keypair()
-    id_a, id_b = node_id_for_key(key_a.public_key()), node_id_for_key(key_b.public_key())
-    registry_a = SQLiteRegistry(tmp_path / "a-registry.sqlite")
-    registry_b = SQLiteRegistry(tmp_path / "b-registry.sqlite")
-    node_a = P2PNode(key_a, {id_b: key_b.public_key()}, registry_a, tmp_path / "a-state.sqlite")
-    node_b = P2PNode(key_b, {id_a: key_a.public_key()}, registry_b, tmp_path / "b-state.sqlite")
-    participant_key, _ = generate_keypair()
-    guardian_key, _ = generate_keypair()
-    document = create_one_id("human", participant_key, [("guardian-a", guardian_key.public_key())], 1)
-    registry_a.register_genesis(document)
-    host, port = await node_b.start("127.0.0.1", 0)
-    try:
-        result = await node_a.request(id_b, host, port, "identity.publish", {"document": document})
-        assert result["accepted"] is True
-        assert registry_b.get_current(document["one_id"]) == document
-        fetched = await node_a.request(id_b, host, port, "identity.get", {"one_id": document["one_id"]})
-        assert fetched["document"] == document
-    finally:
-        await node_b.close()
-
-
+        key_a, _ = generate_keypair()
+        key_b, _ = generate_keypair()
+        id_a, id_b = node_id_for_key(key_a.public_key()), node_id_for_key(key_b.public_key())
+        registry_a = SQLiteRegistry(tmp_path / "a-registry.sqlite")
+        registry_b = SQLiteRegistry(tmp_path / "b-registry.sqlite")
+        node_a = P2PNode(key_a, {id_b: key_b.public_key()}, registry_a, tmp_path / "a-state.sqlite")
+        node_b = P2PNode(key_b, {id_a: key_a.public_key()}, registry_b, tmp_path / "b-state.sqlite")
+        participant_key, _ = generate_keypair()
+        guardian_key, _ = generate_keypair()
+        document = create_one_id("human", participant_key, [("guardian-a", guardian_key.public_key())], 1)
+        registry_a.register_genesis(document)
+        host, port = await node_b.start("127.0.0.1", 0)
+        try:
+            result = await node_a.request(id_b, host, port, "identity.publish", {"document": document})
+            assert result["accepted"] is True
+            assert registry_b.get_current(document["one_id"]) == document
+            fetched = await node_a.request(id_b, host, port, "identity.get", {"one_id": document["one_id"]})
+            assert fetched["document"] == document
+        finally:
+            await node_b.close()
     asyncio.run(scenario())
 
 
@@ -75,6 +70,7 @@ def test_received_message_id_is_durably_replay_protected(tmp_path):
     key, _ = generate_keypair()
     registry = SQLiteRegistry(tmp_path / "registry.sqlite")
     node = P2PNode(key, {}, registry, tmp_path / "node-state.sqlite")
+
     async def scenario():
         await node._consume_message_id("peer-a", "unique-message-identifier-123")
         with pytest.raises(P2PError, match="replayed"):
