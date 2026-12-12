@@ -145,13 +145,14 @@ class P2PNode:
     def __init__(self, private_key: Ed25519PrivateKey,
                  trusted_peers: Mapping[str, Ed25519PublicKey],
                  registry: SQLiteRegistry, state_db: str | Path,
-                 guardian=None, ssl_context=None):
+                 guardian=None, server_ssl_context=None, client_ssl_context=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
         self.registry = registry
         self.guardian = guardian
-        self.ssl_context = ssl_context
+        self.server_ssl_context = server_ssl_context
+        self.client_ssl_context = client_ssl_context
         self.state_db = str(state_db)
         self.server = None
         self._seen_lock = asyncio.Lock()
@@ -162,7 +163,7 @@ class P2PNode:
 
     async def start(self, host: str = "127.0.0.1", port: int = 0):
         self.server = await asyncio.start_server(
-            self._handle_connection, host, port, ssl=self.ssl_context, limit=MAX_FRAME_BYTES + 4)
+            self._handle_connection, host, port, ssl=self.server_ssl_context, limit=MAX_FRAME_BYTES + 4)
         return self.server.sockets[0].getsockname()
 
     async def close(self):
@@ -259,7 +260,7 @@ class P2PNode:
         if peer_id not in self.trusted_peers:
             raise P2PError("target peer is not in the local trust pinset")
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port, ssl=self.ssl_context), timeout=timeout)
+            asyncio.open_connection(host, port, ssl=self.client_ssl_context), timeout=timeout)
         try:
             envelope = create_envelope(self.private_key, message_type, payload)
             await self._write_frame(writer, envelope)
