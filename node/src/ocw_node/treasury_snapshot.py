@@ -165,7 +165,8 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
     """Restore derived state after certificate and journal-anchor verification."""
     state = document["state"]
     required = {"balances", "reservations", "payments", "idempotency", "event_ids", "consensus_positions"}
-    if set(state) not in (required, required | {"wallet_nonces"}):
+    optional = {"wallet_nonces", "wallet_transactions", "wallet_deposits"}
+    if not required.issubset(state) or not (set(state) - required).issubset(optional):
         raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
     try:
         from ocw_node.treasury_ledger import ACCOUNTS, WALLET_ACCOUNT, parse_atomic
@@ -223,6 +224,15 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
                 not isinstance(key, str) or not key or type(value) is not int or value < 1
                 for key, value in wallet_nonces.items()):
             raise SnapshotError("SNAPSHOT_WALLET_NONCES_INVALID")
+        wallet_transactions = state.get("wallet_transactions", {})
+        wallet_deposits = state.get("wallet_deposits", {})
+        for name, mapping in (("wallet_transactions", wallet_transactions),
+                              ("wallet_deposits", wallet_deposits)):
+            if not isinstance(mapping, dict) or any(
+                    not isinstance(key, str) or not key or not isinstance(value, str)
+                    or not value.startswith("sha256:") or len(value) != 71
+                    for key, value in mapping.items()):
+                raise SnapshotError("SNAPSHOT_WALLET_IDEMPOTENCY_STATE_INVALID")
         if not isinstance(state["reservations"], dict) or not isinstance(state["payments"], dict):
             raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
         ledger._balances = parsed_balances
@@ -231,6 +241,8 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
         ledger._idempotency = idempotency
         ledger._event_ids = dict(event_ids)
         ledger._wallet_nonces = dict(wallet_nonces)
+        ledger._wallet_transactions = dict(wallet_transactions)
+        ledger._wallet_deposits = dict(wallet_deposits)
         ledger._consensus_positions = dict(consensus_positions)
         ledger._sequence_base = document["sequence"]
         ledger._base_hash = document["last_hash"]
