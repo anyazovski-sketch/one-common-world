@@ -129,12 +129,13 @@ class BFTStateMachine:
     """
 
     def __init__(self, validator_id: str, private_key: Ed25519PrivateKey,
-                 members: ValidatorSet, database: str | Path):
+                 members: ValidatorSet, database: str | Path, commit_handler=None):
         if validator_id not in members.validators:
             raise BFTError("local validator is not in the active set")
         if raw_public_key_bytes(private_key.public_key()) != raw_public_key_bytes(members.validators[validator_id]):
             raise BFTError("local key does not match validator membership")
         self.validator_id, self.private_key, self.members = validator_id, private_key, members
+        self.commit_handler = commit_handler
         self.database = str(database)
         self.vote_store = PersistentVoteStore(database)
         with sqlite3.connect(self.database) as db:
@@ -318,22 +319,32 @@ class BFTStateMachine:
                 verify_inner_qc(votes, self.members, height, view, "PREPARE", digest)
                 self._save_state(height, prepared_view=view, prepared_hash=digest,
                                  prepared_value=self._proposal_value(height, view, digest))
-                return self._commit(height, view, digest)
+                commit_out = self._commit(height, view, digest)
+                pending = [m["payload"]["vote"] for m in self._messages(height, view, "COMMIT")]
+                if len(pending) >= self.members.quorum_size:
+                    verify_inner_qc(pending, self.members, height, view, "COMMIT", digest)
+                    committed_value = self._state(height)["prepared_value"]
+                    self._save_state(height, committed_hash=digest, committed_value=committed_value)
+                    if self.commit_handler is not None:
+                        self.commit_handler(height, committed_value, digest)
+                return commit_out
             return []
         if kind == "COMMIT":
             if view != state["view"]:
                 raise BFTError("COMMIT belongs to a stale or future view")
             digest = message["payload"].get("value_hash")
             _hash_text(digest)
-            if state["prepared_hash"] != digest:
-                raise BFTError("cannot commit a value without a local prepare lock")
+            if state["prepared_hash"] is not None and state["prepared_hash"] != digest:
+                raise BFTError("COMMIT conflicts with the local prepared lock")
             if not self._persist_message(message):
                 return []
             votes = [m["payload"]["vote"] for m in self._messages(height, view, "COMMIT")]
-            if len(votes) >= self.members.quorum_size:
+            if state["prepared_hash"] == digest and len(votes) >= self.members.quorum_size:
                 verify_inner_qc(votes, self.members, height, view, "COMMIT", digest)
                 value = state["prepared_value"]
                 self._save_state(height, committed_hash=digest, committed_value=value)
+                if self.commit_handler is not None:
+                    self.commit_handler(height, value, digest)
             return []
         if kind == "VIEW_CHANGE":
             target = message["payload"].get("target_view")
