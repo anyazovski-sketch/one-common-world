@@ -482,11 +482,16 @@ bootstrap = UnifiedNodeBootstrap(
     checkpoint_height=trusted_checkpoint_height,
     engine_factory=lambda members: create_fresh_bft_engine(members),
     expected_genesis_validator_set_hash=PINNED_GENESIS_VALIDATOR_SET_HASH,
+    expected_genesis_ruleset_hash=PINNED_GENESIS_RULESET_HASH,
 )
 report = await bootstrap.run()
 assert report.status == "admitted"
 assert node.bootstrap_ready
 ```
+
+Construct the P2P node with `require_bootstrap=True` from the moment it is
+created and before its server is exposed. The constructor defaults to
+compatibility mode (`False`) for existing tests/development nodes.
 
 The coordinator executes, in order: genesis trust checks; validator epoch
 chain; fresh BFT engine; quorum checkpoint; ONE ID Registry; Ruleset History;
