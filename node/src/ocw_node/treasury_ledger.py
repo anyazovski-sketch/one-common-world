@@ -491,7 +491,9 @@ class TreasuryLedger:
         if (not all(isinstance(payload[key], str) and payload[key]
                     for key in required if key != "allocation_epoch")
                 or type(payload["allocation_epoch"]) is not int
-                or payload["allocation_epoch"] < 0):
+                or payload["allocation_epoch"] < 0
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["policy_digest"])
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["evidence_digest"])):
             raise LedgerError("AUTONOMOUS_ALLOCATION_SCHEMA_INVALID")
         amount = parse_atomic(payload["amount_atomic"], True)
         if self.allocation_authorization_validator is None:
@@ -528,6 +530,8 @@ class TreasuryLedger:
         if not isinstance(payload, dict) or set(payload) != required:
             raise LedgerError("WALLET_DEPOSIT_SCHEMA_INVALID")
         if not all(isinstance(payload[k], str) and payload[k] for k in required):
+            raise LedgerError("WALLET_DEPOSIT_SCHEMA_INVALID")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", payload["proof_digest"]):
             raise LedgerError("WALLET_DEPOSIT_SCHEMA_INVALID")
         parse_atomic(payload["amount_atomic"], True)
         local_event = event_id == "wallet-deposit:" + payload["deposit_id"]
