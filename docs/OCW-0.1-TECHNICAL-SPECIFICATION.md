@@ -105,7 +105,8 @@ Current project decisions:
 - All balances, transfers, fees, rewards, and ledger entries MUST be represented as integer counts of atomic units. Floating-point arithmetic MUST NOT be used.
 - The accepted fee model is a fixed component of **0.01 ONE (1 atomic unit)** plus a percentage component of **0.5% (50 basis points)**, calculated with integer arithmetic and upward rounding to the next atomic unit.
 - Fee collection redistributes existing ONE and MUST NOT create new tokens.
-- Fee-routing shares require a separate governance decision; see [ONE Transaction Fee Specification](../economy/ONE-TRANSACTION-FEE-SPEC.md).
+- **Approved fee routing: 50% of each collected fee to the ONE Treasury and 50% to the Reward Reserve.** The Reward Reserve receives the floor of half the fee in atomic units; the Treasury receives the remainder, ensuring exact conservation of every atomic unit.
+- Fee collection and routing MUST settle atomically and MUST preserve the sum of all balances. See [ONE Transaction Fee Specification](../economy/ONE-TRANSACTION-FEE-SPEC.md).
 - A wallet is linked to a ONE ID.
 - The fee mechanism and reward rules MUST be transparent and auditable.
 
@@ -146,7 +147,7 @@ The protocol uses semantic versioning (SemVer). Breaking changes require a major
 
 ## 16. Open issues
 
-The following are intentionally unresolved and MUST be settled before claiming interoperability or production readiness: canonical JSON rules and signature preimage; ONE ID document format and cryptographic key identifiers; distributed identity-control protocol and recovery thresholds; node discovery, trust configuration, replication, and conflict resolution; API endpoint definitions and error model; fee-routing shares, and treasury replenishment flow; genesis allocation record and auditable ledger format; privacy-preserving, Sybil-resistant participation and voting eligibility.
+The following are intentionally unresolved and MUST be settled before claiming interoperability or production readiness: canonical JSON rules and signature preimage; ONE ID document format and cryptographic key identifiers; distributed identity-control protocol and recovery thresholds; node discovery, trust configuration, replication, and conflict resolution; API endpoint definitions and error model; treasury replenishment and spending rules; genesis allocation record and auditable ledger format; privacy-preserving, Sybil-resistant participation and voting eligibility.
 
 ---
 
