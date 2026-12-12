@@ -19,7 +19,9 @@ from .one_id import (
     _document_hash,
     _public_key_text,
     _b64d,
-    create_recovery_approvals,
+    _b64e,
+    RECOVERY_DOMAIN,
+    _recovery_statement,
     verify_one_id,
     verify_one_id_transition,
 )
@@ -128,14 +130,14 @@ class GuardianNode:
             raise DistributedOneIDError("guardian private key does not match pinned key")
         # ONE ID Core's nonce is the recovery request id. Its signature is consequently
         # bound to the identity, prior revision/hash, target key and issue timestamp.
-        approvals = create_recovery_approvals(
+        statement = _recovery_statement(
             previous_document,
-            _load_public_key(request["new_controller_public_key"]),
-            {self.guardian_id: self._private_key},
-            nonce=request["request_id"],
-            issued_at=request["issued_at"],
+            request["new_controller_public_key"],
+            request["request_id"],
+            request["issued_at"],
         )
-        return approvals[0]
+        signature = self._private_key.sign(RECOVERY_DOMAIN + rfc8785.dumps(statement))
+        return {"guardian_id": self.guardian_id, "signature": _b64e(signature)}
 
 
 def _load_public_key(value: str):
