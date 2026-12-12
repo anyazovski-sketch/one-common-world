@@ -137,6 +137,22 @@ class ConstitutionalDecisionLedger:
                 "height": row["height"], "command_hash": row["command_hash"],
                 "decision_hash": row["decision_hash"], "bundle": json.loads(row["bundle_json"])}
 
+    def export_finalized(self, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise DecisionLedgerError("limit must be between 1 and 100")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise DecisionLedgerError("offset must be a non-negative integer")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT proposal_id,epoch,height,command_hash,decision_hash,bundle_json "
+                "FROM finalized_decisions ORDER BY epoch,height LIMIT ? OFFSET ?",
+                (limit, offset)).fetchall()
+        return [{
+            "proposal_id": row["proposal_id"], "epoch": row["epoch"],
+            "height": row["height"], "command_hash": row["command_hash"],
+            "decision_hash": row["decision_hash"], "bundle": json.loads(row["bundle_json"]),
+        } for row in rows]
+
     def export_range(self, start_height: int, limit: int = 100) -> list[dict[str, Any]]:
         if isinstance(start_height, bool) or not isinstance(start_height, int) or start_height < 0:
             raise DecisionLedgerError("start_height must be a non-negative integer")
