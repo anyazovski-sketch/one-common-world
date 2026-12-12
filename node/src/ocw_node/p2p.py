@@ -647,11 +647,9 @@ class P2PNode:
         self._require_ruleset_ready()
         command = self.decision_ledger.command_for_proposal(proposal_id)
         self.decision_ledger.verify_command(command)
-        if self.validator_retired:
-            raise P2PError("this node is not an active validator")
         leader_id = self.consensus_engine.leader(
             self.consensus_engine._state(height)["view"])
-        if leader_id == self.consensus_engine.validator_id:
+        if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
             outbound = self.consensus_engine.propose(height, command)
             for item in outbound:
                 if self.consensus_peers:
@@ -659,8 +657,11 @@ class P2PNode:
             return {"submitted": True, "leader": leader_id, "outbound_count": len(outbound)}
         if leader_id not in self.consensus_peers:
             raise P2PError("current BFT leader is not configured as a consensus peer")
+        leader_peer_id = node_id_for_key(self.consensus_engine.members.validators[leader_id])
+        if leader_peer_id not in self.trusted_peers:
+            raise P2PError("current BFT leader P2P identity is not pinned")
         host, port = self.consensus_peers[leader_id]
-        result = await self.request(leader_id, host, port, "consensus.propose",
+        result = await self.request(leader_peer_id, host, port, "consensus.propose",
                                     {"height": height, "value": command})
         return {"submitted": True, "leader": leader_id, "result": result}
 
