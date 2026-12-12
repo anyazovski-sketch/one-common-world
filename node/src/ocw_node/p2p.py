@@ -508,7 +508,10 @@ class P2PNode:
                 package = {
                     "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
                     "genesis_hash": history[0]["ruleset_hash"],
-                    "start_revision": after_revision, "has_more": len(page_records) > limit,
+                    "start_revision": after_revision,
+                    "head_revision": history[-1]["revision"],
+                    "head_hash": history[-1]["ruleset_hash"],
+                    "has_more": len(page_records) > limit,
                     "activations": activations,
                 }
                 if len(rfc8785.dumps(package)) > MAX_FRAME_BYTES - 4096:
@@ -576,6 +579,8 @@ class P2PNode:
             await self._write_frame(writer, envelope)
             response = await asyncio.wait_for(self._read_frame(reader), timeout=timeout)
             verify_envelope(response, self.trusted_peers)
+            if response["sender"] != peer_id:
+                raise P2PError("response was signed by a different peer than the requested destination")
             result = response["payload"]
             if result.get("ok") is not True:
                 raise P2PError("peer rejected request: " + str(result.get("message", "error")))
@@ -647,13 +652,50 @@ class P2PNode:
         """Bootstrap append-only rulesets from genesis using historical BFT certificates."""
         if self.rules_engine is None or self.epoch_store is None:
             raise P2PError("local Rules Engine and complete trusted validator epoch history are required")
-        imported = 0
-        after_revision = self.rules_engine.active_revision
+        if self.consensus_peers is None or self.epoch_store is None:
+            raise P2PError("validator peer addresses and trusted epoch history are required")
         try:
+            active_set = self.epoch_store.latest_set
+            candidates = []
+            for validator_id, address in self.consensus_peers.items():
+                public_key = active_set.validators.get(validator_id)
+                if public_key is None:
+                    continue
+                candidate_id = node_id_for_key(public_key)
+                if candidate_id in self.trusted_peers:
+                    candidates.append((validator_id, candidate_id, address))
+            if not any(candidate_id == peer_id and address == (host, port)
+                       for _, candidate_id, address in candidates):
+                raise P2PError("bootstrap peer is not a pinned member of the active validator set")
+            responses = await asyncio.gather(*[
+                self.request(candidate_id, address[0], address[1], "ruleset.history.get",
+                             {"after_revision": self.rules_engine.active_revision, "limit": 20})
+                for _, candidate_id, address in candidates
+            ], return_exceptions=True)
+            heads = {}
+            for candidate, response in zip(candidates, responses):
+                if isinstance(response, Exception):
+                    continue
+                if (response.get("protocol") != "ocw-ruleset-history"
+                        or response.get("protocol_version") != "0.1.0"
+                        or response.get("genesis_hash") != self.rules_engine.history()[0]["ruleset_hash"]):
+                    continue
+                head = (response.get("head_revision"), response.get("head_hash"))
+                heads.setdefault(head, []).append(candidate)
+            quorum_heads = [(head, peers) for head, peers in heads.items()
+                            if len(peers) >= active_set.quorum_size]
+            if len(quorum_heads) != 1:
+                raise P2PError("no unique quorum-certified current ruleset head was reported by active validators")
+            expected_head, agreeing = quorum_heads[0]
+            selected_id, selected_address = agreeing[0][1], agreeing[0][2]
+            imported = 0
+            after_revision = self.rules_engine.active_revision
             while True:
                 response = await self.request(
-                    peer_id, host, port, "ruleset.history.get",
+                    selected_id, selected_address[0], selected_address[1], "ruleset.history.get",
                     {"after_revision": after_revision, "limit": 20})
+                if (response.get("head_revision"), response.get("head_hash")) != expected_head:
+                    raise P2PError("selected peer changed its certified ruleset head during pagination")
                 def verify_historical_certificate(certificate):
                     epoch = certificate.get("epoch")
                     members = self._verified_validator_set_for_epoch(epoch)
@@ -662,10 +704,13 @@ class P2PNode:
                     response, verify_historical_certificate)
                 activations = response["activations"]
                 if not response["has_more"]:
+                    if (self.rules_engine.active_revision != expected_head[0]
+                            or self.rules_engine.active_hash != expected_head[1]):
+                        raise P2PError("downloaded ruleset history does not reach the validator-quorum head")
                     break
-                after_revision += len(activations)
                 if len(activations) != 20:
                     raise P2PError("peer returned an incomplete paginated ruleset history page")
+                after_revision += len(activations)
         except Exception as exc:
             raise P2PError("ruleset history bootstrap rejected: " + str(exc)) from exc
         return imported
