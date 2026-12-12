@@ -57,6 +57,7 @@ class BootstrapReport:
     error: str | None = None
     multi_source_validator_ids: list[str] = field(default_factory=list)
     multi_source_state_commitment: str | None = None
+    validator_independence: dict[str, Any] | None = None
 
 
 class UnifiedNodeBootstrap:
@@ -154,7 +155,11 @@ class UnifiedNodeBootstrap:
             raise BootstrapError("production bootstrap requires both P2P client and server TLS contexts")
         if (self.multi_source_verifier is None
                 or not callable(getattr(self.multi_source_verifier, "verify", None))
-                or not callable(getattr(self.multi_source_verifier, "verify_evidence", None))):
+                or not callable(getattr(self.multi_source_verifier, "verify_evidence", None))
+                or not callable(getattr(
+                    getattr(self.multi_source_verifier, "independence_assessor", None),
+                    "assess", None
+                ))):
             raise BootstrapError("a configured MultiSourceStateVerifier is mandatory for bootstrap admission")
         if self.engine_factory is not None and not callable(self.engine_factory):
             raise BootstrapError("engine_factory must be callable when supplied")
@@ -416,10 +421,14 @@ class UnifiedNodeBootstrap:
                     )
                     or not isinstance(verification.get("state_commitment"), str)
                     or len(verification["state_commitment"]) != 64
-                    or any(ch not in "0123456789abcdef" for ch in verification["state_commitment"])):
+                    or any(ch not in "0123456789abcdef" for ch in verification["state_commitment"])
+                    or not isinstance(verification.get("independence"), Mapping)
+                    or verification["independence"].get("status") != "independent"
+                    or verification["independence"].get("validator_ids") != sorted(set(verification["validator_ids"]))):
                 raise BootstrapError("multi-source verification did not return a valid distinct-validator quorum")
             self.report.multi_source_validator_ids = sorted(set(verification["validator_ids"]))
             self.report.multi_source_state_commitment = verification.get("state_commitment")
+            self.report.validator_independence = dict(verification["independence"])
             self._complete("multi_source_verification")
 
             self._stage("admitted")
