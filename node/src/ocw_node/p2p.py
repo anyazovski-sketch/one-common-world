@@ -379,6 +379,7 @@ class P2PNode:
             except asyncio.CancelledError:
                 pass
             self._treasury_integrity_task = None
+            self.treasury_integrity_monitor.invalidate("MONITOR_STOPPED")
         if self._attestation_task is not None:
             self._attestation_task.cancel()
             try:
