@@ -50,10 +50,11 @@ def verify_commit_certificate_for_members(certificate: Mapping[str, Any], member
 class CommitCertificateStore:
     """Persistent certificate archive bound to one configured BFT validator epoch."""
 
-    def __init__(self, database: str | Path, engine, registry=None):
+    def __init__(self, database: str | Path, engine, registry=None, command_handler=None):
         self.database = str(database)
         self.engine = engine
         self.registry = registry
+        self.command_handler = command_handler
         with sqlite3.connect(self.database) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS commit_certificates (
                 epoch INTEGER NOT NULL, height INTEGER NOT NULL, value_hash TEXT NOT NULL,
@@ -191,7 +192,17 @@ class CommitCertificateStore:
         if prior is not None and certificate["height"] != prior + 1:
             raise CommitCertificateError("missing certified height before this command")
         applied = False
-        if certificate["value"].get("operation") != "validator.epoch_transition":
+        operation = certificate["value"].get("operation")
+        if operation == "governance.decision":
+            if self.command_handler is None:
+                raise CommitCertificateError("governance decision certificate has no application handler")
+            try:
+                applied = self.command_handler(
+                    certificate["epoch"], certificate["height"],
+                    certificate["value"], certificate["value_hash"])
+            except Exception as exc:
+                raise CommitCertificateError("finalized governance decision could not be applied: " + str(exc)) from exc
+        elif operation != "validator.epoch_transition":
             try:
                 applied = self.registry.apply_consensus_command(
                     certificate["epoch"], certificate["height"], certificate["value"],
@@ -229,7 +240,14 @@ class CommitCertificateStore:
         for height in heights:
             certificate = self.build_local(height)
             self.store(certificate)
-            if self.registry is not None and certificate["value"].get("operation") != "validator.epoch_transition":
+            operation = certificate["value"].get("operation")
+            if operation == "governance.decision":
+                if self.command_handler is None:
+                    raise CommitCertificateError("governance decision recovery has no application handler")
+                if self.command_handler(certificate["epoch"], height, certificate["value"],
+                                        certificate["value_hash"]):
+                    recovered += 1
+            elif self.registry is not None and operation != "validator.epoch_transition":
                 if self.registry.apply_consensus_command(
                     certificate["epoch"], height, certificate["value"],
                     certificate["value_hash"], historical_replay=True):
