@@ -448,3 +448,61 @@ revision/hash as ready. On process restart the assertion is cleared and the
 node must re-confirm the head before resuming governance. A locally finalized
 ruleset activation advances the readiness marker only if the previous head
 was already verified.
+
+
+## Unified Node Bootstrap Protocol
+
+The fail-closed admission coordinator is implemented in
+`ocw_node.bootstrap.UnifiedNodeBootstrap`. Production P2P nodes MUST be
+constructed with `require_bootstrap=True`; until bootstrap completes, the node
+is quarantined and cannot propose/receive BFT participation messages, create
+Census/checkpoint votes, or create/comment/vote in Governance.
+
+Configure a joining node with:
+- an operator-pinned revision-1 Rules Engine and genesis ValidatorSet;
+- pinned P2P identities and `consensus_peers` addresses;
+- an empty Registry and a fresh BFT database;
+- Rules Engine, Census and Governance instances sharing the same exact
+  Registry/Rules Engine objects;
+- an `EpochTransitionStore` rooted in the pinned genesis ValidatorSet.
+
+The Census manager may initially have no checkpoint manager; the coordinator
+attaches the newly created historical-epoch-aware checkpoint manager after it
+creates a fresh BFT engine for the checkpoint epoch.
+
+```python
+from ocw_node.bootstrap import UnifiedNodeBootstrap
+
+bootstrap = UnifiedNodeBootstrap(
+    node,
+    peer_id=trusted_validator_peer_id,
+    host=validator_host,
+    port=validator_port,
+    checkpoint_epoch=trusted_checkpoint_epoch,
+    checkpoint_height=trusted_checkpoint_height,
+    engine_factory=lambda members: create_fresh_bft_engine(members),
+    expected_genesis_validator_set_hash=PINNED_GENESIS_VALIDATOR_SET_HASH,
+)
+report = await bootstrap.run()
+assert report.status == "admitted"
+assert node.bootstrap_ready
+```
+
+The coordinator executes, in order: genesis trust checks; validator epoch
+chain; fresh BFT engine; quorum checkpoint; ONE ID Registry; Ruleset History;
+Census attachments; Governance bundles; post-checkpoint BFT anti-entropy and
+historical decision finality; final cross-checks. Any error leaves
+`node.bootstrap_ready=False` and `node.bootstrap_stage="quarantined"`.
+
+Governance synchronization uses offset pagination with stable total-count
+checks. Historical checkpoint and Census certificates are verified against the
+ValidatorSet for their own anchored epoch, not blindly against today's set.
+Closed historical Governance decisions are restored only with their matching
+BFT commit certificate. Validator-set transition authorizations are checked
+after historical Ruleset, Census and Governance data are available.
+
+See `protocol/one-id/OCW-0.1-UNIFIED-NODE-BOOTSTRAP.md` for the protocol,
+failure behavior, assumptions and current limitations. The genesis trust
+anchor, BFT < 1/3 Byzantine assumption, permissioned validator membership,
+P2P-key/validator-key matching requirement, size limits and lack of
+cross-database atomic transactions remain explicit limitations.
