@@ -551,3 +551,43 @@ until runtime admission is re-verified.
 
 See `protocol/one-id/OCW-0.1-NETWORK-RECOVERY-AND-REJOIN.md` for the
 normative workflow, assumptions and limitations.
+
+
+## Multi-Source Network State Verification
+
+Before recovery material is accepted, deployments can require independent signed
+state attestations from a quorum of distinct active validators:
+
+```python
+from ocw_node.multi_source_verification import MultiSourceStateVerifier
+
+verifier = MultiSourceStateVerifier(
+    validator_set=historical_validator_set,
+    # Each pinned peer ID maps to exactly one validator ID.
+    peer_to_validator=validator_peer_map,
+    fetch_attestation=fetch_signed_attestation,
+    verify_checkpoint_certificate=checkpoint_manager.verify_certificate,
+    # Optional: independently verify downloaded evidence with the existing
+    # epoch, Ruleset, Census, Governance and snapshot subsystems.
+    verify_evidence=verify_recovery_evidence,
+)
+report = await verifier.verify(
+    expected_epoch=checkpoint_epoch,
+    expected_height=checkpoint_height,
+    checkpoint_certificate=checkpoint_certificate,
+    evidence=recovery_evidence,
+)
+assert report["status"] == "verified"
+```
+
+The verifier binds each attestation to the pinned peer/validator identity,
+checkpoint certificate hash, epoch/height and six state commitments
+(Registry, Ruleset history, validator history, Census and Governance).
+It requires the ValidatorSet's distinct-signer quorum and fails closed if
+there is no unique matching state. A single neighbor can relay bulk data, but
+cannot establish the authoritative state alone.
+
+This reference module is not yet wired into `UnifiedNodeBootstrap.run()` or
+`NetworkRecoveryCoordinator`; deployments MUST call it before accepting
+checkpoint material. See
+`../protocol/one-id/OCW-0.1-MULTI-SOURCE-STATE-VERIFICATION.md`.
