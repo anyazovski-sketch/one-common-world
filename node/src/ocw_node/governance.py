@@ -68,7 +68,7 @@ class GovernanceStore:
     """
     def __init__(self, database: str | Path, registry,
                  quorum_numerator: int = 1, quorum_denominator: int = 2,
-                 approval_numerator: int = 1, approval_denominator: int = 2):
+                 approval_numerator: int = 2, approval_denominator: int = 3):
         for n, d, label in ((quorum_numerator, quorum_denominator, "quorum"),
                             (approval_numerator, approval_denominator, "approval")):
             if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, d)) or d <= 0 or n < 0 or n > d:
