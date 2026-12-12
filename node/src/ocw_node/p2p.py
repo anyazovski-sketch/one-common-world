@@ -834,6 +834,79 @@ class P2PNode:
                                     {"height": height, "value": command})
         return {"submitted": True, "leader": leader_id, "result": result}
 
+    async def submit_treasury_snapshot_checkpoint(self, snapshot_report: Mapping[str, Any],
+                                                   height: int) -> dict[str, Any]:
+        """Quorum-certify an exact Treasury snapshot commitment and return its BFT certificate."""
+        self._require_bootstrap_ready()
+        if self.consensus_engine is None or self.certificate_store is None or self.treasury_ledger is None:
+            raise P2PError("BFT, certificate archive and Treasury Ledger are required")
+        if not isinstance(snapshot_report, Mapping):
+            raise P2PError("snapshot report must be an object")
+        command = {
+            "operation": "treasury.snapshot.checkpoint",
+            "ledger_id": snapshot_report.get("ledger_id"),
+            "sequence": snapshot_report.get("sequence"),
+            "last_hash": snapshot_report.get("last_hash"),
+            "state_hash": snapshot_report.get("state_hash"),
+            "snapshot_hash": snapshot_report.get("snapshot_hash"),
+        }
+        try:
+            self.treasury_ledger.validate_snapshot_checkpoint(
+                self.consensus_engine.members.epoch, height, command, value_digest(command))
+        except Exception as exc:
+            raise P2PError("Treasury snapshot does not match the current finalized Ledger state: " + str(exc)) from exc
+        leader_id = self.consensus_engine.leader(
+            self.consensus_engine._state(height)["view"])
+        if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
+            outbound = self.consensus_engine.propose(height, command)
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
+            certificate = self.certificate_store.build_local(height)
+        else:
+            if leader_id not in self.consensus_peers:
+                raise P2PError("current BFT leader is not configured as a consensus peer")
+            leader_peer_id = node_id_for_key(self.consensus_engine.members.validators[leader_id])
+            if leader_peer_id not in self.trusted_peers:
+                raise P2PError("current BFT leader P2P identity is not pinned")
+            host, port = self.consensus_peers[leader_id]
+            await self.request(leader_peer_id, host, port, "consensus.propose",
+                               {"height": height, "value": command})
+            response = await self.request(
+                leader_peer_id, host, port, "consensus.sync.request",
+                {"start_height": height, "limit": 1})
+            certificates = response.get("certificates")
+            if not isinstance(certificates, list) or len(certificates) != 1:
+                raise P2PError("BFT leader did not return the Treasury snapshot certificate")
+            certificate = certificates[0]
+        if (certificate.get("value") != command
+                or not self.verify_treasury_snapshot_certificate(command["snapshot_hash"], certificate)):
+            raise P2PError("returned BFT certificate does not certify this Treasury snapshot")
+        return certificate
+
+    def verify_treasury_snapshot_certificate(self, snapshot_hash: str,
+                                             certificate: Mapping[str, Any]) -> bool:
+        if self.certificate_store is None or self.consensus_engine is None:
+            raise P2PError("BFT certificate verification is not configured")
+        if (not isinstance(snapshot_hash, str) or not isinstance(certificate, Mapping)
+                or certificate.get("value_hash") is None
+                or not isinstance(certificate.get("value"), Mapping)):
+            return False
+        value = certificate["value"]
+        if (value.get("operation") != "treasury.snapshot.checkpoint"
+                or value.get("snapshot_hash") != snapshot_hash
+                or (self.treasury_ledger is not None
+                    and value.get("ledger_id") != self.treasury_ledger.ledger_id)):
+            return False
+        epoch = certificate.get("epoch")
+        try:
+            members = (self.consensus_engine.members if epoch == self.consensus_engine.members.epoch
+                       else self._verified_validator_set_for_epoch(epoch))
+            verify_commit_certificate_for_members(certificate, members)
+        except Exception:
+            return False
+        return True
+
     async def fetch_finalized_decision_from_peer(self, peer_id: str, host: str, port: int,
                                                   proposal_id: str) -> dict[str, Any]:
         if self.decision_ledger is None or self.certificate_store is None:
