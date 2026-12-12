@@ -1,8 +1,10 @@
+import base64
 import pytest
+import rfc8785
 
 from ocw_node.crypto import generate_keypair
 from ocw_node.distributed_one_id import SQLiteRegistry
-from ocw_node.governance import GovernanceError, GovernanceStore
+from ocw_node.governance import ACTION_DOMAIN, GovernanceError, GovernanceStore
 from ocw_node.constitutional_census import census_root
 from ocw_node.one_id import create_one_id
 
@@ -117,7 +119,13 @@ def test_census_governance_bundle_rejects_missing_or_tampered_membership_proof(t
     target_census = FakeCertifiedCensus(entries)
     target = GovernanceStore(tmp_path / "target.sqlite", target_registry, census_manager=target_census)
     tampered = dict(bundle)
-    tampered["ballots"] = [dict(bundle["ballots"][0], census_proof={
-        "entry": entries[0], "proof": {"index": 0, "count": 99, "siblings": []}})]
+    changed_ballot = dict(bundle["ballots"][0], census_proof={
+        "entry": entries[0], "proof": {"index": 0, "count": 99, "siblings": []}})
+    unsigned = dict(changed_ballot)
+    unsigned.pop("signature")
+    changed_ballot["signature"] = base64.urlsafe_b64encode(
+        human_key.sign(ACTION_DOMAIN + rfc8785.dumps(unsigned))
+    ).rstrip(b"=").decode("ascii")
+    tampered["ballots"] = [changed_ballot]
     with pytest.raises(GovernanceError, match="census membership proof"):
         target.import_proposal_bundle(tampered)
