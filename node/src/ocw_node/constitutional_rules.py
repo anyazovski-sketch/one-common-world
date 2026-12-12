@@ -217,20 +217,22 @@ class ConstitutionalRulesEngine:
 
     def apply_consensus_command(self, epoch: int, height: int,
                                 command: Mapping[str, Any]) -> bool:
-        self.verify_command(command)
-        rules = validate_ruleset(command["ruleset"])
-        digest = command["ruleset_hash"]
-        previous = command["previous_ruleset_hash"]
-        proposal_id = command["proposal_bundle"]["proposal"]["proposal_id"]
+        if any(isinstance(x, bool) or not isinstance(x, int) or x < 0 for x in (epoch, height)):
+            raise RulesEngineError("activation epoch and height must be non-negative integers")
+        rules = validate_ruleset(command.get("ruleset", {}))
+        digest = command.get("ruleset_hash")
+        previous = command.get("previous_ruleset_hash")
+        proposal_id = command.get("proposal_bundle", {}).get("proposal", {}).get("proposal_id")
         with sqlite3.connect(self.database) as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT ruleset_hash FROM constitutional_rulesets WHERE revision=?",
+            row = db.execute("SELECT ruleset_hash,previous_hash FROM constitutional_rulesets WHERE revision=?",
                              (rules["revision"],)).fetchone()
             if row:
-                if row[0] == digest:
+                if row[0] == digest and row[1] == previous:
                     db.commit()
                     return False
                 raise RulesEngineError("conflicting ruleset at an already activated revision")
+            self.verify_command(command)
             current = db.execute("SELECT revision,ruleset_hash FROM constitutional_rulesets ORDER BY revision DESC LIMIT 1").fetchone()
             if current[0] + 1 != rules["revision"] or current[1] != previous:
                 raise RulesEngineError("ruleset history is not contiguous")
