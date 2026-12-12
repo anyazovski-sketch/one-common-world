@@ -125,3 +125,24 @@ def test_recovery_requires_known_incident_and_unique_id(tmp_path):
         asyncio.run(coordinator.recover("recovery-005", "unknown"))
     with pytest.raises(RecoveryError, match="recovery_id"):
         asyncio.run(coordinator.recover("", "operator_requested"))
+
+
+
+def test_replacement_is_quarantined_if_atomic_promotion_fails(tmp_path):
+    active = FakeNode(ready=True, required=False)
+    replacement = FakeNode()
+    def fail_promotion(node):
+        raise RuntimeError("service handoff failed")
+
+    coordinator = NetworkRecoveryCoordinator(
+        active, RecoveryJournal(tmp_path / "recovery.db"),
+        replacement_factory=lambda: replacement,
+        bootstrap_factory=lambda node: make_bootstrap(node),
+        promote_replacement=fail_promotion,
+    )
+    with pytest.raises(RecoveryError, match="service handoff failed"):
+        asyncio.run(coordinator.recover("recovery-006", "operator_requested"))
+    assert active.bootstrap_ready is False
+    assert replacement.bootstrap_ready is False
+    assert replacement.bootstrap_stage == "quarantined"
+    assert coordinator.journal.get("recovery-006")["status"] == "quarantined"
