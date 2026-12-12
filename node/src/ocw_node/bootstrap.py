@@ -81,6 +81,7 @@ class UnifiedNodeBootstrap:
         engine_factory: Callable[[Any], Any],
         *,
         expected_genesis_validator_set_hash: str | None = None,
+        expected_genesis_ruleset_hash: str | None = None,
         governance_page_size: int = 50,
         certificate_batch_size: int = 100,
     ):
@@ -92,6 +93,7 @@ class UnifiedNodeBootstrap:
         self.checkpoint_height = checkpoint_height
         self.engine_factory = engine_factory
         self.expected_genesis_validator_set_hash = expected_genesis_validator_set_hash
+        self.expected_genesis_ruleset_hash = expected_genesis_ruleset_hash
         self.governance_page_size = governance_page_size
         self.certificate_batch_size = certificate_batch_size
         self.report = BootstrapReport(
@@ -245,6 +247,10 @@ class UnifiedNodeBootstrap:
             if (self.expected_genesis_validator_set_hash is not None
                     and genesis_hash != self.expected_genesis_validator_set_hash):
                 raise BootstrapError("operator-pinned genesis validator-set hash mismatch")
+            genesis_ruleset_hash = node.rules_engine.history()[0]["ruleset_hash"]
+            if (self.expected_genesis_ruleset_hash is not None
+                    and genesis_ruleset_hash != self.expected_genesis_ruleset_hash):
+                raise BootstrapError("operator-pinned genesis Ruleset hash mismatch")
             self._complete("trust_anchor")
 
             self._stage("validator_epochs")
