@@ -267,3 +267,50 @@ must not be treated as globally complete. The next integration step must make
 governance proposals reference a certified census and reject ballots without
 its membership proof. See
 `../protocol/one-id/OCW-0.1-CONSTITUTIONAL-IDENTITY-CENSUS.md`.
+
+
+## Governance voting with mandatory Constitutional Identity Census
+
+Production voting is census-gated by default. Configure every GovernanceStore with
+a local `ConstitutionalIdentityCensus` instance backed by that node's verified
+`StateCheckpointManager`:
+
+```python
+from ocw_node.constitutional_census import ConstitutionalIdentityCensus
+from ocw_node.governance import GovernanceStore
+
+census = ConstitutionalIdentityCensus("census.sqlite3", checkpoint_manager)
+governance = GovernanceStore(
+    "governance.sqlite3", registry,
+    quorum_numerator=1, quorum_denominator=2,
+    approval_numerator=2, approval_denominator=3,
+    census_manager=census,
+)
+```
+
+Before voting, each node must have independently derived and stored the same
+Census certificate and canonical roster using
+`census.build_vote(checkpoint_certificate, snapshot, ratified_ruleset_hash)`,
+`census.assemble_certificate(validator_votes)`, and
+`census.store(certificate, entries, checkpoint_certificate)`.
+Start voting only with the quorum-certified certificate and its checkpoint:
+
+```python
+governance.start_voting(
+    proposal_id,
+    census_certificate=certificate,
+    checkpoint_certificate=checkpoint_certificate,
+)
+```
+
+The GovernanceStore freezes the census roster, binds the proposal and final
+tally to the census ID/root/epoch/height/ruleset, and embeds an inclusion proof
+in every signed ballot. Bundle import, governance P2P synchronization, and
+BFT Constitutional Decision Ledger verification validate the attached census
+certificate and each ballot's membership proof. Human and AI ONE IDs are
+counted by the same rule and have identical voting weight.
+
+The old caller-supplied `start_voting(proposal_id, electorate_snapshot)` path
+is disabled by default. It is available only when an application explicitly
+sets `allow_legacy_electorate=True`; this is for compatibility tests and
+migration only, and MUST NOT be enabled on production governance nodes.
