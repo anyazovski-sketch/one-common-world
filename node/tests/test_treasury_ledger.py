@@ -336,7 +336,7 @@ def test_snapshot_recovers_checkpoint_and_replays_only_journal_suffix(tmp_path):
     assert recovered.reserved_atomic == 0
     assert recovered.balance("TREASURY_SETTLEMENT_OUTFLOW") == 2000
     assert recovered._sequence_base == 2
-    assert [entry.sequence for entry in recovered.journal] == [3, 4, 5, 6]
+    assert [entry.sequence for entry in recovered.journal] == [3, 4, 5]
     assert recovered.verify_hash_chain()
 
 
@@ -424,3 +424,34 @@ def test_authorized_payment_survives_restart_without_a_snapshot(tmp_path):
         "auth-restart-settle", "auth-restart-settle-key", "auth-restart-chain-tx",
     )
     assert recovered.reserved_atomic == 3000
+
+
+def test_repeated_authorization_is_idempotent_and_settled_payment_cannot_reauthorize(tmp_path):
+    journal_path = tmp_path / "treasury.jsonl"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("10000", event_id="auth-idempotent-genesis")
+    ledger.reserve(
+        reservation_id="auth-idempotent-res", award_id="auth-idempotent-award",
+        beneficiary_one_id="oneid-auth-idempotent", destination_wallet="wallet-auth-idempotent",
+        amount_atomic="5000", event_id="auth-idempotent-reserve",
+        idempotency_key="auth-idempotent-reserve-key",
+    )
+    ledger.authorize_payment(
+        "auth-idempotent-payment", "auth-idempotent-res", "1000",
+        "wallet-auth-idempotent", "auth-idempotent-digest",
+    )
+    journal_length = len(ledger.journal)
+    ledger.authorize_payment(
+        "auth-idempotent-payment", "auth-idempotent-res", "1000",
+        "wallet-auth-idempotent", "auth-idempotent-digest",
+    )
+    assert len(ledger.journal) == journal_length
+    ledger.settle_payment(
+        "auth-idempotent-payment", "1000", "wallet-auth-idempotent",
+        "auth-idempotent-settle", "auth-idempotent-settle-key", "auth-idempotent-chain-tx",
+    )
+    with pytest.raises(LedgerError, match="PAYMENT_ALREADY_SETTLED"):
+        ledger.authorize_payment(
+            "auth-idempotent-payment", "auth-idempotent-res", "1000",
+            "wallet-auth-idempotent", "auth-idempotent-digest",
+        )
