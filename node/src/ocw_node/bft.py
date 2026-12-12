@@ -137,6 +137,7 @@ class BFTStateMachine:
         self.validator_id, self.private_key, self.members = validator_id, private_key, members
         self.active = True
         self.commit_handler = commit_handler
+        self.value_validator = None
         self.database = str(database)
         self.vote_store = PersistentVoteStore(database)
         with sqlite3.connect(self.database) as db:
@@ -344,6 +345,11 @@ class BFTStateMachine:
             digest = value_digest(value)
             if message["payload"].get("value_hash") != digest:
                 raise BFTError("proposal value hash mismatch")
+            if self.value_validator is not None:
+                try:
+                    self.value_validator(value)
+                except Exception as exc:
+                    raise BFTError("application value rejected before PREPARE: " + str(exc)) from exc
             if state["prepared_hash"] and state["prepared_hash"] != digest:
                 raise BFTError("proposal conflicts with the local prepared lock")
             if not self._persist_message(message):
