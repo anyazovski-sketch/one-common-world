@@ -21,7 +21,7 @@ def test_human_and_ai_have_identical_one_id_ballot_weight(tmp_path):
     registry = SQLiteRegistry(tmp_path / "registry.sqlite")
     human, human_key = participant(registry, "human")
     agent, agent_key = participant(registry, "ai_agent")
-    governance = GovernanceStore(tmp_path / "governance.sqlite", registry)
+    governance = GovernanceStore(tmp_path / "governance.sqlite", registry, allow_legacy_electorate=True)
     proposal = governance.create_proposal(
         human["one_id"], human_key, "general", "Network policy",
         "A proposal open to every participant.", {"resolution": "adopt"},
@@ -45,7 +45,7 @@ def test_only_frozen_verified_electorate_can_vote(tmp_path):
     registry = SQLiteRegistry(tmp_path / "registry.sqlite")
     human, human_key = participant(registry, "human")
     outsider, outsider_key = participant(registry, "ai_agent")
-    governance = GovernanceStore(tmp_path / "governance.sqlite", registry)
+    governance = GovernanceStore(tmp_path / "governance.sqlite", registry, allow_legacy_electorate=True)
     proposal = governance.create_proposal(
         human["one_id"], human_key, "constitution_amendment", "Amend article 1",
         "Clarify a constitutional principle.",
@@ -61,8 +61,8 @@ def test_governance_decision_import_recomputes_signed_ballot_tally(tmp_path):
     registry_b = SQLiteRegistry(tmp_path / "b-registry.sqlite")
     human, human_key = participant(registry_a, "human")
     registry_b.register_genesis(registry_a.get_current(human["one_id"]))
-    source = GovernanceStore(tmp_path / "source.sqlite", registry_a)
-    target = GovernanceStore(tmp_path / "target.sqlite", registry_b)
+    source = GovernanceStore(tmp_path / "source.sqlite", registry_a, allow_legacy_electorate=True)
+    target = GovernanceStore(tmp_path / "target.sqlite", registry_b, allow_legacy_electorate=True)
     proposal = source.create_proposal(
         human["one_id"], human_key, "general", "A vote", "Reason",
         {"resolution": "yes"}, now=1)
@@ -87,8 +87,8 @@ def test_governance_proposal_replicates_over_pinned_p2p(tmp_path):
         registry_b = SQLiteRegistry(tmp_path / "registry-b.sqlite")
         participant_doc, participant_key = participant(registry_a, "ai_agent")
         registry_b.register_genesis(registry_a.get_current(participant_doc["one_id"]))
-        source_store = GovernanceStore(tmp_path / "governance-a.sqlite", registry_a)
-        target_store = GovernanceStore(tmp_path / "governance-b.sqlite", registry_b)
+        source_store = GovernanceStore(tmp_path / "governance-a.sqlite", registry_a, allow_legacy_electorate=True)
+        target_store = GovernanceStore(tmp_path / "governance-b.sqlite", registry_b, allow_legacy_electorate=True)
         proposal = source_store.create_proposal(
             participant_doc["one_id"], participant_key, "validator_set",
             "Validator candidates", "Rotate the validator committee.",
@@ -117,7 +117,7 @@ def test_accepted_validator_proposal_builds_epoch_transition_certificate(tmp_pat
     candidate_doc, candidate_key = participant(registry, "ai_agent")
     old_key, _ = generate_keypair()
     old_set = ValidatorSet(0, {"old-validator": old_key.public_key()}, 0)
-    governance = GovernanceStore(tmp_path / "governance.sqlite", registry)
+    governance = GovernanceStore(tmp_path / "governance.sqlite", registry, allow_legacy_electorate=True)
     proposal = governance.create_proposal(
         candidate_doc["one_id"], candidate_key, "validator_set",
         "Admit candidate", "The candidate volunteers to operate a validator.",
