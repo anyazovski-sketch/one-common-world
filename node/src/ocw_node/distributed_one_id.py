@@ -11,10 +11,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+import rfc8785
+from cryptography.exceptions import InvalidSignature
+
 from .one_id import (
     OneIDError,
     _document_hash,
     _public_key_text,
+    _b64d,
     create_recovery_approvals,
     verify_one_id,
     verify_one_id_transition,
@@ -22,6 +26,7 @@ from .one_id import (
 
 MAX_CLOCK_SKEW_SECONDS = 120
 MAX_REQUEST_LIFETIME_SECONDS = 3600
+REQUEST_DOMAIN = b"OCW-ONE-ID-RECOVERY-REQUEST-V1\\n"
 
 
 class DistributedOneIDError(ValueError):
@@ -40,11 +45,27 @@ def _parse_utc(value: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def sign_recovery_request(request: Mapping[str, Any], new_controller_private_key) -> dict[str, Any]:
+    """Attach proof-of-possession signature from the proposed replacement key."""
+    from .one_id import _b64e
+    unsigned = dict(request)
+    unsigned.pop("requester_signature", None)
+    if unsigned.get("new_controller_public_key") != _public_key_text(new_controller_private_key.public_key()):
+        raise DistributedOneIDError("private key does not match the proposed controller public key")
+    result = dict(unsigned)
+    result["requester_signature"] = {
+        "algorithm": "Ed25519",
+        "encoding": "base64url-nopad",
+        "value": _b64e(new_controller_private_key.sign(REQUEST_DOMAIN + rfc8785.dumps(unsigned))),
+    }
+    return result
+
+
 def validate_recovery_request(request: Mapping[str, Any], now: datetime | None = None) -> None:
     required = {
         "protocol", "protocol_version", "request_id", "one_id",
         "previous_revision", "previous_document_hash",
-        "new_controller_public_key", "issued_at", "expires_at",
+        "new_controller_public_key", "issued_at", "expires_at", "requester_signature",
     }
     if not required.issubset(request):
         raise DistributedOneIDError("recovery request is missing required fields")
@@ -58,8 +79,19 @@ def validate_recovery_request(request: Mapping[str, Any], now: datetime | None =
     issued = _parse_utc(request["issued_at"])
     expires = _parse_utc(request["expires_at"])
     current = now or datetime.now(timezone.utc)
-    if expires <= issued or (expires - issued).total_seconds() > MAX_REQUEST_LIFETIME_SECONDS:
-        raise DistributedOneIDError("invalid recovery request validity interval")
+    if (expires - issued).total_seconds() != MAX_REQUEST_LIFETIME_SECONDS:
+        raise DistributedOneIDError("recovery request must use the fixed one-hour validity interval")
+    signature_record = request["requester_signature"]
+    if not isinstance(signature_record, Mapping) or signature_record.get("algorithm") != "Ed25519" or signature_record.get("encoding") != "base64url-nopad":
+        raise DistributedOneIDError("invalid requester signature format")
+    unsigned = dict(request)
+    unsigned.pop("requester_signature", None)
+    try:
+        _load_public_key(request["new_controller_public_key"]).verify(
+            _b64d(signature_record.get("value", ""), 64), REQUEST_DOMAIN + rfc8785.dumps(unsigned)
+        )
+    except (InvalidSignature, ValueError, TypeError) as exc:
+        raise DistributedOneIDError("requester signature is invalid or does not prove possession of the new key") from exc
     if issued.timestamp() > current.timestamp() + MAX_CLOCK_SKEW_SECONDS:
         raise DistributedOneIDError("recovery request is issued in the future")
     if expires.timestamp() < current.timestamp():
@@ -204,6 +236,9 @@ class SQLiteRegistry:
                 raise DistributedOneIDError("candidate transition proof is invalid")
             transition = candidate.get("transition", {})
             if transition.get("type") == "threshold_recovery":
+                issued = _parse_utc(transition.get("issued_at"))
+                if (now or datetime.now(timezone.utc)).timestamp() > issued.timestamp() + MAX_REQUEST_LIFETIME_SECONDS:
+                    raise DistributedOneIDError("recovery approvals have expired")
                 if not request_id or transition.get("nonce") != request_id:
                     raise DistributedOneIDError("recovery request_id does not match signed transition nonce")
                 if request_id in (r[0] for r in db.execute(
