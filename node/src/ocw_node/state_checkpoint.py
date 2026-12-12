@@ -241,8 +241,25 @@ class StateCheckpointManager:
         last = self.certificate_store.export_range(certificate["height"], 1)
         if not last or last[0]["height"] != certificate["height"]:
             raise CheckpointError("checkpoint's final commit certificate is unavailable")
-        return {"certificate": dict(certificate), "snapshot": snapshot,
-                "last_commit_certificate": last[0]}
+        package = {"certificate": dict(certificate), "snapshot": snapshot,
+                   "last_commit_certificate": last[0]}
+        with self._connect() as db:
+            encoded = rfc8785.dumps(dict(certificate))
+            row = db.execute("SELECT state_root FROM checkpoint_certificates WHERE epoch=? AND height=?",
+                             (certificate["epoch"], certificate["height"])).fetchone()
+            if row and row["state_root"] != certificate["state_root"]:
+                raise CheckpointError("conflicting checkpoint already stored")
+            db.execute("INSERT OR REPLACE INTO checkpoint_certificates VALUES(?,?,?,?)",
+                       (certificate["epoch"], certificate["height"], certificate["state_root"], encoded))
+        return package
+
+    def get_package(self, epoch: int, height: int) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute("SELECT certificate_json FROM checkpoint_certificates WHERE epoch=? AND height=?",
+                             (epoch, height)).fetchone()
+        if row is None:
+            raise CheckpointError("checkpoint certificate is not available")
+        return self.create_package(json.loads(row["certificate_json"]))
 
     def import_package(self, package: Mapping[str, Any]) -> bool:
         if not isinstance(package, Mapping) or set(package) != {
