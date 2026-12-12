@@ -50,6 +50,9 @@ class TreasuryIntegrityMonitor:
             try:
                 if self.ledger.verify_hash_chain() is not True:
                     raise TreasuryIntegrityError("LOCAL_JOURNAL_HASH_CHAIN_INVALID")
+                persistence_check = getattr(self.ledger, "verify_persistence_integrity", None)
+                if callable(persistence_check) and persistence_check() is not True:
+                    raise TreasuryIntegrityError("DURABLE_JOURNAL_INTEGRITY_INVALID")
                 result = self.audit_provider()
                 if hasattr(result, "__await__"):
                     result = await result
@@ -68,6 +71,10 @@ class TreasuryIntegrityMonitor:
                 self.last_error = f"{type(exc).__name__}: {str(exc)}"[:512]
                 self.status = "quarantined"
                 raise TreasuryIntegrityError(self.last_error) from exc
+
+    def invalidate(self, reason: str = "MONITOR_STOPPED") -> None:
+        self.status = "quarantined"
+        self.last_error = str(reason)[:512]
 
     async def run_forever(self) -> None:
         while True:
