@@ -178,9 +178,11 @@ class BFTObserverContext:
                 (epoch,height,view,prepared_view,prepared_hash,prepared_value,prepared_qc,committed_hash,committed_value)
                 VALUES(?,?,?,?,?,?,?,?,?)""",
                 (self.members.epoch, height, current["view"], current["prepared_view"],
-                 current["prepared_hash"], current["prepared_value"],
-                 current["prepared_qc"], current["committed_hash"],
-                 current["committed_value"]))
+                 current["prepared_hash"],
+                 rfc8785.dumps(current["prepared_value"]).decode() if current["prepared_value"] is not None else None,
+                 rfc8785.dumps(current["prepared_qc"]).decode() if current["prepared_qc"] is not None else None,
+                 current["committed_hash"],
+                 rfc8785.dumps(current["committed_value"]).decode() if current["committed_value"] is not None else None))
 
 
 class BFTStateMachine:
