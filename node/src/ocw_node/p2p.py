@@ -500,6 +500,8 @@ class P2PNode:
                     self.epoch_store.record_governance_authorization(transition["to_epoch"], governance_bundle)
                 if anchor_certificate["epoch"] == self.consensus_engine.members.epoch:
                     self.certificate_store.import_and_apply(anchor_certificate)
+                    if not getattr(self.consensus_engine, "is_validator", True):
+                        self.consensus_engine.members = self.epoch_store._set_from_transition(transition)
             except (EpochTransitionError, CommitCertificateError, GovernanceError, IndexError) as exc:
                 raise P2PError("epoch transition rejected: " + str(exc)) from exc
             return {"accepted": True, "to_epoch": transition["to_epoch"]}
