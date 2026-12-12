@@ -30,7 +30,9 @@ create or comment on proposals, cast ballots, or activate validator epochs.
 
 The admission gate is enforced at P2P participation entry points and by
 Governance/Census action callbacks. Production deployments MUST construct
-P2PNode with `require_bootstrap=True`; the compatibility default is false.
+P2PNode with `require_bootstrap=True` before exposing its listener. The
+coordinator refuses to admit a node that was not already quarantined at
+construction; the compatibility default is false.
 
 ## 3. Trust anchors and prerequisites
 
