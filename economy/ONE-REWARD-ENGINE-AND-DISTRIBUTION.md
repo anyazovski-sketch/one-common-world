@@ -1,0 +1,61 @@
+# ONE Reward Engine & Reward Reserve Distribution
+
+**Version:** 0.1.0  
+**Status:** Python reference implementation; production governance/identity proof providers and activation remain external requirements.
+
+## 1. Scope and binding reward amounts
+
+The Reward Engine distributes existing ONE held in `REWARD_RESERVE_AVAILABLE`. It does not mint tokens, borrow from the ONE Treasury, or alter the accepted transaction-fee split.
+
+| Trigger | Amount | Recipient rule |
+|---|---:|---|
+| One confirmed vote in one referendum | 1 ONE (100 atomic units) | The ONE ID that cast the confirmed vote; at most once per ONE ID per referendum |
+| One accepted initiative | 100 ONE (10,000 atomic units) | The original author recorded at initiative submission |
+
+Amounts are integer atomic units. Floating-point arithmetic is not used.
+
+## 2. Claim lifecycle
+
+1. The governance integration produces a verifiable proof that the vote is confirmed in the specified referendum, or that the specified initiative was accepted and the beneficiary was its original registered author.
+2. The ONE ID integration produces a proof digest binding the beneficiary ONE ID to the destination wallet.
+3. `ONERewardEngine` builds a deterministic claim ID from reward type, source ID and beneficiary ONE ID. It verifies the supplied proof through the configured `RewardEligibilityPolicy`.
+4. The claim is submitted as `economy.reward.claimed.v1` through the existing P2P Treasury BFT command path.
+5. Every validator must run the same trusted eligibility verifier. BFT validation checks the proof and available Reward Reserve balance before PREPARE/commit.
+6. Only after BFT finality does the Ledger atomically debit `REWARD_RESERVE_AVAILABLE` and credit the beneficiary wallet subaccount.
+7. The immutable journal records the claim, beneficiary, source, proof digests, amount and consensus position.
+
+A failed proof, missing verifier, insufficient Reward Reserve balance, invalid amount, duplicate claim, or missing BFT finality fails closed. No partial wallet credit is possible.
+
+## 3. Duplicate prevention
+
+The unique reward scope is the tuple:
+
+- reward type;
+- referendum ID or initiative ID;
+- beneficiary ONE ID.
+
+A deterministic SHA-256 claim ID and a separate scope fingerprint prevent repeat payment if a caller changes its request ID or resubmits at a later BFT height. The derived claim guard is included in Treasury snapshots and reconstructed from the durable journal during recovery.
+
+For vote rewards, a different referendum creates a different reward scope. A different ONE ID voting in the same referendum has its own independent reward scope.
+
+## 4. Initiative co-authors
+
+The adopted rule identifies the original author and permits co-authors only when they were explicitly registered at submission. The exact division of the 100 ONE among multiple registered authors has not yet been adopted.
+
+Therefore, the reference implementation rejects an initiative claim when the submission-time proof reports registered co-authors, using `INITIATIVE_COAUTHOR_ALLOCATION_POLICY_REQUIRED`. It does not silently pay the full amount to the original author or invent equal/proportional shares. Once the network adopts a deterministic split rule, a versioned implementation and migration can enable those claims.
+
+## 5. Trust boundaries and production requirements
+
+The Python module `node/src/ocw_node/reward_engine.py` provides:
+
+- `RewardEligibilityPolicy`: adapter for an independently trusted verifier;
+- `ONERewardEngine.prepare_vote_reward(...)`;
+- `ONERewardEngine.prepare_initiative_reward(...)`;
+- `ONERewardEngine.submit_claim(...)`;
+- `ONERewardEngine.apply_bft_committed_claim(...)`.
+
+The Treasury Ledger requires `reward_eligibility_validator` to be configured before recovery and before accepting BFT commands. Every validator must use a consistent, independently trusted governance/ONE ID data view. The verifier must check the finality and semantics of the governance proof, the submission-time author/co-author snapshot, and the ONE ID-to-wallet binding; merely checking that a digest is syntactically valid is insufficient.
+
+The reference repository does not yet include a production Governance proof provider, live ONE ID registry, wallet key custody service, independent proof archive, or a production Reward Reserve funding/genesis allocation service. Test fixtures seed the reserve by an internal accounting reclassification only to test payouts; that helper is not a production funding interface.
+
+Reward claims are a separate subsystem from OAAA Treasury allocations. They cannot debit `TREASURY_AVAILABLE` or create autonomous Treasury reservations.
