@@ -71,7 +71,9 @@ def recover_treasury_from_snapshot(
 
     journal_evidence = journal.with_name(journal.name + ".evidence." + recovery_id)
     snapshot_evidence = snapshot_target.with_name(snapshot_target.name + ".evidence." + recovery_id)
-    if journal_evidence.exists() or snapshot_evidence.exists():
+    anchor_target = journal.with_name(journal.name + ".snapshot-anchor")
+    anchor_evidence = anchor_target.with_name(anchor_target.name + ".evidence." + recovery_id)
+    if journal_evidence.exists() or snapshot_evidence.exists() or anchor_evidence.exists():
         raise TreasuryRecoveryError("RECOVERY_EVIDENCE_ALREADY_EXISTS")
 
     # Round-trip through the strict on-disk parser; never trust a peer's object
@@ -163,10 +165,24 @@ def recover_treasury_from_snapshot(
         prefix=snapshot_target.name + ".fast-recovery.", suffix=".staged",
         dir=str(snapshot_target.parent))
     os.close(staged_snapshot_fd)
-    staged_journal, staged_snapshot = Path(staged_journal_name), Path(staged_snapshot_name)
+    staged_anchor_fd, staged_anchor_name = tempfile.mkstemp(
+        prefix=anchor_target.name + ".fast-recovery.", suffix=".staged",
+        dir=str(journal.parent))
+    os.close(staged_anchor_fd)
+    staged_journal, staged_snapshot, staged_anchor = (
+        Path(staged_journal_name), Path(staged_snapshot_name), Path(staged_anchor_name))
+    anchor_manifest = {
+        "format": "ocw.treasury.snapshot-anchor.v1",
+        "ledger_id": ledger_id,
+        "sequence": doc["sequence"],
+        "last_hash": doc["last_hash"],
+        "snapshot_hash": doc["snapshot_hash"],
+    }
     try:
         staged_snapshot.write_bytes(rfc8785.dumps(doc))
         os.chmod(staged_snapshot, 0o600)
+        staged_anchor.write_bytes(rfc8785.dumps(anchor_manifest))
+        os.chmod(staged_anchor, 0o600)
         # The certificate and all bindings were verified above. This internal
         # callback prevents a second, weaker trust path in the ordinary loader.
         rebuilt = TreasuryLedger(
@@ -197,10 +213,16 @@ def recover_treasury_from_snapshot(
         _write_exclusive_copy(journal, journal_evidence)
         if snapshot_target.exists():
             _write_exclusive_copy(snapshot_target, snapshot_evidence)
+        if anchor_target.exists():
+            _write_exclusive_copy(anchor_target, anchor_evidence)
         os.replace(staged_snapshot, snapshot_target)
         _fsync_directory(snapshot_target.parent)
         os.replace(staged_journal, journal)
         _fsync_directory(journal.parent)
+        # Publish the anchor manifest last. If a crash interrupts the multi-file
+        # handoff, the compacted journal cannot be opened without this manifest.
+        os.replace(staged_anchor, anchor_target)
+        _fsync_directory(anchor_target.parent)
 
         reopened = TreasuryLedger(
             ledger_id=ledger_id, storage_path=journal,
@@ -237,7 +259,7 @@ def recover_treasury_from_snapshot(
     except Exception as exc:
         raise TreasuryRecoveryError("SNAPSHOT_FAST_RECOVERY_FAILED") from exc
     finally:
-        for path_to_remove in (staged_journal, staged_snapshot):
+        for path_to_remove in (staged_journal, staged_snapshot, staged_anchor):
             try:
                 path_to_remove.unlink()
             except FileNotFoundError:
