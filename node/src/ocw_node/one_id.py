@@ -172,6 +172,10 @@ def verify_one_id(document: Mapping[str, Any], expected_one_id: str | None = Non
         raise OneIDError("invalid participant type")
     if not isinstance(document.get("revision"), int) or isinstance(document.get("revision"), bool) or document["revision"] < 1:
         raise OneIDError("invalid document revision")
+    if document["revision"] == 1 and "transition" in document:
+        raise OneIDError("genesis ONE ID document must not contain a transition")
+    if document["revision"] > 1 and not isinstance(document.get("transition"), Mapping):
+        raise OneIDError("non-genesis ONE ID document requires a transition proof")
     controller = document.get("controller")
     if not isinstance(controller, Mapping) or controller.get("algorithm") != "Ed25519":
         raise OneIDError("invalid controller key")
