@@ -10,7 +10,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import inspect
-import math
 from collections import Counter, defaultdict
 from typing import Any, Callable, Mapping
 
@@ -217,6 +216,10 @@ class ValidatorIndependenceAssessor:
         organization_groups: dict[str, list[str]] = defaultdict(list)
         custody_groups: dict[str, list[str]] = defaultdict(list)
         infrastructure_groups: dict[str, list[str]] = defaultdict(list)
+        provider_groups: dict[str, list[str]] = defaultdict(list)
+        region_groups: dict[str, list[str]] = defaultdict(list)
+        asn_groups: dict[int, list[str]] = defaultdict(list)
+        network_groups: dict[str, list[str]] = defaultdict(list)
         for validator_id, profile in verified.items():
             control_groups[profile["control_domain"]].append(validator_id)
             organization_groups[profile["organization_domain"]].append(validator_id)
@@ -226,16 +229,26 @@ class ValidatorIndependenceAssessor:
             infra = "|".join((profile["hosting_provider"], profile["hosting_region"],
                               str(profile["network_asn"]), profile["network_domain"]))
             infrastructure_groups[infra].append(validator_id)
+            provider_groups[profile["hosting_provider"]].append(validator_id)
+            region_groups[profile["hosting_region"]].append(validator_id)
+            asn_groups[profile["network_asn"]].append(validator_id)
+            network_groups[profile["network_domain"]].append(validator_id)
 
         unique_control = len(control_groups)
         unique_org = len(organization_groups)
         unique_custody = len(custody_groups)
         unique_infra = len(infrastructure_groups)
-        largest_infra_group = max((len(group) for group in infrastructure_groups.values()), default=0)
+        largest_infra_group = max(
+            (len(group) for groups in (
+                infrastructure_groups, provider_groups, region_groups,
+                asn_groups, network_groups,
+            ) for group in groups.values()), default=0
+        )
         shared_fraction = (largest_infra_group / len(signers)) if signers else 1.0
 
         coordination_score = 0.0
         signal_summary: Counter[str] = Counter()
+        seen_signal_ids: set[str] = set()
         for signal in signals:
             if not isinstance(signal, Mapping) or set(signal) != {
                 "signal_id", "signal_type", "participants", "confidence",
@@ -253,11 +266,15 @@ class ValidatorIndependenceAssessor:
             if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
                 raise ValidatorIndependenceError("invalid coordination confidence")
             _digest(signal["evidence_hash"], "coordination evidence_hash")
-            if not isinstance(signal["signal_id"], str) or not signal["signal_id"]:
-                raise ValidatorIndependenceError("invalid coordination signal ID")
+            if (not isinstance(signal["signal_id"], str) or not signal["signal_id"]
+                    or signal["signal_id"] in seen_signal_ids):
+                raise ValidatorIndependenceError("invalid or duplicate coordination signal ID")
+            seen_signal_ids.add(signal["signal_id"])
             if not isinstance(signal["observer_id"], str) or not signal["observer_id"]:
                 raise ValidatorIndependenceError("invalid coordination observer")
-            if not isinstance(signal["window_start"], int) or not isinstance(signal["window_end"], int) or signal["window_end"] < signal["window_start"]:
+            if (isinstance(signal["window_start"], bool) or not isinstance(signal["window_start"], int)
+                    or isinstance(signal["window_end"], bool) or not isinstance(signal["window_end"], int)
+                    or signal["window_end"] < signal["window_start"]):
                 raise ValidatorIndependenceError("invalid coordination time window")
             evidence_ok = await self._call(self.verify_coordination_evidence, signal)
             if evidence_ok is not True:
