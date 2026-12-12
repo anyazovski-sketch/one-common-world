@@ -877,3 +877,27 @@ These are integration primitives, not an HSM, off-site backup service, or
 rollback-resistant anchor. The audit is an admission-time check, not continuous
 monitoring. See
 `../economy/ONE-TREASURY-PRODUCTION-READINESS-SECURITY.md`.
+
+
+### Continuous Treasury integrity monitoring
+
+When a node is configured with a Treasury Ledger and an external
+`treasury_replica_attestation_provider`, P2P automatically creates a
+`TreasuryIntegrityMonitor` and starts it with the node server. The default
+interval is 30 seconds and can be changed with `treasury_integrity_interval`.
+The monitor checks the local append-only hash chain and collects fresh
+nonce-bound signed attestations from the active validator set at the latest
+locally finalized BFT height. It requires a consistent validator quorum and an
+exact local match for Ledger sequence, last event hash and exported-state hash.
+
+The monitor starts in `unverified` state. Until its first successful audit,
+and immediately after any failed audit, Treasury proposal, event submission,
+and Treasury checkpoint operations are blocked. A subsequent successful audit
+restores Treasury-operation eligibility. General P2P, reads, identity and
+other non-Treasury functions remain available. No history or balances are
+repaired automatically. This is periodic monitoring, not instantaneous
+detection; the detection window is bounded by the configured interval plus
+network/audit timeout. Production deployments must configure validator peer
+addresses, pinned identities and external signing providers. Nodes without
+the provider do not enable continuous monitoring and must not be treated as
+production-ready Treasury participants.
