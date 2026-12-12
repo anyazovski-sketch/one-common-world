@@ -30,6 +30,9 @@ class FakeRules:
         self.active_revision = 1
         self.active_hash = "a" * 64
 
+    def history(self):
+        return [{"revision": 1, "ruleset_hash": self.active_hash}]
+
     def require_bootstrap_verified(self):
         assert self.bootstrap_verified
 
