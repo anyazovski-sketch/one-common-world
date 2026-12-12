@@ -115,3 +115,27 @@ an alternate consensus algorithm.
 - Independent adversarial multi-process and partition testing is required.
 
 This is not a production security certification.
+
+
+## 8. Bootstrap and P2P integration gate
+
+`UnifiedNodeBootstrap` requires a configured verifier and invokes it after
+all imported state and BFT finality checks, immediately before admission.
+The local evidence callback is responsible for comparing every attested
+commitment to the actual imported local stores. Missing verifier, verifier
+exception, malformed result, wrong epoch/height or insufficient distinct
+signers is a hard failure and leaves the node quarantined. Network Recovery
+uses this same bootstrap, so replacement nodes inherit the gate.
+
+P2P implementations may expose `state.attestation.get` using an
+application-supplied `state_attestation_provider(epoch, height)`. The provider
+must create its signed attestation from locally verified state. The outer P2P
+envelope authenticates the peer transport; the inner attestation authenticates
+the validator's state claim. Providers MUST NOT echo requester-supplied
+commitments. A deployment's `MultiSourceStateVerifier.fetch_attestation`
+callback should request this endpoint from each independently pinned source.
+
+The reference gate is mandatory, but deployments still need to wire a provider
+and verifier with a local evidence callback that computes all six commitments.
+No default provider is generated because the exact canonical state projection
+must be explicitly defined and audited for each persistent subsystem.
