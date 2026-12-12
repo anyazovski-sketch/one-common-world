@@ -353,6 +353,8 @@ class StateCheckpointManager:
             raise CheckpointError("checkpoint's final commit certificate is unavailable")
         package = {"certificate": dict(certificate), "snapshot": snapshot,
                    "last_commit_certificate": last[0]}
+        if len(rfc8785.dumps(package)) > MAX_CHECKPOINT_PACKAGE_BYTES:
+            raise CheckpointError("snapshot exceeds the current P2P package limit; chunked transfer is not yet implemented")
         with self._connect() as db:
             encoded = rfc8785.dumps(dict(certificate))
             row = db.execute("SELECT state_root FROM checkpoint_certificates WHERE epoch=? AND height=?",
@@ -376,6 +378,8 @@ class StateCheckpointManager:
             "certificate", "snapshot", "last_commit_certificate"
         }:
             raise CheckpointError("malformed checkpoint package")
+        if len(rfc8785.dumps(dict(package))) > MAX_CHECKPOINT_PACKAGE_BYTES:
+            raise CheckpointError("checkpoint package exceeds the current transfer limit")
         certificate, snapshot, last = package["certificate"], package["snapshot"], package["last_commit_certificate"]
         self.verify_certificate(certificate)
         if not isinstance(snapshot, Mapping) or set(snapshot) != {
@@ -396,6 +400,10 @@ class StateCheckpointManager:
         self.certificate_store.verify(last)
         if last["height"] != certificate["height"] or last["epoch"] != certificate["epoch"]:
             raise CheckpointError("last commit certificate does not anchor this checkpoint")
+        ledger_row = next((row for row in snapshot["tables"]["consensus_applied"]
+                           if row[0] == certificate["epoch"] and row[1] == certificate["height"]), None)
+        if ledger_row is None or ledger_row[2] != last["value_hash"]:
+            raise CheckpointError("snapshot consensus ledger does not match final commit certificate")
         with self.registry._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             occupied = sum(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in TABLES)
