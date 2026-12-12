@@ -175,6 +175,9 @@ def audit_replica_attestations(attestations: list[Mapping[str, Any]],
     seen: set[str] = set()
     for item in attestations:
         validator_id = item.get("validator_id") if isinstance(item, Mapping) else "<malformed>"
+        if not isinstance(validator_id, str) or not validator_id:
+            rejected.append({"validator_id": "<malformed>", "reason": "REPLICA_VALIDATOR_ID_INVALID"})
+            continue
         if validator_id in seen:
             rejected.append({"validator_id": str(validator_id), "reason": "DUPLICATE_VALIDATOR_ATTESTATION"})
             continue
@@ -298,6 +301,14 @@ def verify_journal_backup(manifest: Mapping[str, Any],
         raise TreasurySecurityError("BACKUP_MANIFEST_SCHEMA_INVALID")
     if manifest["format"] != "ocw.treasury.backup-manifest.v1":
         raise TreasurySecurityError("BACKUP_MANIFEST_VERSION_INVALID")
+    _nonnegative_int(manifest["epoch"], "BACKUP_EPOCH_INVALID")
+    _nonnegative_int(manifest["sequence"], "BACKUP_SEQUENCE_INVALID")
+    _nonnegative_int(manifest["size_bytes"], "BACKUP_SIZE_INVALID")
+    if not all(isinstance(manifest[field], str) and manifest[field] for field in ("ledger_id", "signer_id")):
+        raise TreasurySecurityError("BACKUP_IDENTITY_INVALID")
+    if (not isinstance(manifest["last_hash"], str) or len(manifest["last_hash"]) != 71
+            or not manifest["last_hash"].startswith("sha256:")):
+        raise TreasurySecurityError("BACKUP_LAST_HASH_INVALID")
     signer = trusted_signers.get(manifest["signer_id"])
     if signer is None:
         raise TreasurySecurityError("BACKUP_SIGNER_UNTRUSTED")
