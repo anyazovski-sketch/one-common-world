@@ -65,7 +65,7 @@ def test_lifecycle_uses_deterministic_deadlines_and_advances_full_cycle(tmp_path
         governance, lambda proposal: {
             "discussion_duration_seconds": 5,
             "electorate_snapshot": ["oneid-a"],
-        })
+        }, lambda proposal, policy: True)
     scheduler.bind(FakeNode(governance))
 
     assert asyncio.run(scheduler.run_once(now=104)) == 0
@@ -85,7 +85,7 @@ def test_lifecycle_uses_deterministic_deadlines_and_advances_full_cycle(tmp_path
 
 def test_missing_discussion_duration_fails_closed_without_transition(tmp_path):
     governance = FakeGovernance(tmp_path)
-    scheduler = GovernanceLifecycleScheduler(governance, lambda proposal: {})
+    scheduler = GovernanceLifecycleScheduler(governance, lambda proposal: {}, lambda proposal, policy: True)
     scheduler.bind(FakeNode(governance))
 
     assert asyncio.run(scheduler.run_once(now=1000)) == 0
@@ -98,7 +98,7 @@ def test_scheduler_requires_bft_and_rules_engine_binding(tmp_path):
     governance = FakeGovernance(tmp_path)
     scheduler = GovernanceLifecycleScheduler(governance, lambda proposal: {
         "discussion_duration_seconds": 5,
-    })
+    }, lambda proposal, policy: True)
     node = FakeNode(governance)
     node.rules_engine = None
     try:
