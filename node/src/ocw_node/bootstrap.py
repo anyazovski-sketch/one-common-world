@@ -16,6 +16,8 @@ from .bft import BFTObserverContext
 from .commit_sync import verify_commit_certificate_for_members
 from .epoch_transition import validator_set_hash
 from .state_checkpoint import _validate_snapshot_contents, export_snapshot
+from .treasury_security import TreasurySecurityError, audit_replica_attestations
+from .p2p import node_id_for_key
 
 
 BOOTSTRAP_PROTOCOL = "ocw-unified-node-bootstrap"
@@ -30,6 +32,7 @@ STAGES = (
     "governance",
     "finality",
     "multi_source_verification",
+    "treasury_replica_audit",
     "admitted",
 )
 
@@ -58,6 +61,9 @@ class BootstrapReport:
     multi_source_validator_ids: list[str] = field(default_factory=list)
     multi_source_state_commitment: str | None = None
     validator_independence: dict[str, Any] | None = None
+    treasury_audit_status: str | None = None
+    treasury_audit_validators: list[str] = field(default_factory=list)
+    treasury_state_commitment: dict[str, Any] | None = None
 
 
 class UnifiedNodeBootstrap:
@@ -93,6 +99,7 @@ class UnifiedNodeBootstrap:
         governance_page_size: int = 50,
         certificate_batch_size: int = 100,
         multi_source_verifier=None,
+        treasury_audit_timeout: float = 10.0,
     ):
         self.node = node
         self.peer_id = peer_id
@@ -107,6 +114,7 @@ class UnifiedNodeBootstrap:
         self.governance_page_size = governance_page_size
         self.certificate_batch_size = certificate_batch_size
         self.multi_source_verifier = multi_source_verifier
+        self.treasury_audit_timeout = treasury_audit_timeout
         self.report = BootstrapReport(
             BOOTSTRAP_PROTOCOL, BOOTSTRAP_VERSION, "quarantined",
             checkpoint_epoch=checkpoint_epoch, checkpoint_height=checkpoint_height,
@@ -163,6 +171,12 @@ class UnifiedNodeBootstrap:
             raise BootstrapError("a configured MultiSourceStateVerifier is mandatory for bootstrap admission")
         if self.engine_factory is not None and not callable(self.engine_factory):
             raise BootstrapError("engine_factory must be callable when supplied")
+        if (isinstance(self.treasury_audit_timeout, bool)
+                or not isinstance(self.treasury_audit_timeout, (int, float))
+                or self.treasury_audit_timeout <= 0):
+            raise BootstrapError("Treasury audit timeout must be positive")
+        if node.treasury_ledger is None:
+            raise BootstrapError("Treasury Ledger is mandatory for Unified Node Bootstrap")
         if not 1 <= self.governance_page_size <= 100 or not 1 <= self.certificate_batch_size <= 100:
             raise BootstrapError("invalid bootstrap page/batch size")
 
@@ -271,7 +285,74 @@ class UnifiedNodeBootstrap:
             finalized_count += 1
         return finalized_count
 
+    async def _audit_treasury_replicas(self, members) -> dict[str, Any]:
+        node = self.node
+        ledger = node.treasury_ledger
+        nonce = __import__("secrets").token_urlsafe(32)
+        attestations: list[dict[str, Any]] = []
+        unavailable: list[str] = []
+        local_validator_id = getattr(node.consensus_engine, "validator_id", None)
+        if local_validator_id is None:
+            local_validator_id = next((vid for vid, key in members.validators.items()
+                                       if node_id_for_key(key) == node.node_id), None)
+        local_provider = getattr(node, "treasury_replica_attestation_provider", None)
+
+        for validator_id, public_key in members.validators.items():
+            if validator_id == local_validator_id and callable(local_provider):
+                try:
+                    item = local_provider(members.epoch, self.checkpoint_height, nonce)
+                    if hasattr(item, "__await__"):
+                        item = await item
+                    if isinstance(item, Mapping):
+                        attestations.append(dict(item))
+                except Exception:
+                    unavailable.append(validator_id)
+                continue
+            peer_id = node_id_for_key(public_key)
+            address = node.consensus_peers.get(validator_id)
+            if not isinstance(address, (tuple, list)) or len(address) != 2 or peer_id not in node.trusted_peers:
+                unavailable.append(validator_id)
+                continue
+            try:
+                response = await node.request(
+                    peer_id, address[0], address[1], "treasury.replica.attestation.get",
+                    {"epoch": members.epoch, "height": self.checkpoint_height, "nonce": nonce},
+                    timeout=self.treasury_audit_timeout,
+                )
+                item = response.get("attestation")
+                if not isinstance(item, Mapping) or item.get("validator_id") != validator_id:
+                    unavailable.append(validator_id)
+                    continue
+                attestations.append(dict(item))
+            except Exception:
+                unavailable.append(validator_id)
+
+        try:
+            report = audit_replica_attestations(
+                attestations, members, nonce, self.checkpoint_height, ledger.ledger_id,
+            )
+        except TreasurySecurityError as exc:
+            raise BootstrapError("Treasury replica audit failed: " + str(exc)) from exc
+        if report.get("accepted") is not True or report.get("status") != "quorum_consistent":
+            raise BootstrapError(
+                "Treasury replica audit rejected: " + str(report.get("status"))
+                + "; quorum=" + str(report.get("quorum_required"))
+                + "; valid=" + str(len(report.get("matching_validators", [])))
+            )
+        local_state_hash = "sha256:" + hashlib.sha256(
+            rfc8785.dumps(ledger.export_snapshot_state())).hexdigest()
+        commitment = report.get("state_commitment")
+        if (not isinstance(commitment, Mapping)
+                or commitment.get("sequence") != ledger._sequence_base + len(ledger.journal)
+                or commitment.get("last_hash") != ledger.last_hash
+                or commitment.get("state_hash") != local_state_hash):
+            raise BootstrapError("local Treasury Ledger differs from the independently attested validator quorum")
+        report["local_state_hash"] = local_state_hash
+        report["unavailable_validators"] = sorted(unavailable)
+        return report
+
     async def run(self) -> BootstrapReport:
+
         node = self.node
         pre_quarantined = (getattr(node, "bootstrap_required", False) is True
                            and getattr(node, "bootstrap_ready", True) is False)
@@ -430,6 +511,13 @@ class UnifiedNodeBootstrap:
             self.report.multi_source_state_commitment = verification.get("state_commitment")
             self.report.validator_independence = dict(verification["independence"])
             self._complete("multi_source_verification")
+
+            self._stage("treasury_replica_audit")
+            treasury_audit = await self._audit_treasury_replicas(members)
+            self.report.treasury_audit_status = treasury_audit["status"]
+            self.report.treasury_audit_validators = treasury_audit["matching_validators"]
+            self.report.treasury_state_commitment = treasury_audit["state_commitment"]
+            self._complete("treasury_replica_audit")
 
             self._stage("admitted")
             # Re-resolve every validator epoch with constitutional authorizations enabled.
