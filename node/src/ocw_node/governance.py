@@ -86,6 +86,7 @@ class GovernanceStore:
         if not isinstance(allow_legacy_rules, bool):
             raise GovernanceError("allow_legacy_rules must be boolean")
         self.allow_legacy_rules = allow_legacy_rules
+        self.admission_gate = None
         if self.census_manager is not None and self.rules_engine is None and not self.allow_legacy_rules:
             raise GovernanceError("a Constitutional Rules Engine is mandatory when Census is configured")
         if self.rules_engine is not None and (
@@ -165,6 +166,10 @@ class GovernanceStore:
         except (InvalidSignature, ValueError, TypeError) as exc:
             raise GovernanceError("invalid governance action signature") from exc
         return True
+
+    def _require_admission(self) -> None:
+        if self.admission_gate is not None:
+            self.admission_gate()
 
     def create_proposal(self, one_id: str, private_key: Ed25519PrivateKey, kind: str,
                         title: str, rationale: str, payload: Mapping[str, Any],
@@ -246,6 +251,7 @@ class GovernanceStore:
                      census_certificate: Mapping[str, Any] | None = None,
                      checkpoint_certificate: Mapping[str, Any] | None = None) -> bool:
         """Freeze an electorate. With CIC configured, only a quorum-certified census is accepted."""
+        self._require_admission()
         if self.rules_engine is not None:
             self.rules_engine.require_bootstrap_verified()
         started = int(time.time()) if now is None else now
@@ -316,6 +322,7 @@ class GovernanceStore:
 
     def cast_vote(self, proposal_id: str, one_id: str, private_key: Ed25519PrivateKey,
                   choice: str, now: int | None = None) -> dict[str, Any]:
+        self._require_admission()
         if self.rules_engine is not None:
             self.rules_engine.require_bootstrap_verified()
         if choice not in {"yes", "no", "abstain"}:
@@ -374,6 +381,7 @@ class GovernanceStore:
         return ballot
 
     def close_voting(self, proposal_id: str, now: int | None = None) -> dict[str, Any]:
+        self._require_admission()
         if self.rules_engine is not None:
             self.rules_engine.require_bootstrap_verified()
         closed = int(time.time()) if now is None else now
@@ -487,7 +495,9 @@ class GovernanceStore:
             raise GovernanceError("governance proposal is not a validator-set change")
         payload = proposal["payload"]
         if self.rules_engine is not None:
-            validator_rules = self.rules_engine.active()["rules"]["validators"]
+            rules_hash = self.rules_engine.hash_at(
+                transition["from_epoch"], max(0, transition["activation_height"] - 1))
+            validator_rules = self.rules_engine.get_by_hash(rules_hash)["rules"]["validators"]
             if len(payload["new_validators"]) < validator_rules["minimum_count"]:
                 raise GovernanceError("validator set is below the active constitutional minimum")
             if transition.get("to_epoch") != transition.get("from_epoch") + validator_rules["epoch_step"]:
