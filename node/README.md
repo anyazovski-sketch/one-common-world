@@ -849,3 +849,20 @@ in-process reference tests, not physical network or production chaos tests.
 The separate certificate archive and Treasury journal are not one atomic
 cross-database transaction. See
 `../economy/ONE-TREASURY-FAULT-INJECTION-RECOVERY.md` for scope and limits.
+
+
+## ONE Treasury Production Readiness & Security Layer
+
+`src/ocw_node/treasury_security.py` provides reference primitives for:
+- external Ed25519 signing callbacks, with local verification of returned signatures;
+- nonce-bound replica attestations covering the full exported Treasury state;
+- quorum audit against the pinned validator set, failing closed on any valid
+  divergent state;
+- no-overwrite, fsync-backed journal backup copies and signed manifests;
+- backup verification against a trusted signer and a mandatory external
+  rollback-anchor callback.
+
+These are integration primitives, not an HSM, off-site backup service, or
+rollback-resistant anchor. They are not yet scheduled or wired into P2P
+bootstrap. See
+`../economy/ONE-TREASURY-PRODUCTION-READINESS-SECURITY.md`.
