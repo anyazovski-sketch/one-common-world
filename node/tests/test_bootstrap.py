@@ -61,6 +61,9 @@ class FakeGovernance:
     def verify_governed_validator_transition(self, bundle, transition):
         return True
 
+    def state_hash(self):
+        return hashlib.sha256(b"OCW-GOVERNANCE-STATE-V1\\n").hexdigest()
+
 
 class FakeCertificateStore:
     def next_missing_height(self):
