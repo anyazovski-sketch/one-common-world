@@ -170,6 +170,12 @@ class BFTObserverContext:
                 "committed_hash": row[5],
                 "committed_value": json.loads(row[6]) if row[6] else None}
 
+    def leader(self, view: int) -> str:
+        names = sorted(self.members.validators)
+        if isinstance(view, bool) or not isinstance(view, int) or view < 0:
+            raise BFTError("view must be a non-negative integer")
+        return names[view % len(names)]
+
     def _save_state(self, height: int, **fields: Any) -> None:
         current = self._state(height)
         current.update(fields)
