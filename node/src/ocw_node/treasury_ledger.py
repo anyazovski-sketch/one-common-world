@@ -20,11 +20,23 @@ ACCOUNTS = {
     "TREASURY_DISBURSEMENT_CLEARING":"DEBIT", "TREASURY_REFUND_CLEARING":"DEBIT",
     "TREASURY_FEE_CLEARING":"DEBIT", "TREASURY_OPENING_EQUITY":"CREDIT",
     "TREASURY_FEE_INCOME":"CREDIT", "TREASURY_SETTLEMENT_OUTFLOW":"DEBIT",
+    "REWARD_RESERVE_AVAILABLE":"DEBIT",
     "TREASURY_RECOVERY_INCOME":"CREDIT", "TREASURY_CORRECTION_EQUITY":"CREDIT",
 }
 ASSETS = {"TREASURY_AVAILABLE","TREASURY_RESERVED","TREASURY_DISBURSEMENT_CLEARING",
-          "TREASURY_REFUND_CLEARING","TREASURY_FEE_CLEARING"}
+          "TREASURY_REFUND_CLEARING","TREASURY_FEE_CLEARING","REWARD_RESERVE_AVAILABLE"}
 AMOUNT = re.compile(r"^(0|[1-9][0-9]*)$")
+WALLET_ACCOUNT = re.compile(r"^WALLET:[0-9a-f]{64}$")
+
+def account_normal_side(account: str) -> str:
+    if account in ACCOUNTS: return ACCOUNTS[account]
+    if isinstance(account, str) and WALLET_ACCOUNT.fullmatch(account): return "DEBIT"
+    raise LedgerError("ACCOUNT_NOT_FOUND")
+
+def wallet_account_id(wallet_id: str) -> str:
+    if not isinstance(wallet_id, str) or not wallet_id or len(wallet_id) > 256:
+        raise LedgerError("WALLET_ID_INVALID")
+    return "WALLET:" + sha256(wallet_id.encode("utf-8")).hexdigest()
 
 def parse_atomic(value: str, positive: bool = False) -> int:
     if not isinstance(value, str) or not AMOUNT.fullmatch(value):
@@ -73,8 +85,9 @@ def _synchronized(method):
 
 class TreasuryLedger:
     """Append-only double-entry ledger with atomic reservations and replay guards."""
-    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None, snapshot_path: str | Path | None = None, snapshot_verifier=None):
+    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None, snapshot_path: str | Path | None = None, snapshot_verifier=None, wallet_transfer_validator=None):
         self.ledger_id = ledger_id
+        self.wallet_transfer_validator = wallet_transfer_validator
         self._lock = threading.RLock()
         self._balances = {k: 0 for k in ACCOUNTS}
         self._journal: list[JournalEntry] = []
@@ -104,8 +117,8 @@ class TreasuryLedger:
     @property
     def reserved_atomic(self): return self._balances["TREASURY_RESERVED"]
     def balance(self, account):
-        if account not in ACCOUNTS: raise LedgerError("ACCOUNT_NOT_FOUND")
-        return self._balances[account]
+        account_normal_side(account)
+        return self._balances.get(account, 0)
     def balances(self): return dict(self._balances)
 
     def _commit(self, event_id, event_type, source, idempotency_key, payload, postings):
@@ -138,17 +151,19 @@ class TreasuryLedger:
         if not event_type.endswith(".v1") or (len(postings) < 2 and not metadata_only):
             raise LedgerError("SCHEMA_INVALID")
         debit = credit = 0
-        delta = {k:0 for k in ACCOUNTS}
+        delta = {k:0 for k in self._balances}
         for p in postings:
-            if p.account not in ACCOUNTS: raise LedgerError("ACCOUNT_NOT_FOUND")
+            normal_side = account_normal_side(p.account)
+            if p.account not in delta: delta[p.account] = 0
             if p.side not in ("DEBIT","CREDIT"): raise LedgerError("SCHEMA_INVALID")
             n = parse_atomic(p.amount_atomic, True)
             if p.side == "DEBIT": debit += n
             else: credit += n
-            delta[p.account] += n if p.side == ACCOUNTS[p.account] else -n
+            delta[p.account] += n if p.side == normal_side else -n
         if debit != credit: raise LedgerError("JOURNAL_UNBALANCED")
-        projected = {k:self._balances[k]+delta[k] for k in ACCOUNTS}
-        if any(projected[k] < 0 for k in ASSETS):
+        projected = dict(self._balances)
+        for account, change in delta.items(): projected[account] = projected.get(account, 0) + change
+        if any(projected[k] < 0 for k in ASSETS) or any(v < 0 for k, v in projected.items() if WALLET_ACCOUNT.fullmatch(k)):
             raise LedgerError("INSUFFICIENT_AVAILABLE_BALANCE")
         if any(v < 0 for v in projected.values()): raise LedgerError("STATE_CONFLICT")
         body = {"ledger_id":self.ledger_id,"sequence":self._sequence_base+len(self._journal)+1,
@@ -415,6 +430,72 @@ class TreasuryLedger:
             self._payments[payment_id] = expected
 
     @_synchronized
+    def _settle_wallet_transfer(self, payload, event_id, idempotency_key):
+        required = {"transaction_id", "sender_wallet", "recipient_wallet",
+                    "sender_one_id", "recipient_one_id", "amount_atomic",
+                    "fixed_fee_atomic", "percentage_fee_atomic", "total_fee_atomic",
+                    "treasury_share_atomic", "reward_reserve_share_atomic",
+                    "nonce", "fee_parameter_version", "authorization_signature"}
+        if not isinstance(payload, dict) or set(payload) != required:
+            raise LedgerError("WALLET_TRANSFER_SCHEMA_INVALID")
+        if not all(isinstance(payload[k], str) and payload[k] for k in
+                   ("transaction_id", "sender_wallet", "recipient_wallet",
+                    "sender_one_id", "recipient_one_id", "fee_parameter_version",
+                    "authorization_signature")):
+            raise LedgerError("WALLET_TRANSFER_IDENTITY_INVALID")
+        if payload["sender_wallet"] == payload["recipient_wallet"]:
+            raise LedgerError("WALLET_TRANSFER_SELF_NOT_ALLOWED")
+        if isinstance(payload["nonce"], bool) or not isinstance(payload["nonce"], int) or payload["nonce"] < 1:
+            raise LedgerError("WALLET_NONCE_INVALID")
+        amount = parse_atomic(payload["amount_atomic"], True)
+        fixed_fee = parse_atomic(payload["fixed_fee_atomic"], True)
+        percentage_fee = parse_atomic(payload["percentage_fee_atomic"])
+        total_fee = parse_atomic(payload["total_fee_atomic"], True)
+        treasury_share = parse_atomic(payload["treasury_share_atomic"])
+        reward_share = parse_atomic(payload["reward_reserve_share_atomic"])
+        expected_percentage = (amount * 50 + 9999) // 10000
+        expected_total = 1 + expected_percentage
+        expected_reward = expected_total // 2
+        expected_treasury = expected_total - expected_reward
+        if (fixed_fee != 1 or percentage_fee != expected_percentage
+                or total_fee != expected_total or reward_share != expected_reward
+                or treasury_share != expected_treasury
+                or treasury_share + reward_share != total_fee
+                or payload["fee_parameter_version"] != "ONE-FEE-0.1.2"):
+            raise LedgerError("WALLET_FEE_PARAMETERS_INVALID")
+        if event_id != "wallet-transfer:" + payload["transaction_id"] or idempotency_key != payload["transaction_id"]:
+            raise LedgerError("WALLET_TRANSFER_EVENT_BINDING_INVALID")
+        # Exact retries are left to the journal's idempotency fingerprint.
+        if event_id not in self._event_ids:
+            prior_nonces = [
+                entry.payload["nonce"] for entry in self._journal
+                if entry.event_type == "economy.wallet.transfer.settled.v1"
+                and entry.payload.get("sender_wallet") == payload["sender_wallet"]
+            ]
+            if prior_nonces and payload["nonce"] <= max(prior_nonces):
+                raise LedgerError("WALLET_NONCE_REPLAY")
+            if self.wallet_transfer_validator is None:
+                raise LedgerError("WALLET_AUTHORIZATION_VERIFIER_REQUIRED")
+            try:
+                accepted = self.wallet_transfer_validator(dict(payload))
+            except Exception as exc:
+                raise LedgerError("WALLET_SIGNATURE_INVALID") from exc
+            if accepted is not True:
+                raise LedgerError("WALLET_SIGNATURE_INVALID")
+        sender_account = wallet_account_id(payload["sender_wallet"])
+        recipient_account = wallet_account_id(payload["recipient_wallet"])
+        postings = [
+            Posting(sender_account, "CREDIT", str(amount + total_fee)),
+            Posting(recipient_account, "DEBIT", payload["amount_atomic"]),
+            Posting("TREASURY_AVAILABLE", "DEBIT", payload["treasury_share_atomic"]),
+        ]
+        if reward_share:
+            postings.append(Posting("REWARD_RESERVE_AVAILABLE", "DEBIT",
+                                    payload["reward_reserve_share_atomic"]))
+        return self._commit(event_id, "economy.wallet.transfer.settled.v1", "wallet",
+                            idempotency_key, payload, postings)
+
+    @_synchronized
     def fund_genesis(self, amount_atomic, event_id, idempotency_key="genesis:opening"):
         parse_atomic(amount_atomic, True)
         if self._sequence_base + len(self._journal) > 0 and ("genesis", idempotency_key) not in self._idempotency:
@@ -534,7 +615,7 @@ class TreasuryLedger:
     @_synchronized
     def validate_consensus_command(self, epoch, height, value, digest):
         event = self._consensus_event(epoch, height, value, digest)
-        shadow = TreasuryLedger(self.ledger_id)
+        shadow = TreasuryLedger(self.ledger_id, wallet_transfer_validator=self.wallet_transfer_validator)
         shadow._balances = dict(self._balances)
         shadow._journal = list(self._journal)
         shadow._idempotency = dict(self._idempotency)
@@ -605,6 +686,8 @@ class TreasuryLedger:
             return self.authorize_payment(**p,event_id=eid,idempotency_key=key)
         if kind == "treasury.payment.settled.v1":
             return self.settle_payment(**p,event_id=eid,idempotency_key=key)
+        if kind == "economy.wallet.transfer.settled.v1":
+            return self._settle_wallet_transfer(p, eid, key)
         raise LedgerError("SCHEMA_VERSION_UNSUPPORTED")
 
     def verify_hash_chain(self):
