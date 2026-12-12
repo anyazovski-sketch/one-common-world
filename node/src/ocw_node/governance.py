@@ -174,6 +174,7 @@ class GovernanceStore:
     def create_proposal(self, one_id: str, private_key: Ed25519PrivateKey, kind: str,
                         title: str, rationale: str, payload: Mapping[str, Any],
                         now: int | None = None) -> dict[str, Any]:
+        self._require_admission()
         if kind not in PROPOSAL_KINDS or not isinstance(title, str) or not title.strip() or len(title) > 200:
             raise GovernanceError("invalid proposal kind or title")
         if not isinstance(rationale, str) or not rationale.strip() or len(rationale) > 20000:
@@ -227,6 +228,7 @@ class GovernanceStore:
 
     def add_comment(self, proposal_id: str, one_id: str, private_key: Ed25519PrivateKey,
                     text: str, now: int | None = None) -> dict[str, Any]:
+        self._require_admission()
         if not isinstance(text, str) or not text.strip() or len(text) > 10000:
             raise GovernanceError("comment must contain 1..10000 characters")
         with self._connect() as db:
