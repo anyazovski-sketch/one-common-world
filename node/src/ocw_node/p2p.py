@@ -159,12 +159,16 @@ class P2PNode:
                  epoch_store=None, governance_store: GovernanceStore | None = None,
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
-                 independence_evidence_provider=None, treasury_ledger=None):
+                 independence_evidence_provider=None, treasury_ledger=None,
+                 treasury_snapshot_anchor_verifier=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
         self.registry = registry
         self.treasury_ledger = treasury_ledger
+        if treasury_snapshot_anchor_verifier is not None and not callable(treasury_snapshot_anchor_verifier):
+            raise P2PError("treasury_snapshot_anchor_verifier must be callable")
+        self.treasury_snapshot_anchor_verifier = treasury_snapshot_anchor_verifier
         if treasury_ledger is not None and not all(callable(getattr(treasury_ledger, name, None))
                 for name in ("validate_consensus_command", "apply_consensus_command")):
             raise P2PError("treasury_ledger does not implement the consensus Ledger interface")
@@ -905,7 +909,16 @@ class P2PNode:
             verify_commit_certificate_for_members(certificate, members)
         except Exception:
             return False
-        return True
+        # A valid old quorum certificate is not proof that it is the newest checkpoint.
+        # Require an external monotonic anchor (e.g. a separately pinned quorum checkpoint).
+        if self.treasury_snapshot_anchor_verifier is None:
+            return False
+        try:
+            return self.treasury_snapshot_anchor_verifier(
+                value["ledger_id"], epoch, certificate["height"], snapshot_hash
+            ) is True
+        except Exception:
+            return False
 
     async def fetch_finalized_decision_from_peer(self, peer_id: str, host: str, port: int,
                                                   proposal_id: str) -> dict[str, Any]:
