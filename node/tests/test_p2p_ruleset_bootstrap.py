@@ -33,6 +33,8 @@ def _governance(tmp_path, name, registry, rules):
 def test_ruleset_bootstrap_requires_active_validator_quorum_and_pinned_identity_keys(tmp_path):
     async def scenario():
         keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+        joining_key, _ = generate_keypair()
+        joining_id = node_id_for_key(joining_key.public_key())
         members = ValidatorSet(7, {name: key.public_key() for name, key in keys.items()}, 1)
         addresses = {}
         nodes = {}
@@ -43,8 +45,9 @@ def test_ruleset_bootstrap_requires_active_validator_quorum_and_pinned_identity_
             governance = _governance(tmp_path, name, registry, rules)
             epoch_store = EpochTransitionStore(tmp_path / f"{name}-epochs.sqlite", members)
             engine = BFTStateMachine(name, key, members, tmp_path / f"{name}-bft.sqlite")
+            trusted_inbound = {joining_id: joining_key.public_key()}
             node = P2PNode(
-                key, {}, registry, tmp_path / f"{name}-p2p.sqlite",
+                key, trusted_inbound, registry, tmp_path / f"{name}-p2p.sqlite",
                 consensus_engine=engine, epoch_store=epoch_store,
                 governance_store=governance, rules_engine=rules,
             )
@@ -55,7 +58,6 @@ def test_ruleset_bootstrap_requires_active_validator_quorum_and_pinned_identity_
             host, port = await node.start("127.0.0.1", 0)
             addresses[name] = (host, port)
 
-        joining_key, _ = generate_keypair()
         joining_registry = SQLiteRegistry(tmp_path / "joining-registry.sqlite")
         joining_rules = ConstitutionalRulesEngine(
             tmp_path / "joining-rules.sqlite", default_ruleset(), lambda bundle: True)
