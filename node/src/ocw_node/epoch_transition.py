@@ -299,12 +299,20 @@ class EpochTransitionStore:
         chain = self._load_chain()
         return self.genesis_set if not chain else self._set_from_transition(chain[-1]["transition"])
 
-    def record_commit_anchor(self, to_epoch: int, certificate: Mapping[str, Any]) -> bool:
+    def record_commit_anchor(self, to_epoch: int, certificate: Mapping[str, Any],
+                             members: ValidatorSet) -> bool:
         chain = self._load_chain()
         index = to_epoch - self.genesis_set.epoch - 1
         if isinstance(to_epoch, bool) or not isinstance(to_epoch, int) or index < 0 or index >= len(chain):
             raise EpochTransitionError("unknown target epoch for commit anchor")
         transition = chain[index]["transition"]
+        from .commit_sync import verify_commit_certificate_for_members
+        if members.epoch != transition["from_epoch"]:
+            raise EpochTransitionError("commit anchor validator set does not match transition source epoch")
+        try:
+            verify_commit_certificate_for_members(certificate, members)
+        except Exception as exc:
+            raise EpochTransitionError("invalid BFT commit anchor: " + str(exc)) from exc
         if (certificate.get("epoch") != transition["from_epoch"]
                 or certificate.get("height") != transition["activation_height"] - 1
                 or certificate.get("value") != {
