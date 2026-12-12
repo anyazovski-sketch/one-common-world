@@ -151,6 +151,14 @@ def test_common_controller_domain_cannot_be_counted_as_independent_quorum():
         software_build_hash=hashlib.sha256(b"build-1").hexdigest(),
         evidence_refs=["credential://operator/1", "infra://host/1"],
     )
+    profiles["v2"] = create_independence_profile(
+        pairs[2][0], validator_id="v2", epoch=0,
+        control_domain="controller-0", organization_domain="org-2",
+        key_custody_domain="custody-2", hosting_provider="provider-2",
+        hosting_region="region-2", network_asn=64502, network_domain="net-2",
+        software_build_hash=hashlib.sha256(b"build-2").hexdigest(),
+        evidence_refs=["credential://operator/2", "infra://host/2"],
+    )
     with pytest.raises(MultiSourceVerificationError, match="ValidatorIndependenceAssessor|independent"):
         asyncio.run(verifier.verify(expected_epoch=0, expected_height=10,
                                     checkpoint_certificate=cert))
@@ -161,7 +169,7 @@ def test_suspicious_coordination_evidence_fails_closed():
     signal = {
         "signal_id": "signal-1",
         "signal_type": "synchronized_view_change",
-        "participants": ["v0", "v1", "v2"],
+        "participants": ["v0", "v1", "v2", "v3"],
         "confidence": 0.95,
         "window_start": 100,
         "window_end": 110,
