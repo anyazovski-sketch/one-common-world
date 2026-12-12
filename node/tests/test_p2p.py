@@ -316,3 +316,25 @@ def test_treasury_replica_attestation_endpoint_is_nonce_and_validator_bound(tmp_
         asyncio.run(node._dispatch("treasury.replica.attestation.get", {
             "epoch": 0, "height": 12, "nonce": "nonce-for-treasury-audit-0002",
         }))
+
+
+
+def test_p2p_treasury_operations_start_quarantined_until_continuous_audit(tmp_path):
+    from ocw_node.treasury_ledger import TreasuryLedger
+    from ocw_node.treasury_security import ExternalEd25519Signer, create_replica_attestation
+    key, _ = generate_keypair()
+    ledger = TreasuryLedger(storage_path=tmp_path / "treasury.jsonl")
+    ledger.fund_genesis("10000", event_id="genesis")
+    signer = ExternalEd25519Signer(key.public_key(), key.sign)
+    provider = lambda epoch, height, nonce: create_replica_attestation(
+        ledger, "v0", epoch, height, nonce, signer)
+    node = P2PNode(
+        key, {}, SQLiteRegistry(tmp_path / "registry.sqlite"),
+        tmp_path / "p2p.sqlite", treasury_ledger=ledger,
+        treasury_replica_attestation_provider=provider,
+    )
+    assert node.treasury_integrity_monitor.status == "unverified"
+    with pytest.raises(P2PError, match="Treasury operations quarantined"):
+        node._require_treasury_integrity()
+    node.treasury_integrity_monitor.status = "healthy"
+    node._require_treasury_integrity()
