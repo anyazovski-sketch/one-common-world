@@ -12,6 +12,7 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 - A transaction fee MUST be strictly greater than zero.
 - Accepted fee model: **combined** — a positive fixed component plus a positive percentage component.
 - Fixed transaction-fee component: **0.01 ONE (1 atomic unit)**.
+- Percentage transaction-fee component: **0.5% (50 basis points)** of the transfer amount, rounded upward to the next atomic unit.
 - Collected fees redistribute existing ONE; they MUST NOT mint new tokens.
 - A wallet is linked to a ONE ID.
 - Accounting uses integer arithmetic in atomic units only; floating-point arithmetic is forbidden.
@@ -32,6 +33,6 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 
 This directory currently defines policy and specifications; it does not yet contain a production wallet, transaction engine, treasury, or reward engine.
 
-Before production activation, the project must approve the percentage rate and fee-routing shares, treasury replenishment rules, genesis allocation and custody, creator reward trigger, reward payout ledger, wallet key custody/recovery, and transaction settlement integration.
+Before production activation, the project must approve fee-routing shares, treasury replenishment rules, genesis allocation and custody, creator reward trigger, reward payout ledger, wallet key custody/recovery, and transaction settlement integration.
 
 No implementation may invent local network-wide economic parameters or claim production readiness without conformance tests and security review.
