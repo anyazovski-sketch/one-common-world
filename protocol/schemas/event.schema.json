@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OCW Signed Event",
+  "description": "Common envelope for an OCW 0.1 signed event. Schema validation does not verify the signature. Canonical serialization and the exact signature preimage are specified separately and remain an open interoperability requirement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "protocol_version",
+    "event_id",
+    "event_type",
+    "issuer",
+    "created_at",
+    "key_id",
+    "payload",
+    "signature"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "ocw"
+    },
+    "protocol_version": {
+      "type": "string",
+      "pattern": "^0\\.1\\.[0-9]+$"
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "event_type": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.-]{1,95}$"
+    },
+    "issuer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "ONE ID of the event issuer. Canonical ONE ID syntax is not yet standardized."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC timestamp; producers SHOULD use a trailing Z."
+    },
+    "key_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "payload": {
+      "type": "object",
+      "description": "Event-specific object validated by the schema for event_type."
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "encoding",
+        "value"
+      ],
+      "properties": {
+        "algorithm": {
+          "const": "Ed25519"
+        },
+        "encoding": {
+          "const": "base64url-nopad"
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$",
+          "description": "64-byte Ed25519 signature encoded as unpadded base64url."
+        }
+      }
+    }
+  }
+}
