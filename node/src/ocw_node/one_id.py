@@ -7,6 +7,7 @@ revocation; those are separate protocol layers.
 from __future__ import annotations
 
 import base64
+import hashlib
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
@@ -59,6 +60,10 @@ def _doc_message(document: Mapping[str, Any]) -> bytes:
     return DOC_DOMAIN + rfc8785.dumps(unsigned)
 
 
+def _document_hash(document: Mapping[str, Any]) -> str:
+    return _b64e(hashlib.sha256(rfc8785.dumps(dict(document))).digest())
+
+
 def _sign_document(document: dict[str, Any], private_key: Ed25519PrivateKey) -> dict[str, Any]:
     result = dict(document)
     result["signature"] = {
@@ -96,7 +101,13 @@ def _validate_recovery_policy(policy: Mapping[str, Any]) -> None:
         raise OneIDError("recovery threshold is outside guardian count")
     ids = [g.get("guardian_id") for g in guardians if isinstance(g, Mapping)]
     keys = [g.get("public_key") for g in guardians if isinstance(g, Mapping)]
-    if len(ids) != len(guardians) or len(set(ids)) != len(ids):
+    if len(ids) != len(guardians):
+        raise OneIDError("guardian records must be objects")
+    if any(not isinstance(item, str) or not item for item in ids):
+        raise OneIDError("guardian_id values must be non-empty strings")
+    if any(not isinstance(item, str) for item in keys):
+        raise OneIDError("guardian public keys must be strings")
+    if len(set(ids)) != len(ids):
         raise OneIDError("guardian records must have unique guardian_id values")
     if len(set(keys)) != len(keys):
         raise OneIDError("recovery guardian public keys must be unique")
@@ -184,11 +195,26 @@ def rotate_controller_key(
     updated = {k: v for k, v in current_document.items() if k != "signature"}
     updated["revision"] += 1
     updated["updated_at"] = _now()
+    new_public = _public_key_text(new_private_key.public_key())
+    transition_payload = {
+        "one_id": current_document["one_id"],
+        "previous_revision": current_document["revision"],
+        "new_revision": current_document["revision"] + 1,
+        "previous_document_hash": _document_hash(current_document),
+        "new_controller_public_key": new_public,
+    }
+    updated["transition"] = {
+        "type": "controller_key_rotation",
+        "previous_document_hash": transition_payload["previous_document_hash"],
+        "authorization_signature": _b64e(
+            current_private_key.sign(TRANSITION_DOMAIN + rfc8785.dumps(transition_payload))
+        ),
+    }
     updated["controller"] = {
         "key_id": f"controller-{updated['revision']}",
         "algorithm": "Ed25519",
         "encoding": "base64url-nopad",
-        "public_key": _public_key_text(new_private_key.public_key()),
+        "public_key": new_public,
     }
     return _sign_document(updated, new_private_key)
 
@@ -198,6 +224,7 @@ def _recovery_statement(previous_document, new_public_key: str, nonce: str, issu
         "one_id": previous_document["one_id"],
         "previous_revision": previous_document["revision"],
         "new_revision": previous_document["revision"] + 1,
+        "previous_document_hash": _document_hash(previous_document),
         "new_controller_public_key": new_public_key,
         "nonce": nonce,
         "issued_at": issued_at,
@@ -269,10 +296,80 @@ def recover_one_id(
         "encoding": "base64url-nopad",
         "public_key": _public_key_text(new_controller_private_key.public_key()),
     }
+    updated["transition"] = {
+        "type": "threshold_recovery",
+        "previous_document_hash": _document_hash(previous_document),
+        "nonce": nonce,
+        "issued_at": issued_at,
+        "approvals": [dict(item) for item in approvals],
+    }
     recovered = _sign_document(updated, new_controller_private_key)
     if not verify_one_id(recovered, expected_one_id=previous_document["one_id"]):
         raise OneIDError("recovered identity document failed self-verification")
     return recovered
+
+
+
+def verify_one_id_transition(
+    previous_document: Mapping[str, Any],
+    current_document: Mapping[str, Any],
+) -> bool:
+    """Verify an adjacent revision and its old-key or guardian authorization."""
+    if not verify_one_id(previous_document) or not verify_one_id(current_document):
+        return False
+    if current_document.get("one_id") != previous_document.get("one_id"):
+        raise OneIDError("transition changes ONE ID")
+    if current_document.get("revision") != previous_document.get("revision") + 1:
+        raise OneIDError("transition revision is not the next revision")
+    for field in ("participant_type", "created_at", "recovery"):
+        if current_document.get(field) != previous_document.get(field):
+            raise OneIDError(f"transition unexpectedly changes {field}")
+    transition = current_document.get("transition")
+    if not isinstance(transition, Mapping):
+        raise OneIDError("next revision is missing its transition proof")
+    expected_hash = _document_hash(previous_document)
+    if transition.get("previous_document_hash") != expected_hash:
+        raise OneIDError("transition does not reference the supplied previous document")
+    new_public = current_document["controller"]["public_key"]
+    if transition.get("type") == "controller_key_rotation":
+        payload = {
+            "one_id": previous_document["one_id"],
+            "previous_revision": previous_document["revision"],
+            "new_revision": current_document["revision"],
+            "previous_document_hash": expected_hash,
+            "new_controller_public_key": new_public,
+        }
+        signature = _b64d(transition.get("authorization_signature", ""), 64)
+        old_key = _public_key_from_text(previous_document["controller"]["public_key"])
+        try:
+            old_key.verify(signature, TRANSITION_DOMAIN + rfc8785.dumps(payload))
+        except InvalidSignature:
+            return False
+        return True
+    if transition.get("type") == "threshold_recovery":
+        nonce = transition.get("nonce")
+        issued_at = transition.get("issued_at")
+        if not isinstance(nonce, str) or not nonce or not isinstance(issued_at, str):
+            raise OneIDError("recovery transition is missing nonce or timestamp")
+        statement = _recovery_statement(previous_document, new_public, nonce, issued_at)
+        message = RECOVERY_DOMAIN + rfc8785.dumps(statement)
+        guardians = {g["guardian_id"]: g["public_key"] for g in previous_document["recovery"]["guardians"]}
+        approvals = transition.get("approvals")
+        if not isinstance(approvals, list):
+            raise OneIDError("recovery transition approvals must be an array")
+        seen: set[str] = set()
+        for approval in approvals:
+            guardian_id = approval.get("guardian_id")
+            if guardian_id not in guardians or guardian_id in seen:
+                raise OneIDError("unknown or duplicate recovery guardian approval")
+            seen.add(guardian_id)
+            signature = _b64d(approval.get("signature", ""), 64)
+            try:
+                _public_key_from_text(guardians[guardian_id]).verify(signature, message)
+            except InvalidSignature:
+                return False
+        return len(seen) >= previous_document["recovery"]["threshold"]
+    raise OneIDError("unsupported ONE ID transition type")
 
 
 def encrypt_private_key(private_key: Ed25519PrivateKey, password: bytes) -> bytes:
