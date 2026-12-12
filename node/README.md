@@ -499,8 +499,10 @@ Census attachments; Governance bundles; post-checkpoint BFT anti-entropy and
 historical decision finality; final cross-checks. Any error leaves
 `node.bootstrap_ready=False` and `node.bootstrap_stage="quarantined"`.
 
-Governance synchronization uses offset pagination with stable total-count
-checks. Historical checkpoint and Census certificates are verified against the
+Governance synchronization uses offset pagination with stable total-count and
+full-state-hash checks. This detects page-to-page changes but is not a
+quorum-certified global index of unfinalized discussion proposals; only
+BFT-finalized decisions are network-finalized. Historical checkpoint and Census certificates are verified against the
 ValidatorSet for their own anchored epoch, not blindly against today's set.
 Closed historical Governance decisions are restored only with their matching
 BFT commit certificate. Validator-set transition authorizations are checked
