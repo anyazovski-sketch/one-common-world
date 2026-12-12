@@ -165,12 +165,8 @@ def recover_treasury_from_snapshot(
         prefix=snapshot_target.name + ".fast-recovery.", suffix=".staged",
         dir=str(snapshot_target.parent))
     os.close(staged_snapshot_fd)
-    staged_anchor_fd, staged_anchor_name = tempfile.mkstemp(
-        prefix=anchor_target.name + ".fast-recovery.", suffix=".staged",
-        dir=str(journal.parent))
-    os.close(staged_anchor_fd)
-    staged_journal, staged_snapshot, staged_anchor = (
-        Path(staged_journal_name), Path(staged_snapshot_name), Path(staged_anchor_name))
+    staged_journal, staged_snapshot = Path(staged_journal_name), Path(staged_snapshot_name)
+    staged_anchor = Path(str(staged_journal) + ".snapshot-anchor")
     anchor_manifest = {
         "format": "ocw.treasury.snapshot-anchor.v1",
         "ledger_id": ledger_id,
@@ -257,7 +253,7 @@ def recover_treasury_from_snapshot(
     except TreasuryRecoveryError:
         raise
     except Exception as exc:
-        raise TreasuryRecoveryError("SNAPSHOT_FAST_RECOVERY_FAILED") from exc
+        raise TreasuryRecoveryError("SNAPSHOT_FAST_RECOVERY_FAILED: " + type(exc).__name__ + ": " + str(exc)) from exc
     finally:
         for path_to_remove in (staged_journal, staged_snapshot, staged_anchor):
             try:
