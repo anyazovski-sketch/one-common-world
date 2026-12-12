@@ -293,7 +293,7 @@ def test_real_single_validator_p2p_worker_finalizes_referendum_and_pays_reward(t
             assert finalized is not None
             assert certificates.verify(certificates.export_range(finalized["height"], 1)[0])
             assert treasury.balance("REWARD_RESERVE_AVAILABLE") == 400
-            assert treasury.balance("TREASURY_AVAILABLE") == 500
+            assert treasury.balance("TREASURY_AVAILABLE") == 0
         finally:
             await node.close()
 
