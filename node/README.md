@@ -1108,3 +1108,28 @@ adopts a deterministic allocation rule; no equal or discretionary split is
 assumed. Reward claim fingerprints are preserved in snapshots and rebuilt
 during journal recovery. See
 `../economy/ONE-REWARD-ENGINE-AND-DISTRIBUTION.md`.
+
+
+## Automatic Governance-to-Reward integration
+
+`src/ocw_node/governance_reward_bridge.py` connects closed Governance
+proposals to BFT-finalized decisions and the ONE Reward Engine. The background
+worker starts with `P2PNode.start()` and stops with `P2PNode.close()`. It
+automatically submits closed decisions through the existing BFT leader, scans
+only BFT-finalized decision records, and queues 1 ONE per referendum ballot or
+100 ONE for an accepted initiative's original author. Treasury claims are
+submitted through the existing BFT Treasury event path and paid only from
+`REWARD_RESERVE_AVAILABLE`.
+
+Use explicit Governance kinds `referendum` and `initiative`. Initiative
+co-authors are captured in the signed submission payload; claims with
+submission-time co-authors remain blocked until an adopted deterministic split
+rule exists.
+
+Construct `GovernanceRewardBridge` with the same `ConstitutionalDecisionLedger`
+and `CommitCertificateStore` that will be injected into `P2PNode`. Construct
+the `TreasuryLedger` with `reward_eligibility_validator=bridge.verify_payload`
+before opening its durable journal. All validators must configure equivalent
+trusted wallet-binding provider/verifier integrations. The bridge fails closed
+if decision certificates or wallet-binding evidence cannot be verified.
+See `../economy/ONE-GOVERNANCE-TO-REWARD-INTEGRATION.md`.
