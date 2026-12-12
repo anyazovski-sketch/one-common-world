@@ -47,11 +47,10 @@ def test_decision_is_not_finalized_until_bft_commit_and_certificate(tmp_path):
         registry = SQLiteRegistry(tmp_path / f"{name}-registry.sqlite")
         registry.register_genesis(source_registry.get_current(bundle["proposal"]["signer_one_id"]))
         governance = GovernanceStore(tmp_path / f"{name}-governance.sqlite", registry)
-        ledger = ConstitutionalDecisionLedger(tmp_path / f"{name}-ledger.sqlite", governance)
         engine = BFTStateMachine(name, key, members, tmp_path / f"{name}-bft.sqlite")
         node = P2PNode(key, {}, registry, tmp_path / f"{name}-p2p.sqlite",
                        consensus_engine=engine, governance_store=governance)
-        nodes[name], ledgers[name] = node, ledger
+        nodes[name], ledgers[name] = node, node.decision_ledger
         stores[name] = node.certificate_store
 
     assert all(ledgers[name].get(bundle["proposal"]["proposal_id"]) is None for name in nodes)
