@@ -459,6 +459,7 @@ class GovernanceStore:
                                     old_private_keys: Mapping[str, Ed25519PrivateKey],
                                     new_private_keys: Mapping[str, Ed25519PrivateKey]) -> dict[str, Any]:
         """Build the cryptographic epoch certificate for an already ratified candidate set."""
+        self._require_admission()
         from .epoch_transition import build_transition, approve_transition
         bundle = self.get_proposal(proposal_id)
         if bundle is None or bundle["state"] != "accepted" or "decision" not in bundle:
