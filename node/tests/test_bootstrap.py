@@ -9,6 +9,7 @@ from ocw_node.bootstrap import BootstrapError, UnifiedNodeBootstrap
 from ocw_node.consensus import ValidatorSet
 from ocw_node.crypto import generate_keypair
 from ocw_node.epoch_transition import validator_set_hash
+from ocw_node.p2p import node_id_for_key
 from ocw_node.treasury_security import ExternalEd25519Signer, create_replica_attestation
 
 
@@ -96,6 +97,7 @@ class FakeNode:
     def __init__(self, tmp_path, rules_fail=False):
         private, _ = generate_keypair()
         self.private_key = private
+        self.node_id = node_id_for_key(private.public_key())
         self.members = ValidatorSet(0, {"v0": private.public_key()}, 0)
         class FakeTreasuryLedger:
             ledger_id = "ocw:treasury:one"
