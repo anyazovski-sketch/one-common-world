@@ -415,7 +415,7 @@ class BFTStateMachine:
                 prepared_hash=selected[1] if selected else None,
                 prepared_value=selected[2] if selected else None,
                 prepared_qc=selected[3] if selected else None)
-            if value is None:
+            if value is None or self.validator_id != self.leader(view):
                 return []
             proposal = self._emit("PROPOSE", height, view, {"value": value, "value_hash": digest})
             return [proposal, *self.receive(proposal)]
