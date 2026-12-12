@@ -314,6 +314,8 @@ class GovernanceStore:
 
     def cast_vote(self, proposal_id: str, one_id: str, private_key: Ed25519PrivateKey,
                   choice: str, now: int | None = None) -> dict[str, Any]:
+        if self.rules_engine is not None:
+            self.rules_engine.require_bootstrap_verified()
         if choice not in {"yes", "no", "abstain"}:
             raise GovernanceError("vote must be yes, no, or abstain")
         with self._connect() as db:
@@ -370,6 +372,8 @@ class GovernanceStore:
         return ballot
 
     def close_voting(self, proposal_id: str, now: int | None = None) -> dict[str, Any]:
+        if self.rules_engine is not None:
+            self.rules_engine.require_bootstrap_verified()
         closed = int(time.time()) if now is None else now
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
