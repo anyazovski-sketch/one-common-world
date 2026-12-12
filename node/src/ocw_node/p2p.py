@@ -274,7 +274,6 @@ class P2PNode:
                         raise P2PError("ruleset activation command hash mismatch")
                     return self.rules_engine.apply_consensus_command(epoch, height, value)
                 if value.get("operation") == "treasury.ledger_event":
-                    self._require_treasury_integrity()
                     if self.treasury_ledger is None:
                         raise P2PError("Treasury Ledger is not configured")
                     return self.treasury_ledger.apply_consensus_command(epoch, height, value, digest)
@@ -299,7 +298,6 @@ class P2PNode:
                     self.rules_engine.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value)
                 elif value.get("operation") == "treasury.ledger_event":
-                    self._require_treasury_integrity()
                     if self.treasury_ledger is None:
                         raise P2PError("Treasury Ledger is not configured")
                     self.treasury_ledger.apply_consensus_command(
