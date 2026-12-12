@@ -95,6 +95,10 @@ class GovernanceStore:
             db.execute("""CREATE TABLE IF NOT EXISTS governance_events (
                 event_id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL, event_type TEXT NOT NULL,
                 event_json BLOB NOT NULL, created_at INTEGER NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS governance_electorate (
+                proposal_id TEXT NOT NULL, one_id TEXT NOT NULL,
+                PRIMARY KEY(proposal_id, one_id),
+                FOREIGN KEY(proposal_id) REFERENCES governance_proposals(proposal_id))""")
 
     def _connect(self):
         db = sqlite3.connect(self.database, timeout=30)
@@ -183,13 +187,30 @@ class GovernanceStore:
                        (str(uuid.uuid4()), proposal_id, "comment", rfc8785.dumps(comment), created))
         return comment
 
-    def start_voting(self, proposal_id: str, now: int | None = None) -> bool:
+    def start_voting(self, proposal_id: str, electorate_snapshot: list[str],
+                     now: int | None = None) -> bool:
         started = int(time.time()) if now is None else now
+        if not isinstance(electorate_snapshot, list) or not electorate_snapshot:
+            raise GovernanceError("a non-empty verified electorate snapshot is required")
+        if len(set(electorate_snapshot)) != len(electorate_snapshot):
+            raise GovernanceError("electorate snapshot contains duplicate ONE IDs")
+        for one_id in electorate_snapshot:
+            if not isinstance(one_id, str):
+                raise GovernanceError("electorate entries must be ONE IDs")
+            document = self.registry.get_current(one_id)
+            if not isinstance(document, Mapping):
+                raise GovernanceError("electorate contains an unregistered ONE ID")
+            try:
+                verify_one_id(document, expected_one_id=one_id)
+            except Exception as exc:
+                raise GovernanceError("electorate contains an invalid ONE ID: " + str(exc)) from exc
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT state FROM governance_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
             if row is None or row["state"] != "discussion":
                 raise GovernanceError("proposal is not in discussion state")
+            db.executemany("INSERT INTO governance_electorate VALUES(?,?)",
+                           [(proposal_id, one_id) for one_id in sorted(electorate_snapshot)])
             db.execute("UPDATE governance_proposals SET state='voting', voting_started_at=? WHERE proposal_id=?",
                        (started, proposal_id))
             db.commit()
@@ -203,6 +224,10 @@ class GovernanceStore:
             row = db.execute("SELECT state FROM governance_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
             if row is None or row["state"] != "voting":
                 raise GovernanceError("proposal is not accepting votes")
+            eligible = db.execute("SELECT 1 FROM governance_electorate WHERE proposal_id=? AND one_id=?",
+                                  (proposal_id, one_id)).fetchone()
+            if eligible is None:
+                raise GovernanceError("ONE ID is not in the frozen electorate snapshot")
         created = int(time.time()) if now is None else now
         body = {"protocol": "ocw-governance-ballot", "protocol_version": "0.1.0",
                 "proposal_id": proposal_id, "choice": choice, "cast_at": created}
@@ -218,9 +243,7 @@ class GovernanceStore:
             raise GovernanceError("this ONE ID has already voted in this proposal") from exc
         return ballot
 
-    def close_voting(self, proposal_id: str, electorate_size: int, now: int | None = None) -> dict[str, Any]:
-        if isinstance(electorate_size, bool) or not isinstance(electorate_size, int) or electorate_size < 1:
-            raise GovernanceError("electorate_size must be a positive verified participant count")
+    def close_voting(self, proposal_id: str, now: int | None = None) -> dict[str, Any]:
         closed = int(time.time()) if now is None else now
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -228,10 +251,17 @@ class GovernanceStore:
                              (proposal_id,)).fetchone()
             if row is None or row["state"] != "voting":
                 raise GovernanceError("proposal is not in voting state")
+            electorate = [x["one_id"] for x in db.execute(
+                "SELECT one_id FROM governance_electorate WHERE proposal_id=? ORDER BY one_id", (proposal_id,))]
+            electorate_size = len(electorate)
+            if electorate_size < 1:
+                raise GovernanceError("proposal has no frozen electorate snapshot")
             ballots = [json.loads(x["ballot_json"]) for x in db.execute(
                 "SELECT ballot_json FROM governance_ballots WHERE proposal_id=? ORDER BY one_id", (proposal_id,))]
             for ballot in ballots:
                 self._verify_action(ballot)
+                if ballot["signer_one_id"] not in set(electorate):
+                    raise GovernanceError("ballot signer is outside the frozen electorate")
             yes = sum(x["choice"] == "yes" for x in ballots)
             no = sum(x["choice"] == "no" for x in ballots)
             abstain = sum(x["choice"] == "abstain" for x in ballots)
@@ -242,7 +272,8 @@ class GovernanceStore:
             state = "accepted" if quorum_met and approval_met else "rejected"
             decision = {"protocol": "ocw-governance-decision", "protocol_version": "0.1.0",
                         "proposal_id": proposal_id, "proposal_hash": _digest(json.loads(row["proposal_json"])),
-                        "electorate_size": electorate_size, "ballots_cast": cast,
+                        "electorate_size": electorate_size, "electorate_snapshot_hash": _digest(electorate),
+                        "ballots_cast": cast,
                         "yes": yes, "no": no, "abstain": abstain,
                         "quorum_met": quorum_met, "approval_met": approval_met,
                         "quorum_ratio": [self.quorum_numerator, self.quorum_denominator],
@@ -267,8 +298,10 @@ class GovernanceStore:
             ballots = [json.loads(x["ballot_json"]) for x in db.execute(
                 "SELECT ballot_json FROM governance_ballots WHERE proposal_id=? ORDER BY one_id",
                 (proposal_id,))]
+            electorate = [x["one_id"] for x in db.execute(
+                "SELECT one_id FROM governance_electorate WHERE proposal_id=? ORDER BY one_id", (proposal_id,))]
             result = {"proposal": proposal, "state": row["state"], "comments": comments,
-                      "ballots": ballots}
+                      "ballots": ballots, "electorate_snapshot": electorate}
             if row["decision_json"] is not None:
                 result["decision"] = json.loads(row["decision_json"])
             return result
@@ -307,8 +340,21 @@ class GovernanceStore:
             with self._connect() as db:
                 db.execute("INSERT OR IGNORE INTO governance_comments VALUES(?,?,?,?)",
                            (comment["comment_id"], pid, rfc8785.dumps(comment), comment["created_at"]))
+        electorate = bundle.get("electorate_snapshot", [])
+        if not isinstance(electorate, list) or not electorate or len(set(electorate)) != len(electorate):
+            raise GovernanceError("bundle must include a unique electorate snapshot")
+        for one_id in electorate:
+            document = self.registry.get_current(one_id)
+            if not isinstance(document, Mapping):
+                raise GovernanceError("bundle electorate contains an unknown ONE ID")
+            verify_one_id(document, expected_one_id=one_id)
+        with self._connect() as db:
+            db.executemany("INSERT OR IGNORE INTO governance_electorate VALUES(?,?)",
+                           [(pid, one_id) for one_id in electorate])
         for ballot in bundle.get("ballots", []):
             self._verify_action(ballot)
+            if ballot.get("signer_one_id") not in set(electorate):
+                raise GovernanceError("ballot signer is outside the electorate snapshot")
             if ballot.get("proposal_id") != pid:
                 raise GovernanceError("ballot references another proposal")
             with self._connect() as db:
@@ -322,6 +368,23 @@ class GovernanceStore:
         if decision is not None:
             if decision.get("proposal_id") != pid or decision.get("proposal_hash") != _digest(dict(proposal)):
                 raise GovernanceError("decision does not bind this proposal")
+            ballots = bundle.get("ballots", [])
+            yes = sum(x.get("choice") == "yes" for x in ballots)
+            no = sum(x.get("choice") == "no" for x in ballots)
+            abstain = sum(x.get("choice") == "abstain" for x in ballots)
+            cast = len(ballots)
+            if (decision.get("electorate_size") != len(electorate)
+                    or decision.get("electorate_snapshot_hash") != _digest(sorted(electorate))
+                    or decision.get("ballots_cast") != cast
+                    or (decision.get("yes"), decision.get("no"), decision.get("abstain")) != (yes, no, abstain)
+                    or decision.get("quorum_ratio") != [self.quorum_numerator, self.quorum_denominator]
+                    or decision.get("approval_ratio") != [self.approval_numerator, self.approval_denominator]):
+                raise GovernanceError("decision tally or electorate commitment does not verify")
+            quorum_met = cast * self.quorum_denominator >= len(electorate) * self.quorum_numerator
+            approval_met = yes + no > 0 and yes * self.approval_denominator > (yes + no) * self.approval_numerator
+            expected_state = "accepted" if quorum_met and approval_met else "rejected"
+            if decision.get("quorum_met") != quorum_met or decision.get("approval_met") != approval_met or decision.get("state") != expected_state:
+                raise GovernanceError("decision result does not follow the configured constitutional thresholds")
             if decision.get("state") not in {"accepted", "rejected"}:
                 raise GovernanceError("invalid decision state")
             with self._connect() as db:
