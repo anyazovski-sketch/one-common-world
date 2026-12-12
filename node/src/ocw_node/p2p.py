@@ -26,13 +26,14 @@ from .commit_sync import (CommitCertificateStore, CommitCertificateError, async_
 from .epoch_transition import EpochTransitionError, transition_hash
 from .state_checkpoint import StateCheckpointManager, CheckpointError
 from .governance import GovernanceStore, GovernanceError
+from .decision_ledger import ConstitutionalDecisionLedger, DecisionLedgerError
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get"}
 
 
 class P2PError(ValueError):
@@ -164,13 +165,18 @@ class P2PNode:
         self.consensus_peers = dict(consensus_peers or {})
         self.epoch_store = epoch_store
         self.governance_store = governance_store
+        self.decision_ledger = (ConstitutionalDecisionLedger(
+            str(state_db) + ".decision-ledger.sqlite3", governance_store)
+            if governance_store is not None else None)
         self.validator_retired = False
         self.certificate_db = str(state_db) + ".certificates.sqlite3"
         self.checkpoint_db = str(state_db) + ".checkpoints.sqlite3"
         self.certificate_store = None
         if self.consensus_engine is not None:
             self.certificate_store = CommitCertificateStore(
-                self.certificate_db, self.consensus_engine, self.registry
+                self.certificate_db, self.consensus_engine, self.registry,
+                command_handler=(self.decision_ledger.apply_consensus_command
+                                 if self.decision_ledger is not None else None)
             )
             previous_commit_handler = self.consensus_engine.commit_handler
             def apply_finalized_command(height, value, digest):
@@ -303,8 +309,16 @@ class P2PNode:
             if self.validator_retired:
                 raise P2PError("this node is no longer a validator in the active epoch")
             if not isinstance(value, Mapping) or value.get("operation") not in {
-                    "identity.genesis", "identity.transition", "validator.epoch_transition"}:
+                    "identity.genesis", "identity.transition", "validator.epoch_transition",
+                    "governance.decision"}:
                 raise P2PError("unsupported consensus command")
+            if value.get("operation") == "governance.decision":
+                if self.decision_ledger is None:
+                    raise P2PError("constitutional decision ledger is not configured")
+                try:
+                    self.decision_ledger.verify_command(value)
+                except DecisionLedgerError as exc:
+                    raise P2PError("governance decision rejected before BFT proposal: " + str(exc)) from exc
             if value.get("operation") == "validator.epoch_transition":
                 if self.epoch_store is None:
                     raise P2PError("validator epoch transition store is not configured")
@@ -379,6 +393,13 @@ class P2PNode:
             except (EpochTransitionError, CommitCertificateError, GovernanceError, IndexError) as exc:
                 raise P2PError("epoch transition rejected: " + str(exc)) from exc
             return {"accepted": True, "to_epoch": transition["to_epoch"]}
+        if message_type == "governance.finalized.get":
+            if self.decision_ledger is None:
+                raise P2PError("constitutional decision ledger is not configured")
+            proposal_id = payload.get("proposal_id")
+            if not isinstance(proposal_id, str):
+                raise P2PError("governance.finalized.get requires proposal_id")
+            return {"finalized": self.decision_ledger.get(proposal_id)}
         if message_type == "governance.sync":
             if self.governance_store is None:
                 raise P2PError("this node has no governance store configured")
@@ -428,6 +449,41 @@ class P2PNode:
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def submit_governance_decision(self, proposal_id: str, height: int) -> dict[str, Any]:
+        """Submit a closed governance result to the active BFT leader."""
+        if self.decision_ledger is None or self.consensus_engine is None:
+            raise P2PError("BFT and Constitutional Decision Ledger must both be configured")
+        if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+            raise P2PError("height must be a non-negative integer")
+        command = self.decision_ledger.command_for_proposal(proposal_id)
+        self.decision_ledger.verify_command(command)
+        if self.validator_retired:
+            raise P2PError("this node is not an active validator")
+        leader_id = self.consensus_engine.leader(
+            self.consensus_engine._state(height)["view"])
+        if leader_id == self.consensus_engine.validator_id:
+            outbound = self.consensus_engine.propose(height, command)
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
+            return {"submitted": True, "leader": leader_id, "outbound_count": len(outbound)}
+        if leader_id not in self.consensus_peers:
+            raise P2PError("current BFT leader is not configured as a consensus peer")
+        host, port = self.consensus_peers[leader_id]
+        result = await self.request(leader_id, host, port, "consensus.propose",
+                                    {"height": height, "value": command})
+        return {"submitted": True, "leader": leader_id, "result": result}
+
+    async def synchronize_decision_ledger_from_peer(self, peer_id: str, host: str, port: int,
+                                                      start_height: int | None = None,
+                                                      limit: int = 100) -> int:
+        if self.decision_ledger is None or self.certificate_store is None:
+            raise P2PError("BFT and Constitutional Decision Ledger must both be configured")
+        try:
+            return await self.synchronize_from_peer(peer_id, host, port, start_height, limit)
+        except (P2PError, CommitCertificateError) as exc:
+            raise P2PError("constitutional decision anti-entropy failed: " + str(exc)) from exc
 
     async def synchronize_governance_from_peer(self, peer_id: str, host: str, port: int,
                                                limit: int = 100) -> int:
