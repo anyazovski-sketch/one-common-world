@@ -214,6 +214,10 @@ decisions, or peer-provided current state is permitted.
   quorum.
 - Validator admission remains permissioned; open Sybil-resistant membership is
   not implemented.
+- Governance proposal pages are integrity-checked against one peer's stable
+  state hash, but unfinalized discussion/voting proposals do not yet have a
+  network-wide consensus index. Their global completeness is therefore not
+  proven by bootstrap.
 - Current P2P validator identity keys are required to match validator signing
   keys for Ruleset head quorum discovery.
 - Checkpoint packages and individual P2P frames have size limits; chunked,
