@@ -76,7 +76,7 @@ def validate_recovery_request(request: Mapping[str, Any], now: datetime | None =
     request_id = request["request_id"]
     if not isinstance(request_id, str) or len(request_id) < 22 or len(request_id) > 128:
         raise DistributedOneIDError("request_id must contain at least 128 bits of entropy")
-    if not all(c.isalnum() or c in "-_" for c in request_id):
+    if not request_id.isascii() or not all(c.isalnum() or c in "-_" for c in request_id):
         raise DistributedOneIDError("request_id must be unpadded base64url")
     issued = _parse_utc(request["issued_at"])
     expires = _parse_utc(request["expires_at"])
@@ -103,11 +103,20 @@ def validate_recovery_request(request: Mapping[str, Any], now: datetime | None =
 class GuardianNode:
     """Minimal guardian signer; the caller retains custody of its private key."""
 
-    def __init__(self, guardian_id: str, private_key):
+    def __init__(self, guardian_id: str, private_key, decision_db: str | Path = ":memory:"):
         if not guardian_id:
             raise DistributedOneIDError("guardian_id is required")
         self.guardian_id = guardian_id
         self._private_key = private_key
+        self._decision_db = str(decision_db)
+        with sqlite3.connect(self._decision_db) as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS guardian_decisions (
+                    request_id TEXT PRIMARY KEY,
+                    statement_hash TEXT NOT NULL,
+                    approval_json TEXT NOT NULL
+                )
+            """)
 
     def approve(self, previous_document: Mapping[str, Any], request: Mapping[str, Any],
                 now: datetime | None = None) -> dict[str, str]:
@@ -136,8 +145,26 @@ class GuardianNode:
             request["request_id"],
             request["issued_at"],
         )
-        signature = self._private_key.sign(RECOVERY_DOMAIN + rfc8785.dumps(statement))
-        return {"guardian_id": self.guardian_id, "signature": _b64e(signature)}
+        statement_bytes = rfc8785.dumps(statement)
+        statement_hash = __import__("hashlib").sha256(statement_bytes).hexdigest()
+        with sqlite3.connect(self._decision_db, timeout=30) as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT statement_hash, approval_json FROM guardian_decisions WHERE request_id=?",
+                (request["request_id"],),
+            ).fetchone()
+            if existing:
+                if existing[0] != statement_hash:
+                    raise DistributedOneIDError("guardian has already decided a conflicting request with this request_id")
+                return json.loads(existing[1])
+            signature = self._private_key.sign(RECOVERY_DOMAIN + statement_bytes)
+            approval = {"guardian_id": self.guardian_id, "signature": _b64e(signature)}
+            db.execute(
+                "INSERT INTO guardian_decisions(request_id, statement_hash, approval_json) VALUES(?,?,?)",
+                (request["request_id"], statement_hash, json.dumps(approval, sort_keys=True)),
+            )
+            db.commit()
+            return approval
 
 
 def _load_public_key(value: str):
@@ -241,7 +268,9 @@ class SQLiteRegistry:
                 issued = _parse_utc(transition.get("issued_at"))
                 if (now or datetime.now(timezone.utc)).timestamp() > issued.timestamp() + MAX_REQUEST_LIFETIME_SECONDS:
                     raise DistributedOneIDError("recovery approvals have expired")
-                if not request_id or transition.get("nonce") != request_id:
+                if not isinstance(request_id, str) or not 22 <= len(request_id) <= 128 or not request_id.isascii() or not all(ch.isalnum() or ch in "-_" for ch in request_id):
+                    raise DistributedOneIDError("invalid recovery request_id")
+                if transition.get("nonce") != request_id:
                     raise DistributedOneIDError("recovery request_id does not match signed transition nonce")
                 if request_id in (r[0] for r in db.execute(
                     "SELECT request_id FROM consumed_requests WHERE request_id=?", (request_id,)
