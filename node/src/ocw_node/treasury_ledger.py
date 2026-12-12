@@ -474,7 +474,10 @@ class TreasuryLedger:
                     "evidence_digest", "authorization_proof"}
         if not isinstance(payload, dict) or set(payload) != required:
             raise LedgerError("AUTONOMOUS_ALLOCATION_SCHEMA_INVALID")
-        if not all(isinstance(payload[key], str) and payload[key] for key in required):
+        if (not all(isinstance(payload[key], str) and payload[key]
+                    for key in required if key != "allocation_epoch")
+                or type(payload["allocation_epoch"]) is not int
+                or payload["allocation_epoch"] < 0):
             raise LedgerError("AUTONOMOUS_ALLOCATION_SCHEMA_INVALID")
         amount = parse_atomic(payload["amount_atomic"], True)
         if self.allocation_authorization_validator is None:
