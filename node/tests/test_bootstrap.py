@@ -289,6 +289,7 @@ def test_unified_bootstrap_multi_source_failure_keeps_node_quarantined(tmp_path,
 def test_treasury_replica_audit_keeps_joining_node_quarantined_without_quorum(tmp_path):
     node = FakeNode(tmp_path)
     node.treasury_replica_attestation_provider = None
+    node.attach_consensus_engine(object(), 7, epoch=0)
     bootstrap = _make_bootstrap(node)
     with pytest.raises(BootstrapError, match="insufficient_quorum"):
         asyncio.run(bootstrap._audit_treasury_replicas(node.members))
