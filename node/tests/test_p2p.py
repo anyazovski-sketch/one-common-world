@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+import asyncio
 
 from ocw_node.crypto import generate_keypair
 from ocw_node.distributed_one_id import SQLiteRegistry
@@ -24,8 +25,8 @@ def test_signed_envelope_requires_pinned_peer_and_rejects_tampering():
         verify_envelope(envelope, {node_id_for_key(receiver.public_key()): receiver.public_key()})
 
 
-@pytest.mark.asyncio
-async def test_two_nodes_exchange_signed_ping(tmp_path):
+def test_two_nodes_exchange_signed_ping(tmp_path):
+    async def scenario():
     key_a, _ = generate_keypair()
     key_b, _ = generate_keypair()
     id_a, id_b = node_id_for_key(key_a.public_key()), node_id_for_key(key_b.public_key())
@@ -40,10 +41,11 @@ async def test_two_nodes_exchange_signed_ping(tmp_path):
         assert result["protocol_version"] == "0.1.0"
     finally:
         await node_b.close()
+    asyncio.run(scenario())
 
 
-@pytest.mark.asyncio
-async def test_identity_document_can_be_replicated_to_peer(tmp_path):
+def test_identity_document_can_be_replicated_to_peer(tmp_path):
+    async def scenario():
     key_a, _ = generate_keypair()
     key_b, _ = generate_keypair()
     id_a, id_b = node_id_for_key(key_a.public_key()), node_id_for_key(key_b.public_key())
@@ -66,11 +68,15 @@ async def test_identity_document_can_be_replicated_to_peer(tmp_path):
         await node_b.close()
 
 
-@pytest.mark.asyncio
-async def test_received_message_id_is_durably_replay_protected(tmp_path):
+    asyncio.run(scenario())
+
+
+def test_received_message_id_is_durably_replay_protected(tmp_path):
     key, _ = generate_keypair()
     registry = SQLiteRegistry(tmp_path / "registry.sqlite")
     node = P2PNode(key, {}, registry, tmp_path / "node-state.sqlite")
-    await node._consume_message_id("peer-a", "unique-message-identifier-123")
-    with pytest.raises(P2PError, match="replayed"):
+    async def scenario():
         await node._consume_message_id("peer-a", "unique-message-identifier-123")
+        with pytest.raises(P2PError, match="replayed"):
+            await node._consume_message_id("peer-a", "unique-message-identifier-123")
+    asyncio.run(scenario())
