@@ -176,6 +176,35 @@ class CommitCertificateStore:
             committed_value=certificate["value"])
         return applied
 
+    def recover_after_restart(self) -> int:
+        """Reconcile the certificate archive, BFT log, and Registry after a crash."""
+        recovered = 0
+        with self._connect() as db:
+            archived = db.execute(
+                "SELECT certificate_json FROM commit_certificates WHERE epoch=? ORDER BY height",
+                (self.engine.members.epoch,)).fetchall()
+        for row in archived:
+            certificate = json.loads(row["certificate_json"])
+            if self.import_and_apply(certificate):
+                recovered += 1
+
+        # A crash can occur after BFT state became committed but before the
+        # finality callback archived its certificate. Reconstruct it from the
+        # durable PREPARE/COMMIT inbox and finish the Registry application.
+        with sqlite3.connect(self.engine.database) as db:
+            heights = [row[0] for row in db.execute(
+                "SELECT height FROM bft_state WHERE epoch=? AND committed_hash IS NOT NULL ORDER BY height",
+                (self.engine.members.epoch,)).fetchall()]
+        for height in heights:
+            certificate = self.build_local(height)
+            self.store(certificate)
+            if self.registry is not None:
+                if self.registry.apply_consensus_command(
+                    certificate["epoch"], height, certificate["value"],
+                    certificate["value_hash"], historical_replay=True):
+                    recovered += 1
+        return recovered
+
     def next_missing_height(self) -> int:
         with self._connect() as db:
             row = db.execute("SELECT MAX(height) AS h FROM commit_certificates WHERE epoch=?",
