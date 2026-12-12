@@ -164,7 +164,7 @@ def verify_journal_prefix(records: list[dict[str, Any]], document: dict[str, Any
 def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
     """Restore derived state after certificate and journal-anchor verification."""
     state = document["state"]
-    required = {"balances", "reservations", "payments", "idempotency"}
+    required = {"balances", "reservations", "payments", "idempotency", "event_ids"}
     if set(state) != required:
         raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
     try:
@@ -197,12 +197,19 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
             if key in idempotency:
                 raise SnapshotError("SNAPSHOT_DUPLICATE_IDEMPOTENCY_KEY")
             idempotency[key] = item["fingerprint"]
+        event_ids = state["event_ids"]
+        if not isinstance(event_ids, dict) or any(
+                not isinstance(key, str) or not key or not isinstance(value, str)
+                or not value.startswith("sha256:") or len(value) != 71
+                for key, value in event_ids.items()):
+            raise SnapshotError("SNAPSHOT_EVENT_IDS_INVALID")
         if not isinstance(state["reservations"], dict) or not isinstance(state["payments"], dict):
             raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
         ledger._balances = parsed_balances
         ledger._reservations = reservations
         ledger._payments = payments
         ledger._idempotency = idempotency
+        ledger._event_ids = dict(event_ids)
         ledger._sequence_base = document["sequence"]
         ledger._base_hash = document["last_hash"]
         ledger._last_hash = document["last_hash"]
