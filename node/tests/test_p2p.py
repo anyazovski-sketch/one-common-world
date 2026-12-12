@@ -167,12 +167,20 @@ def test_p2p_epoch_transition_sync_requires_old_bft_commit_and_switches_epoch(tm
     receiver_store = EpochTransitionStore(tmp_path / "receiver-epochs.sqlite", members)
 
     source_id, receiver_id = peer_ids["v0"], peer_ids["v1"]
-    nodes["v0"] = P2PNode(old_keys["v0"], {receiver_id: old_keys["v1"].public_key()},
+    joiner_id = node_id_for_key(new_keys["n2"].public_key())
+    nodes["v0"] = P2PNode(old_keys["v0"], {
+        receiver_id: old_keys["v1"].public_key(),
+        joiner_id: new_keys["n2"].public_key(),
+    },
         SQLiteRegistry(tmp_path / "v0-registry.sqlite"), tmp_path / "v0-p2p.sqlite",
         consensus_engine=engines["v0"], epoch_store=source_store)
     nodes["v1"] = P2PNode(old_keys["v1"], {source_id: old_keys["v0"].public_key()},
         SQLiteRegistry(tmp_path / "v1-registry.sqlite"), tmp_path / "v1-p2p.sqlite",
         consensus_engine=engines["v1"], epoch_store=receiver_store)
+    joiner_store = EpochTransitionStore(tmp_path / "joiner-epochs.sqlite", members)
+    joiner = P2PNode(new_keys["n2"], {source_id: old_keys["v0"].public_key()},
+        SQLiteRegistry(tmp_path / "joiner-registry.sqlite"), tmp_path / "joiner-p2p.sqlite",
+        epoch_store=joiner_store)
 
     command = {"operation": "validator.epoch_transition",
                "transition_hash": __import__("ocw_node.epoch_transition", fromlist=["transition_hash"]).transition_hash(transition)}
@@ -201,6 +209,15 @@ def test_p2p_epoch_transition_sync_requires_old_bft_commit_and_switches_epoch(tm
             assert nodes["v1"].activate_validator_epoch(51) is True
             assert engines["v1"].members.epoch == 21
             assert engines["v1"].members.validators.keys() == new_public.keys()
+            # A newly admitted validator, absent from the old set, independently
+            # fetches and verifies the full chain before creating its BFT engine.
+            assert await joiner.synchronize_epoch_from_peer(source_id, host, port) == 1
+            joined_members = joiner_store.validator_set_for(51)
+            joined_engine = BFTStateMachine("n2", new_keys["n2"], joined_members,
+                                            tmp_path / "joiner-bft.sqlite")
+            joiner.attach_consensus_engine(joined_engine, at_height=51)
+            assert joiner.consensus_engine.members.epoch == 21
+            assert joiner.consensus_engine.active is True
         finally:
             await nodes["v0"].close()
 
