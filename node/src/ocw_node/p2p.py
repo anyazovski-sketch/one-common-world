@@ -1035,6 +1035,16 @@ class P2PNode:
                 self._require_ruleset_ready()
                 self.rules_engine.verify_command(value)
         engine.value_validator = validate_application_value
+        previous_value_validator_at = getattr(engine, "value_validator_at", None)
+        def validate_application_value_at(height, value):
+            if previous_value_validator_at is not None:
+                previous_value_validator_at(height, value)
+            if isinstance(value, Mapping) and value.get("operation") == "treasury.ledger_event":
+                if self.treasury_ledger is None:
+                    raise GovernanceError("validator has no Treasury Ledger configured")
+                self.treasury_ledger.validate_consensus_command(
+                    engine.members.epoch, height, value, value_digest(value))
+        engine.value_validator_at = validate_application_value_at
         self.validator_retired = not getattr(engine, "is_validator", True)
         def apply_synced_application_command(epoch, height, value, digest):
             if value.get("operation") == "governance.decision":
@@ -1045,6 +1055,10 @@ class P2PNode:
                 if self.rules_engine is None or value_digest(value) != digest:
                     raise P2PError("invalid or unconfigured ruleset activation command")
                 return self.rules_engine.apply_consensus_command(epoch, height, value)
+            if value.get("operation") == "treasury.ledger_event":
+                if self.treasury_ledger is None:
+                    raise P2PError("Treasury Ledger is not configured")
+                return self.treasury_ledger.apply_consensus_command(epoch, height, value, digest)
             return None
 
         self.certificate_store = CommitCertificateStore(
@@ -1063,6 +1077,10 @@ class P2PNode:
                 if self.rules_engine is None:
                     raise P2PError("Constitutional Rules Engine is not configured")
                 self.rules_engine.apply_consensus_command(engine.members.epoch, height, value)
+            elif value.get("operation") == "treasury.ledger_event":
+                if self.treasury_ledger is None:
+                    raise P2PError("Treasury Ledger is not configured")
+                self.treasury_ledger.apply_consensus_command(engine.members.epoch, height, value, digest)
             elif value.get("operation") != "validator.epoch_transition":
                 self.registry.apply_consensus_command(engine.members.epoch, height, value, digest)
             if previous_commit_handler is not None:
