@@ -188,6 +188,32 @@ class CommitCertificateStore:
             certificates.append(certificate)
         return certificates
 
+    def export_epoch_range(self, epoch: int, start_height: int, limit: int,
+                           validator_set) -> list[dict[str, Any]]:
+        """Export a bounded historical epoch range after verifying every certificate."""
+        for field, value in (("epoch", epoch), ("start_height", start_height)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise CommitCertificateError("invalid " + field)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise CommitCertificateError("sync limit must be between 1 and 100")
+        if validator_set.epoch != epoch:
+            raise CommitCertificateError("historical ValidatorSet epoch mismatch")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT height,certificate_json FROM commit_certificates "
+                "WHERE epoch=? AND height>=? ORDER BY height LIMIT ?",
+                (epoch, start_height, limit)).fetchall()
+        certificates = []
+        expected = start_height
+        for row in rows:
+            if row["height"] != expected:
+                raise CommitCertificateError("local certificate archive has a history gap")
+            certificate = json.loads(row["certificate_json"])
+            verify_commit_certificate_for_members(certificate, validator_set)
+            certificates.append(certificate)
+            expected += 1
+        return certificates
+
     def import_and_apply(self, certificate: Mapping[str, Any]) -> bool:
         """Verify and archive first; only then apply the certified command locally."""
         self.verify(certificate)
