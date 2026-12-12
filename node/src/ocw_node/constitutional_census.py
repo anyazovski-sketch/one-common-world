@@ -149,6 +149,7 @@ class ConstitutionalIdentityCensus:
     def __init__(self,database: str|Path,checkpoint_manager,rules_engine=None):
         self.database=str(database); self.checkpoint_manager=checkpoint_manager
         self.rules_engine=rules_engine
+        self.admission_gate=None
         with sqlite3.connect(self.database) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS census_certificates(
                 census_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,height INTEGER NOT NULL,
@@ -159,6 +160,8 @@ class ConstitutionalIdentityCensus:
                 PRIMARY KEY(epoch,height,ruleset_hash))""")
 
     def build_vote(self,checkpoint_certificate,snapshot,ruleset_hash=None):
+        if self.admission_gate is not None:
+            self.admission_gate()
         if self.rules_engine is not None:
             self.rules_engine.require_bootstrap_verified()
         manager=self.checkpoint_manager; manager.verify_certificate(checkpoint_certificate)
@@ -210,10 +213,11 @@ class ConstitutionalIdentityCensus:
             db.commit()
         return vote
 
-    def assemble_certificate(self,votes):
+    def assemble_certificate(self,votes,epoch=None):
         if not votes: raise CensusError("votes required")
         statement=_statement({k:v for k,v in votes[0].items() if k not in {"validator_id","signature"}})
-        members=self.checkpoint_manager.engine.members
+        target_epoch = statement["epoch"] if epoch is None else epoch
+        members=self.checkpoint_manager.members_for_epoch(target_epoch)
         if statement["validator_set_hash"]!=_validator_set_hash(members):
             raise CensusError("validator set mismatch")
         signers=set()
@@ -245,7 +249,7 @@ class ConstitutionalIdentityCensus:
                     statement["epoch"], statement["height"], statement["ruleset_hash"])
             except Exception as exc:
                 raise CensusError("census uses an unknown, stale or unratified ruleset: " + str(exc)) from exc
-        if self.assemble_certificate(certificate["votes"])["statement"]!=statement:
+        if self.assemble_certificate(certificate["votes"], epoch=statement["epoch"])["statement"]!=statement:
             raise CensusError("certificate statement mismatch")
         return True
 
