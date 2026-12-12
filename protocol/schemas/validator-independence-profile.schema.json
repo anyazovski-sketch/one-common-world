@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://onecommonworld.org/protocol/schemas/validator-independence-profile.schema.json",
+  "title": "OCW Validator Independence Profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "protocol_version",
+    "validator_id",
+    "epoch",
+    "control_domain",
+    "organization_domain",
+    "key_custody_domain",
+    "hosting_provider",
+    "hosting_region",
+    "network_asn",
+    "network_domain",
+    "software_build_hash",
+    "evidence_refs",
+    "signature"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "ocw-validator-independence-profile"
+    },
+    "protocol_version": {
+      "const": "0.1.0"
+    },
+    "validator_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "control_domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "organization_domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "key_custody_domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "hosting_provider": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "hosting_region": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "network_asn": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "network_domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "software_build_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "evidence_refs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}
