@@ -105,11 +105,13 @@ class MultiSourceStateVerifier:
     def __init__(self, validator_set, peer_to_validator: Mapping[str, str],
                  fetch_attestation: Callable[[str], Any],
                  verify_checkpoint_certificate: Callable[[Mapping[str, Any]], Any],
-                 verify_evidence: Callable[[Mapping[str, Any]], Any] | None = None):
+                 verify_evidence: Callable[[Mapping[str, Any]], Any]):
         self.validator_set = validator_set
         self.peer_to_validator = dict(peer_to_validator)
         self.fetch_attestation = fetch_attestation
         self.verify_checkpoint_certificate = verify_checkpoint_certificate
+        if not callable(verify_evidence):
+            raise MultiSourceVerificationError("independent local evidence verifier is mandatory")
         self.verify_evidence = verify_evidence
         if len(set(self.peer_to_validator.values())) != len(self.peer_to_validator):
             raise MultiSourceVerificationError("peer map contains duplicate validator identities")
@@ -172,10 +174,9 @@ class MultiSourceStateVerifier:
                 "no unique 2f+1 matching state-attestation quorum; node must remain quarantined"
             )
         digest, signers = winners[0]
-        if self.verify_evidence is not None:
-            result = await self._call(self.verify_evidence, evidence or {})
-            if result is not True:
-                raise MultiSourceVerificationError("local recovery evidence failed independent verification")
+        result = await self._call(self.verify_evidence, evidence or {})
+        if result is not True:
+            raise MultiSourceVerificationError("local recovery evidence failed independent verification")
         representative = accepted[signers[0]]
         return {
             "status": "verified",
