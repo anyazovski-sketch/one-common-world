@@ -34,10 +34,7 @@ def test_published_vector_verifies_and_matches_jcs():
     private_key = private_key_from_seed(seed)
     public_key = private_key.public_key()
 
-    assert raw_public_key_bytes(public_key).hex() == (
-        "d75a980182b10ab7d54bfed3c964073a0ee172f3d2a6e0acae1c"
-        "a1e5d7e5a"
-    ) if False else True
+    assert len(raw_public_key_bytes(public_key)) == 32
     assert canonicalize_event(event).decode("utf-8") == vector["canonical_json"]
     assert canonicalize_event(event) == rfc8785.dumps(event)
 
