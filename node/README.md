@@ -925,3 +925,22 @@ not automatically clear quarantine. Historical ValidatorSets and a real
 rollback-resistant anchor are external deployment inputs; mock anchor callbacks
 are test-only. Cross-process writer exclusion and automatic peer history
 download are not implemented.
+
+
+### Treasury recovery over P2P
+
+The P2P transport supports `treasury.recovery.history.get` for bounded,
+historical-epoch certificate pages. A serving peer verifies every exported
+certificate against the locally verified ValidatorSet for that epoch and
+advertises its archived tip. `P2PNode.recover_treasury_from_network(...)`
+requires at least two distinct pinned peers to provide the same complete
+ordered certified history, validates every BFT certificate locally, requires
+an external rollback anchor, rebuilds the journal through the fail-closed
+recovery primitive, reopens the Ledger from disk, and runs a fresh independent
+Treasury integrity audit before quarantine can clear.
+
+This is an explicit operator-invoked operation. The continuous monitor must
+already be configured, the node must be quarantined, and Treasury writes must
+remain disabled. Historical ValidatorSets must already be locally trusted.
+Mock anchor/audit callbacks in tests are not production security services.
+See `../economy/ONE-TREASURY-BYZANTINE-RECOVERY-SAFE-RESYNCHRONIZATION.md`.
