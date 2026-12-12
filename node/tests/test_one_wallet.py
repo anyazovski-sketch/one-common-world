@@ -220,3 +220,10 @@ def test_transaction_retry_remains_idempotent_after_snapshot_restore(tmp_path):
     assert restored_engine.apply_bft_committed_transfer(event, 0, 3) is False
     assert restored.balances() == before
     assert restored._wallet_transactions["tx-1"]
+
+def test_wallet_event_cannot_bypass_bft_finality_with_local_event_id():
+    ledger, engine, key, _ = setup_wallets()
+    event = signed_transfer(engine, key)
+    with pytest.raises(LedgerError, match="WALLET_TRANSFER_REQUIRES_BFT_FINALITY"):
+        ledger.process_event(event)
+    assert engine.balance_atomic("wallet-sender") == 100000
