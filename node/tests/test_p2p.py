@@ -290,13 +290,19 @@ def test_treasury_replica_attestation_endpoint_is_nonce_and_validator_bound(tmp_
         last_hash = "sha256:" + "0" * 64
         def export_snapshot_state(self):
             return {"balances": {}, "reservations": {}, "payments": {}}
+        def validate_consensus_command(self, *args):
+            return True
+        def apply_consensus_command(self, *args):
+            return True
     ledger = Ledger()
     signer = ExternalEd25519Signer(key.public_key(), key.sign)
     provider = lambda epoch, height, nonce: create_replica_attestation(ledger, "v0", epoch, height, nonce, signer)
     node = P2PNode(key, {}, SQLiteRegistry(tmp_path / "registry.sqlite"),
-                   tmp_path / "p2p.sqlite", consensus_engine=SimpleNamespace(
-                       members=members, validator_id="v0", last_committed_height=12),
-                   treasury_ledger=ledger, treasury_replica_attestation_provider=provider)
+                   tmp_path / "p2p.sqlite", treasury_ledger=ledger,
+                   treasury_replica_attestation_provider=provider)
+    node.consensus_engine = SimpleNamespace(
+        members=members, validator_id="v0", last_committed_height=12)
+    node.validator_retired = False
     result = asyncio.run(node._dispatch("treasury.replica.attestation.get", {
         "epoch": 0, "height": 12, "nonce": "nonce-for-treasury-audit-0001",
     }))
