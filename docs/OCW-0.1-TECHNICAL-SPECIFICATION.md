@@ -101,7 +101,9 @@ Current project decisions:
 - New token emission is stopped.
 - The network may replenish its available ONE balance through transaction fees.
 - A transaction fee MUST NOT be zero.
-- The accepted fee model is a strictly positive fixed component plus a strictly positive percentage component, calculated with integer arithmetic and upward rounding to the smallest atomic unit.
+- ONE has exactly two decimal places: 1 ONE = 100 indivisible atomic units; 1 atomic unit = 0.01 ONE. Values smaller than 0.01 ONE MUST be rejected, not rounded.
+- All balances, transfers, fees, rewards, and ledger entries MUST be represented as integer counts of atomic units. Floating-point arithmetic MUST NOT be used.
+- The accepted fee model is a strictly positive fixed component plus a strictly positive percentage component, calculated with integer arithmetic and upward rounding to the next atomic unit.
 - Fee collection redistributes existing ONE and MUST NOT create new tokens.
 - Exact numerical fee parameters and routing shares require a separate governance decision; see [ONE Transaction Fee Specification](../economy/ONE-TRANSACTION-FEE-SPEC.md).
 - A wallet is linked to a ONE ID.
@@ -144,7 +146,7 @@ The protocol uses semantic versioning (SemVer). Breaking changes require a major
 
 ## 16. Open issues
 
-The following are intentionally unresolved and MUST be settled before claiming interoperability or production readiness: canonical JSON rules and signature preimage; ONE ID document format and cryptographic key identifiers; distributed identity-control protocol and recovery thresholds; node discovery, trust configuration, replication, and conflict resolution; API endpoint definitions and error model; numerical ONE fee parameters (atomic-unit precision, fixed amount, percentage rate), fee-routing shares, and treasury replenishment flow; genesis allocation record and auditable ledger format; privacy-preserving, Sybil-resistant participation and voting eligibility.
+The following are intentionally unresolved and MUST be settled before claiming interoperability or production readiness: canonical JSON rules and signature preimage; ONE ID document format and cryptographic key identifiers; distributed identity-control protocol and recovery thresholds; node discovery, trust configuration, replication, and conflict resolution; API endpoint definitions and error model; numerical ONE fee parameters (fixed amount and percentage rate), fee-routing shares, and treasury replenishment flow; genesis allocation record and auditable ledger format; privacy-preserving, Sybil-resistant participation and voting eligibility.
 
 ---
 
