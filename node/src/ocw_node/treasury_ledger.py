@@ -134,7 +134,8 @@ class TreasuryLedger:
     @_synchronized
     def fund_genesis(self, amount_atomic, event_id, idempotency_key="genesis:opening"):
         parse_atomic(amount_atomic, True)
-        if self._journal: raise LedgerError("STATE_CONFLICT")
+        if self._journal and ("genesis", idempotency_key) not in self._idempotency:
+            raise LedgerError("STATE_CONFLICT")
         return self._commit(event_id,"treasury.genesis.funded.v1","genesis",idempotency_key,
             {"amount_atomic":amount_atomic},[
             Posting("TREASURY_AVAILABLE","DEBIT",amount_atomic),
