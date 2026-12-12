@@ -12,6 +12,7 @@ from typing import Any, Callable, Mapping
 
 import rfc8785
 
+from .bft import BFTObserverContext
 from .commit_sync import verify_commit_certificate_for_members
 from .epoch_transition import validator_set_hash
 from .state_checkpoint import _validate_snapshot_contents, export_snapshot
@@ -51,6 +52,7 @@ class BootstrapReport:
     census_certificates: int = 0
     governance_proposals: int = 0
     finalized_decisions: int = 0
+    node_role: str | None = None
     error: str | None = None
 
 
@@ -66,8 +68,9 @@ class UnifiedNodeBootstrap:
         attached after the BFT engine is created);
       * a GovernanceStore using the same Registry, Census manager and Rules Engine.
 
-    engine_factory(members) must return a fresh BFTStateMachine for the selected
-    validator set. The checkpoint import itself rejects a non-fresh BFT engine.
+    By default the coordinator creates a verification-only BFTObserverContext,
+    allowing ordinary non-validator nodes to join. An optional engine_factory
+    may instead return a fresh BFTStateMachine when this node is a validator.
     """
 
     def __init__(
@@ -78,7 +81,7 @@ class UnifiedNodeBootstrap:
         port: int,
         checkpoint_epoch: int,
         checkpoint_height: int,
-        engine_factory: Callable[[Any], Any],
+        engine_factory: Callable[[Any], Any] | None = None,
         *,
         expected_genesis_validator_set_hash: str | None = None,
         expected_genesis_ruleset_hash: str | None = None,
@@ -136,8 +139,8 @@ class UnifiedNodeBootstrap:
             node.client_ssl_context is None or node.server_ssl_context is None
         ):
             raise BootstrapError("production bootstrap requires both P2P client and server TLS contexts")
-        if not callable(self.engine_factory):
-            raise BootstrapError("a fresh BFT engine factory is required")
+        if self.engine_factory is not None and not callable(self.engine_factory):
+            raise BootstrapError("engine_factory must be callable when supplied")
         if not 1 <= self.governance_page_size <= 100 or not 1 <= self.certificate_batch_size <= 100:
             raise BootstrapError("invalid bootstrap page/batch size")
 
@@ -286,8 +289,11 @@ class UnifiedNodeBootstrap:
             self._stage("checkpoint")
             if node.consensus_engine is not None:
                 raise BootstrapError("bootstrap requires a fresh BFT engine; an existing engine is unsafe")
-            engine = self.engine_factory(members)
+            engine = (self.engine_factory(members) if self.engine_factory is not None
+                      else BFTObserverContext(
+                          members, node.state_db + ".bootstrap-observer.sqlite3"))
             node.attach_consensus_engine(engine, self.checkpoint_height, epoch=self.checkpoint_epoch)
+            self.report.node_role = "validator" if getattr(engine, "is_validator", True) else "observer"
             census = node.governance_store.census_manager
             census.checkpoint_manager = node.checkpoint_manager
             if not await node.synchronize_checkpoint_from_peer(
