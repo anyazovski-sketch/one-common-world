@@ -67,8 +67,8 @@ def _parse_time(value: str) -> datetime:
         result = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except (AttributeError, ValueError) as exc:
         raise P2PError("invalid envelope timestamp") from exc
-    if result.tzinfo is None:
-        raise P2PError("envelope timestamp must include timezone")
+    if result.tzinfo is None or result.utcoffset().total_seconds() != 0:
+        raise P2PError("envelope timestamp must be UTC")
     return result.astimezone(timezone.utc)
 
 
@@ -104,7 +104,9 @@ def verify_envelope(envelope: Mapping[str, Any], trusted_peers: Mapping[str, Ed2
     if envelope["message_type"] not in SUPPORTED_MESSAGES:
         raise P2PError("unsupported P2P message type")
     message_id = envelope["message_id"]
-    if not isinstance(message_id, str) or len(message_id) < 22 or len(message_id) > 128:
+    if (not isinstance(message_id, str) or not message_id.isascii()
+            or len(message_id) < 22 or len(message_id) > 128
+            or not all(ch.isalnum() or ch in "-_" for ch in message_id)):
         raise P2PError("invalid P2P message_id")
     sent = _parse_time(envelope["sent_at"])
     current = now or datetime.now(timezone.utc)
