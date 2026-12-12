@@ -22,13 +22,14 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from .crypto import _check_safe_integers, raw_public_key_bytes, strict_json_loads
 from .distributed_one_id import SQLiteRegistry
 from .commit_sync import CommitCertificateStore, CommitCertificateError, async_sync_from_peer
+from .state_checkpoint import StateCheckpointManager, CheckpointError
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get"}
 
 
 class P2PError(ValueError):
@@ -175,6 +176,12 @@ class P2PNode:
             # Close the crash window between BFT finality, certificate archival,
             # and local Registry application.
             self.certificate_store.recover_after_restart()
+            self.checkpoint_manager = StateCheckpointManager(
+                str(state_db) + ".checkpoints.sqlite3", self.consensus_engine,
+                self.registry, self.certificate_store
+            )
+        else:
+            self.checkpoint_manager = None
         self.state_db = str(state_db)
         self.server = None
         self._seen_lock = asyncio.Lock()
@@ -316,6 +323,17 @@ class P2PNode:
                 raise P2PError("sync limit must be between 1 and 100")
             certificates = self.certificate_store.export_range(start, limit)
             return {"certificates": certificates, "epoch": self.consensus_engine.members.epoch}
+        if message_type == "consensus.checkpoint.get":
+            if self.checkpoint_manager is None:
+                raise P2PError("this node has no checkpoint manager configured")
+            epoch, height = payload.get("epoch"), payload.get("height")
+            if epoch != self.consensus_engine.members.epoch or isinstance(height, bool) or not isinstance(height, int) or height < 0:
+                raise P2PError("invalid checkpoint request")
+            try:
+                package = self.checkpoint_manager.get_package(epoch, height)
+            except CheckpointError as exc:
+                raise P2PError("checkpoint unavailable: " + str(exc)) from exc
+            return {"package": package}
         raise P2PError("unsupported P2P message")
 
     async def request(self, peer_id: str, host: str, port: int,
@@ -338,6 +356,49 @@ class P2PNode:
         finally:
             writer.close()
             await writer.wait_closed()
+
+    def create_checkpoint_vote(self, height: int) -> dict[str, Any]:
+        if self.checkpoint_manager is None:
+            raise P2PError("this node has no checkpoint manager configured")
+        try:
+            return self.checkpoint_manager.create_vote(height)
+        except CheckpointError as exc:
+            raise P2PError("checkpoint vote refused: " + str(exc)) from exc
+
+    def assemble_checkpoint_certificate(self, votes: list[Mapping[str, Any]]) -> dict[str, Any]:
+        if self.checkpoint_manager is None:
+            raise P2PError("this node has no checkpoint manager configured")
+        try:
+            return self.checkpoint_manager.assemble_certificate(votes)
+        except CheckpointError as exc:
+            raise P2PError("checkpoint certificate rejected: " + str(exc)) from exc
+
+    def export_checkpoint_package(self, certificate: Mapping[str, Any]) -> dict[str, Any]:
+        if self.checkpoint_manager is None:
+            raise P2PError("this node has no checkpoint manager configured")
+        try:
+            return self.checkpoint_manager.create_package(certificate)
+        except CheckpointError as exc:
+            raise P2PError("checkpoint export failed: " + str(exc)) from exc
+
+    def import_checkpoint_package(self, package: Mapping[str, Any]) -> bool:
+        if self.checkpoint_manager is None:
+            raise P2PError("this node has no checkpoint manager configured")
+        try:
+            return self.checkpoint_manager.import_package(package)
+        except CheckpointError as exc:
+            raise P2PError("checkpoint import failed: " + str(exc)) from exc
+
+    async def synchronize_checkpoint_from_peer(self, peer_id: str, host: str, port: int,
+                                                epoch: int, height: int) -> bool:
+        if self.checkpoint_manager is None:
+            raise P2PError("this node has no checkpoint manager configured")
+        response = await self.request(peer_id, host, port, "consensus.checkpoint.get",
+                                      {"epoch": epoch, "height": height})
+        package = response.get("package")
+        if not isinstance(package, Mapping):
+            raise P2PError("peer returned no checkpoint package")
+        return self.import_checkpoint_package(package)
 
     async def synchronize_from_peer(self, peer_id: str, host: str, port: int,
                                      start_height: int | None = None, limit: int = 100) -> int:
