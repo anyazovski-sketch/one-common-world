@@ -405,8 +405,8 @@ class P2PNode:
             await writer.wait_closed()
 
     async def synchronize_epoch_from_peer(self, peer_id: str, host: str, port: int) -> int:
-        if self.epoch_store is None or self.consensus_engine is None:
-            raise P2PError("validator epoch transition is not configured")
+        if self.epoch_store is None:
+            raise P2PError("validator epoch transition store is not configured")
         response = await self.request(peer_id, host, port, "consensus.epoch.get", {})
         packages = response.get("anchored_transitions")
         if not isinstance(packages, list) or len(packages) > 256:
@@ -420,21 +420,66 @@ class P2PNode:
             if not isinstance(transition_certificate, Mapping) or not isinstance(anchor_certificate, Mapping):
                 continue
             transition = transition_certificate.get("transition", {})
+            if not isinstance(transition, Mapping):
+                raise P2PError("malformed transition statement")
             if transition.get("to_epoch") <= self.epoch_store.latest_set.epoch:
                 continue
-            if transition.get("from_epoch") != self.consensus_engine.members.epoch:
-                break
             try:
                 self.epoch_store.add(transition_certificate)
-                verify_commit_certificate_for_members(anchor_certificate, self.consensus_engine.members)
-                self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate,
-                                                       self.consensus_engine.members)
-                self.certificate_store.import_and_apply(anchor_certificate)
+                chain = self.epoch_store.export_chain()
+                index = transition["from_epoch"] - self.epoch_store.genesis_set.epoch
+                if index < 0 or index >= len(chain):
+                    raise EpochTransitionError("transition source epoch is not in the trusted chain")
+                old_set = (self.epoch_store.genesis_set if transition["from_epoch"] == self.epoch_store.genesis_set.epoch
+                           else self.epoch_store._set_from_transition(chain[index - 1]["transition"]))
+                verify_commit_certificate_for_members(anchor_certificate, old_set)
+                self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate, old_set)
+                if self.consensus_engine is not None:
+                    if transition["from_epoch"] != self.consensus_engine.members.epoch:
+                        break
+                    self.certificate_store.import_and_apply(anchor_certificate)
+                    # Existing validators advance one epoch at a time so their old BFT
+                    # state is anchored before changing the engine's active membership.
+                    accepted += 1
+                    break
+                accepted += 1
             except (EpochTransitionError, CommitCertificateError) as exc:
                 raise P2PError("peer supplied an invalid epoch transition: " + str(exc)) from exc
-            accepted += 1
-            break  # One epoch at a time; activation is required before validating the next anchor.
         return accepted
+
+    def attach_consensus_engine(self, engine, at_height: int) -> None:
+        """Attach a newly bootstrapped validator engine after verifying its epoch chain."""
+        if self.epoch_store is None:
+            raise P2PError("validator epoch transition store is not configured")
+        if isinstance(at_height, bool) or not isinstance(at_height, int) or at_height < 0:
+            raise P2PError("invalid validator bootstrap height")
+        from .epoch_transition import validator_set_hash
+        expected = self.epoch_store.validator_set_for(at_height)
+        if engine.members.epoch != expected.epoch or validator_set_hash(engine.members) != validator_set_hash(expected):
+            raise P2PError("BFT engine membership does not match the verified epoch at bootstrap height")
+        for certificate in self.epoch_store.export_chain():
+            transition = certificate["transition"]
+            if transition["activation_height"] <= at_height:
+                if self.epoch_store.get_commit_anchor(transition["to_epoch"]) is None:
+                    raise P2PError("verified epoch chain is missing a required BFT commit anchor")
+        self.consensus_engine = engine
+        self.validator_retired = False
+        self.certificate_store = CommitCertificateStore(
+            self.certificate_db, engine, self.registry)
+        previous_commit_handler = engine.commit_handler
+
+        def apply_finalized_command(height, value, digest):
+            certificate = self.certificate_store.build_local(height)
+            self.certificate_store.store(certificate)
+            if value.get("operation") != "validator.epoch_transition":
+                self.registry.apply_consensus_command(engine.members.epoch, height, value, digest)
+            if previous_commit_handler is not None:
+                previous_commit_handler(height, value, digest)
+
+        engine.commit_handler = apply_finalized_command
+        self.certificate_store.recover_after_restart()
+        self.checkpoint_manager = StateCheckpointManager(
+            self.checkpoint_db, engine, self.registry, self.certificate_store)
 
     async def broadcast_epoch_transition(self, transition_certificate: Mapping[str, Any],
                                           commit_certificate: Mapping[str, Any]) -> int:
