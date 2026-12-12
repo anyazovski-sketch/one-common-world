@@ -85,10 +85,11 @@ def _synchronized(method):
 
 class TreasuryLedger:
     """Append-only double-entry ledger with atomic reservations and replay guards."""
-    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None, snapshot_path: str | Path | None = None, snapshot_verifier=None, wallet_transfer_validator=None, wallet_deposit_validator=None):
+    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None, snapshot_path: str | Path | None = None, snapshot_verifier=None, wallet_transfer_validator=None, wallet_deposit_validator=None, allocation_authorization_validator=None):
         self.ledger_id = ledger_id
         self.wallet_transfer_validator = wallet_transfer_validator
         self.wallet_deposit_validator = wallet_deposit_validator
+        self.allocation_authorization_validator = allocation_authorization_validator
         self._lock = threading.RLock()
         self._balances = {k: 0 for k in ACCOUNTS}
         self._journal: list[JournalEntry] = []
@@ -380,6 +381,15 @@ class TreasuryLedger:
 
     def _restore_derived_state(self, entry):
         payload = entry.payload
+        if entry.event_type == "treasury.autonomous.reservation.created.v1":
+            if self.allocation_authorization_validator is None:
+                raise PersistenceError("JOURNAL_ALLOCATION_VERIFIER_REQUIRED")
+            try:
+                accepted = self.allocation_authorization_validator(dict(payload))
+            except Exception as exc:
+                raise PersistenceError("JOURNAL_ALLOCATION_AUTHORIZATION_INVALID") from exc
+            if accepted is not True:
+                raise PersistenceError("JOURNAL_ALLOCATION_AUTHORIZATION_INVALID")
         if entry.event_type == "economy.wallet.deposit.settled.v1":
             if self.wallet_deposit_validator is None:
                 raise PersistenceError("JOURNAL_WALLET_DEPOSIT_VERIFIER_REQUIRED")
@@ -404,7 +414,7 @@ class TreasuryLedger:
                     or nonce <= self._wallet_nonces.get(sender, 0)):
                 raise PersistenceError("JOURNAL_WALLET_NONCE_INVALID")
             self._wallet_nonces[sender] = nonce
-        elif entry.event_type == "treasury.reservation.created.v1":
+        elif entry.event_type in {"treasury.reservation.created.v1", "treasury.autonomous.reservation.created.v1"}:
             amount = parse_atomic(payload["amount_atomic"], True)
             reservation_id = payload["reservation_id"]
             if reservation_id in self._reservations:
@@ -455,6 +465,44 @@ class TreasuryLedger:
             if payment_id in self._payments:
                 raise PersistenceError("JOURNAL_DUPLICATE_PAYMENT")
             self._payments[payment_id] = expected
+
+    @_synchronized
+    def _create_autonomous_reservation(self, payload, event_id, idempotency_key):
+        required = {"reservation_id", "award_id", "application_id",
+                    "beneficiary_one_id", "destination_wallet", "amount_atomic",
+                    "allocation_epoch", "policy_version", "policy_digest",
+                    "evidence_digest", "authorization_proof"}
+        if not isinstance(payload, dict) or set(payload) != required:
+            raise LedgerError("AUTONOMOUS_ALLOCATION_SCHEMA_INVALID")
+        if not all(isinstance(payload[key], str) and payload[key] for key in required):
+            raise LedgerError("AUTONOMOUS_ALLOCATION_SCHEMA_INVALID")
+        amount = parse_atomic(payload["amount_atomic"], True)
+        if self.allocation_authorization_validator is None:
+            raise LedgerError("ALLOCATION_AUTHORIZATION_VERIFIER_REQUIRED")
+        try:
+            accepted = self.allocation_authorization_validator(dict(payload))
+        except Exception as exc:
+            raise LedgerError("ALLOCATION_AUTHORIZATION_INVALID") from exc
+        if accepted is not True:
+            raise LedgerError("ALLOCATION_AUTHORIZATION_INVALID")
+        reservation_id = payload["reservation_id"]
+        if reservation_id in self._reservations:
+            old = self._reservations[reservation_id]
+            if old["payload"] == payload and old["event_id"] == event_id:
+                return False
+            raise LedgerError("STATE_CONFLICT")
+        committed = self._commit(
+            event_id, "treasury.autonomous.reservation.created.v1", "allocation",
+            idempotency_key, payload, [
+                Posting("TREASURY_RESERVED", "DEBIT", payload["amount_atomic"]),
+                Posting("TREASURY_AVAILABLE", "CREDIT", payload["amount_atomic"]),
+            ])
+        if committed:
+            self._reservations[reservation_id] = {
+                "payload": dict(payload), "event_id": event_id,
+                "original": amount, "settled": 0, "released": 0,
+            }
+        return committed
 
     @_synchronized
     def _settle_wallet_deposit(self, payload, event_id, idempotency_key):
@@ -671,7 +719,7 @@ class TreasuryLedger:
     @_synchronized
     def validate_consensus_command(self, epoch, height, value, digest):
         event = self._consensus_event(epoch, height, value, digest)
-        shadow = TreasuryLedger(self.ledger_id, wallet_transfer_validator=self.wallet_transfer_validator, wallet_deposit_validator=self.wallet_deposit_validator)
+        shadow = TreasuryLedger(self.ledger_id, wallet_transfer_validator=self.wallet_transfer_validator, wallet_deposit_validator=self.wallet_deposit_validator, allocation_authorization_validator=self.allocation_authorization_validator)
         shadow._balances = dict(self._balances)
         shadow._journal = list(self._journal)
         shadow._idempotency = dict(self._idempotency)
@@ -737,6 +785,8 @@ class TreasuryLedger:
             return self.fund_genesis(p["amount_atomic"],eid,key)
         if kind == "treasury.reservation.created.v1":
             return self.reserve(**p,event_id=eid,idempotency_key=key)
+        if kind == "treasury.autonomous.reservation.created.v1":
+            return self._create_autonomous_reservation(p, eid, key)
         if kind == "treasury.reservation.released.v1":
             return self.release(**p,event_id=eid,idempotency_key=key)
         if kind == "treasury.payment.authorized.v1":
