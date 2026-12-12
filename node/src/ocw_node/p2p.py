@@ -361,15 +361,22 @@ class P2PNode:
             if not isinstance(transition_certificate, Mapping) or not isinstance(anchor_certificate, Mapping):
                 raise P2PError("epoch publish requires transition and BFT commit certificates")
             try:
-                self.epoch_store.add(transition_certificate)
                 transition = transition_certificate["transition"]
+                governance_bundle = payload.get("governance_bundle")
+                if self.governance_store is not None:
+                    if not isinstance(governance_bundle, Mapping):
+                        raise P2PError("constitutional governance authorization is required")
+                    self.governance_store.verify_governed_validator_transition(governance_bundle, transition)
+                self.epoch_store.add(transition_certificate)
                 old_set = self.epoch_store.genesis_set if transition["from_epoch"] == self.epoch_store.genesis_set.epoch else self.epoch_store._set_from_transition(
                     self.epoch_store.export_chain()[transition["from_epoch"] - self.epoch_store.genesis_set.epoch - 1]["transition"])
                 verify_commit_certificate_for_members(anchor_certificate, old_set)
                 self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate, old_set)
+                if self.governance_store is not None:
+                    self.epoch_store.record_governance_authorization(transition["to_epoch"], governance_bundle)
                 if anchor_certificate["epoch"] == self.consensus_engine.members.epoch:
                     self.certificate_store.import_and_apply(anchor_certificate)
-            except (EpochTransitionError, CommitCertificateError, IndexError) as exc:
+            except (EpochTransitionError, CommitCertificateError, GovernanceError, IndexError) as exc:
                 raise P2PError("epoch transition rejected: " + str(exc)) from exc
             return {"accepted": True, "to_epoch": transition["to_epoch"]}
         if message_type == "governance.sync":
@@ -477,6 +484,11 @@ class P2PNode:
             if transition.get("to_epoch") <= self.epoch_store.latest_set.epoch:
                 continue
             try:
+                governance_bundle = package.get("governance_bundle")
+                if self.governance_store is not None:
+                    if not isinstance(governance_bundle, Mapping):
+                        raise GovernanceError("peer omitted constitutional governance authorization")
+                    self.governance_store.verify_governed_validator_transition(governance_bundle, transition)
                 self.epoch_store.add(transition_certificate)
                 chain = self.epoch_store.export_chain()
                 index = transition["from_epoch"] - self.epoch_store.genesis_set.epoch
@@ -486,6 +498,8 @@ class P2PNode:
                            else self.epoch_store._set_from_transition(chain[index - 1]["transition"]))
                 verify_commit_certificate_for_members(anchor_certificate, old_set)
                 self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate, old_set)
+                if self.governance_store is not None:
+                    self.epoch_store.record_governance_authorization(transition["to_epoch"], governance_bundle)
                 if self.consensus_engine is not None:
                     if transition["from_epoch"] != self.consensus_engine.members.epoch:
                         break
@@ -495,7 +509,7 @@ class P2PNode:
                     accepted += 1
                     break
                 accepted += 1
-            except (EpochTransitionError, CommitCertificateError) as exc:
+            except (EpochTransitionError, CommitCertificateError, GovernanceError) as exc:
                 raise P2PError("peer supplied an invalid epoch transition: " + str(exc)) from exc
         return accepted
 
@@ -534,13 +548,21 @@ class P2PNode:
             self.checkpoint_db, engine, self.registry, self.certificate_store)
 
     async def broadcast_epoch_transition(self, transition_certificate: Mapping[str, Any],
-                                          commit_certificate: Mapping[str, Any]) -> int:
+                                          commit_certificate: Mapping[str, Any],
+                                          governance_bundle: Mapping[str, Any] | None = None) -> int:
         if self.epoch_store is None:
             raise P2PError("validator epoch transition store is not configured")
         if not self.consensus_peers:
             return 0
+        if self.governance_store is not None:
+            if not isinstance(governance_bundle, Mapping):
+                raise P2PError("constitutional governance authorization is required")
+            self.governance_store.verify_governed_validator_transition(
+                governance_bundle, transition_certificate["transition"])
         payload = {"transition_certificate": dict(transition_certificate),
                    "commit_certificate": dict(commit_certificate)}
+        if governance_bundle is not None:
+            payload["governance_bundle"] = dict(governance_bundle)
         results = await asyncio.gather(*[
             self.request(peer_id, host, port, "consensus.epoch.publish", payload)
             for peer_id, (host, port) in self.consensus_peers.items()
