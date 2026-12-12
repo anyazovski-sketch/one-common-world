@@ -152,7 +152,9 @@ class UnifiedNodeBootstrap:
             node.client_ssl_context is None or node.server_ssl_context is None
         ):
             raise BootstrapError("production bootstrap requires both P2P client and server TLS contexts")
-        if self.multi_source_verifier is None or not callable(getattr(self.multi_source_verifier, "verify", None)):
+        if (self.multi_source_verifier is None
+                or not callable(getattr(self.multi_source_verifier, "verify", None))
+                or not callable(getattr(self.multi_source_verifier, "verify_evidence", None))):
             raise BootstrapError("a configured MultiSourceStateVerifier is mandatory for bootstrap admission")
         if self.engine_factory is not None and not callable(self.engine_factory):
             raise BootstrapError("engine_factory must be callable when supplied")
@@ -406,9 +408,13 @@ class UnifiedNodeBootstrap:
                     or verification.get("epoch") != self.checkpoint_epoch
                     or verification.get("height") != self.checkpoint_height
                     or not isinstance(verification.get("validator_ids"), list)
+                    or any(not isinstance(item, str) or not item for item in verification["validator_ids"])
                     or len(set(verification["validator_ids"])) < getattr(
                         self.multi_source_verifier.validator_set, "quorum_size", 1
-                    )):
+                    )
+                    or not isinstance(verification.get("state_commitment"), str)
+                    or len(verification["state_commitment"]) != 64
+                    or any(ch not in "0123456789abcdef" for ch in verification["state_commitment"])):
                 raise BootstrapError("multi-source verification did not return a valid distinct-validator quorum")
             self.report.multi_source_validator_ids = sorted(set(verification["validator_ids"]))
             self.report.multi_source_state_commitment = verification.get("state_commitment")
