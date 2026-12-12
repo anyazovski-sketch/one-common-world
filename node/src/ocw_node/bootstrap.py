@@ -6,13 +6,14 @@ consensus mechanism: every imported object is verified by its owning subsystem.
 """
 from __future__ import annotations
 
-import asyncio
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
+import rfc8785
+
 from .commit_sync import verify_commit_certificate_for_members
 from .epoch_transition import validator_set_hash
-from .p2p import P2PError
 from .state_checkpoint import _validate_snapshot_contents, export_snapshot
 
 
@@ -223,8 +224,8 @@ class UnifiedNodeBootstrap:
                 )
                 current = ledger.get(proposal_id)
             if (current is None or current["bundle"] != bundle
-                    or current["decision_hash"] != __import__("hashlib").sha256(
-                        __import__("rfc8785").dumps(dict(bundle["decision"]))).hexdigest()):
+                    or current["decision_hash"] != hashlib.sha256(
+                        rfc8785.dumps(dict(bundle["decision"]))).hexdigest()):
                 raise BootstrapError("Governance decision ledger does not match the certified proposal bundle")
             finalized_count += 1
         return finalized_count
@@ -298,7 +299,6 @@ class UnifiedNodeBootstrap:
                     if bundle.get("state") != "discussion":
                         raise BootstrapError("voting-stage Governance bundle is missing its Census attachment")
                     continue
-                census.census_manager if False else None
                 node.governance_store.census_manager.store(
                     attachment["certificate"], attachment["entries"],
                     attachment["checkpoint_certificate"],
