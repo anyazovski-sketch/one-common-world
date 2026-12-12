@@ -224,6 +224,11 @@ class P2PNode:
                         raise GovernanceError("validator has no Treasury Ledger configured")
                     self.treasury_ledger.validate_consensus_command(
                         self.consensus_engine.members.epoch, height, value, value_digest(value))
+                if isinstance(value, Mapping) and value.get("operation") == "treasury.snapshot.checkpoint":
+                    if self.treasury_ledger is None:
+                        raise GovernanceError("validator has no Treasury Ledger configured")
+                    self.treasury_ledger.validate_snapshot_checkpoint(
+                        self.consensus_engine.members.epoch, height, value, value_digest(value))
             self.consensus_engine.value_validator_at = validate_application_value_at
         self.validator_retired = (not getattr(self.consensus_engine, "is_validator", True)
                                   if self.consensus_engine is not None else False)
@@ -277,7 +282,7 @@ class P2PNode:
                         raise P2PError("Treasury Ledger is not configured")
                     self.treasury_ledger.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest)
-                elif value.get("operation") != "validator.epoch_transition":
+                elif value.get("operation") not in {"validator.epoch_transition", "treasury.snapshot.checkpoint"}:
                     self.registry.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest
                     )
@@ -518,7 +523,8 @@ class P2PNode:
                 raise P2PError("this node is no longer a validator in the active epoch")
             if not isinstance(value, Mapping) or value.get("operation") not in {
                     "identity.genesis", "identity.transition", "validator.epoch_transition",
-                    "governance.decision", "governance.ruleset.activate", "treasury.ledger_event"}:
+                    "governance.decision", "governance.ruleset.activate", "treasury.ledger_event",
+                    "treasury.snapshot.checkpoint"}:
                 raise P2PError("unsupported consensus command")
             if value.get("operation") == "governance.ruleset.activate":
                 if self.rules_engine is None:
@@ -536,6 +542,14 @@ class P2PNode:
                         self.consensus_engine.members.epoch, height, value, value_digest(value))
                 except Exception as exc:
                     raise P2PError("Treasury command rejected before BFT proposal: " + str(exc)) from exc
+            if value.get("operation") == "treasury.snapshot.checkpoint":
+                if self.treasury_ledger is None:
+                    raise P2PError("Treasury Ledger is not configured on this node")
+                try:
+                    self.treasury_ledger.validate_snapshot_checkpoint(
+                        self.consensus_engine.members.epoch, height, value, value_digest(value))
+                except Exception as exc:
+                    raise P2PError("Treasury snapshot checkpoint rejected before BFT proposal: " + str(exc)) from exc
             if value.get("operation") == "governance.decision":
                 if self.decision_ledger is None:
                     raise P2PError("constitutional decision ledger is not configured")
@@ -1080,6 +1094,11 @@ class P2PNode:
                     raise GovernanceError("validator has no Treasury Ledger configured")
                 self.treasury_ledger.validate_consensus_command(
                     engine.members.epoch, height, value, value_digest(value))
+            if isinstance(value, Mapping) and value.get("operation") == "treasury.snapshot.checkpoint":
+                if self.treasury_ledger is None:
+                    raise GovernanceError("validator has no Treasury Ledger configured")
+                self.treasury_ledger.validate_snapshot_checkpoint(
+                    engine.members.epoch, height, value, value_digest(value))
         engine.value_validator_at = validate_application_value_at
         self.validator_retired = not getattr(engine, "is_validator", True)
         def apply_synced_application_command(epoch, height, value, digest):
@@ -1117,7 +1136,7 @@ class P2PNode:
                 if self.treasury_ledger is None:
                     raise P2PError("Treasury Ledger is not configured")
                 self.treasury_ledger.apply_consensus_command(engine.members.epoch, height, value, digest)
-            elif value.get("operation") != "validator.epoch_transition":
+            elif value.get("operation") not in {"validator.epoch_transition", "treasury.snapshot.checkpoint"}:
                 self.registry.apply_consensus_command(engine.members.epoch, height, value, digest)
             if previous_commit_handler is not None:
                 previous_commit_handler(height, value, digest)
