@@ -146,7 +146,8 @@ Only then set `bootstrap_ready=true` and state `admitted`.
 
 The coordinator is implemented in `ocw_node.bootstrap.UnifiedNodeBootstrap`.
 The joining node is constructed with `require_bootstrap=True` and all trust
-anchors/stores configured. The Census manager's checkpoint manager is attached
+anchors/stores configured. Supply both the operator-pinned genesis validator-set
+hash and genesis Ruleset hash to the coordinator. The Census manager's checkpoint manager is attached
 by the coordinator after the fresh BFT engine is created.
 
 ```python
@@ -161,6 +162,7 @@ bootstrap = UnifiedNodeBootstrap(
     checkpoint_height=trusted_checkpoint_height,
     engine_factory=lambda members: create_fresh_bft_engine(members),
     expected_genesis_validator_set_hash=PINNED_GENESIS_VALIDATOR_SET_HASH,
+    expected_genesis_ruleset_hash=PINNED_GENESIS_RULESET_HASH,
 )
 
 report = await bootstrap.run()
