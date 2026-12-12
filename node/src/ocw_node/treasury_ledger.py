@@ -114,7 +114,8 @@ class TreasuryLedger:
         if key in self._idempotency:
             if self._idempotency[key] == fingerprint: return False
             raise LedgerError("IDEMPOTENCY_DUPLICATE")
-        if not event_type.endswith(".v1") or len(postings) < 2:
+        metadata_only = event_type == "treasury.payment.authorized.v1" and len(postings) == 0
+        if not event_type.endswith(".v1") or (len(postings) < 2 and not metadata_only):
             raise LedgerError("SCHEMA_INVALID")
         debit = credit = 0
         delta = {k:0 for k in ACCOUNTS}
@@ -264,14 +265,28 @@ class TreasuryLedger:
             if amount > remaining:
                 raise PersistenceError("JOURNAL_RESERVATION_EXCEEDED")
             payment_id = payload["payment_id"]
+            existing = self._payments.get(payment_id)
+            expected = {"reservation_id": payload["reservation_id"], "amount": amount,
+                        "destination_wallet": payload["destination_wallet"],
+                        "authorization_digest": payload["authorization_digest"]}
+            if existing is not None and any(existing.get(key) != value for key, value in expected.items()):
+                raise PersistenceError("JOURNAL_PAYMENT_AUTHORIZATION_MISMATCH")
+            reservation["settled"] += amount
+            self._payments[payment_id] = {**expected, "status": "SETTLED"}
+        elif entry.event_type == "treasury.payment.authorized.v1":
+            payment_id = payload["payment_id"]
+            reservation = self._reservations.get(payload["reservation_id"])
+            amount = parse_atomic(payload["amount_atomic"], True)
+            if reservation is None or payload["destination_wallet"] != reservation["payload"]["destination_wallet"]:
+                raise PersistenceError("JOURNAL_AUTHORIZATION_INVALID")
+            if amount > reservation["original"] - reservation["settled"] - reservation["released"]:
+                raise PersistenceError("JOURNAL_AUTHORIZATION_EXCEEDS_RESERVATION")
+            expected = {"reservation_id": payload["reservation_id"], "amount": amount,
+                        "destination_wallet": payload["destination_wallet"],
+                        "authorization_digest": payload["authorization_digest"], "status": "AUTHORIZED"}
             if payment_id in self._payments:
                 raise PersistenceError("JOURNAL_DUPLICATE_PAYMENT")
-            reservation["settled"] += amount
-            self._payments[payment_id] = {
-                "reservation_id": payload["reservation_id"], "amount": amount,
-                "destination_wallet": payload["destination_wallet"],
-                "authorization_digest": payload["authorization_digest"], "status": "SETTLED",
-            }
+            self._payments[payment_id] = expected
 
     @_synchronized
     def fund_genesis(self, amount_atomic, event_id, idempotency_key="genesis:opening"):
@@ -321,7 +336,7 @@ class TreasuryLedger:
 
     @_synchronized
     def authorize_payment(self, payment_id, reservation_id, amount_atomic,
-                          destination_wallet, authorization_digest):
+                          destination_wallet, authorization_digest, event_id=None, idempotency_key=None):
         amount = parse_atomic(amount_atomic, True)
         r = self._reservations.get(reservation_id)
         if not r: raise LedgerError("ACCOUNT_NOT_FOUND")
@@ -334,6 +349,13 @@ class TreasuryLedger:
         if payment_id in self._payments:
             if self._payments[payment_id] != binding: raise LedgerError("STATE_CONFLICT")
             return
+        authorization_event_id = event_id or "payment-authorization:" + payment_id
+        authorization_key = idempotency_key or payment_id
+        payload = {"payment_id": payment_id, "reservation_id": reservation_id,
+                   "amount_atomic": amount_atomic, "destination_wallet": destination_wallet,
+                   "authorization_digest": authorization_digest}
+        self._commit(authorization_event_id, "treasury.payment.authorized.v1",
+                     "authorization", authorization_key, payload, [])
         self._payments[payment_id] = {**binding,"status":"AUTHORIZED"}
 
     @_synchronized
@@ -371,6 +393,8 @@ class TreasuryLedger:
             return self.reserve(**p,event_id=eid,idempotency_key=key)
         if kind == "treasury.reservation.released.v1":
             return self.release(**p,event_id=eid,idempotency_key=key)
+        if kind == "treasury.payment.authorized.v1":
+            return self.authorize_payment(**p,event_id=eid,idempotency_key=key)
         if kind == "treasury.payment.settled.v1":
             return self.settle_payment(**p,event_id=eid,idempotency_key=key)
         raise LedgerError("SCHEMA_VERSION_UNSUPPORTED")
