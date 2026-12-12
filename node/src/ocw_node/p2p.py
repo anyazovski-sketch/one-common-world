@@ -1,0 +1,284 @@
+"""Authenticated asynchronous P2P transport for ONE ID nodes.
+
+This is a transport/gossip layer, not a consensus protocol. Peer trust is explicit:
+the operator pins peer_id -> Ed25519 public key out of band. Use TLS in deployments.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import secrets
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+import rfc8785
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from .crypto import raw_public_key_bytes
+from .distributed_one_id import SQLiteRegistry
+
+PROTOCOL = "ocw-p2p"
+PROTOCOL_VERSION = "0.1.0"
+ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
+MAX_FRAME_BYTES = 1_048_576
+MAX_CLOCK_SKEW_SECONDS = 180
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval"}
+
+
+class P2PError(ValueError):
+    """Invalid or rejected P2P operation."""
+
+
+def _b64e(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64d(value: str) -> bytes:
+    if not isinstance(value, str):
+        raise P2PError("base64url value must be a string")
+    try:
+        raw = base64.urlsafe_b64decode(value + "=" * ((4 - len(value) % 4) % 4))
+    except (ValueError, base64.binascii.Error) as exc:
+        raise P2PError("invalid base64url value") from exc
+    if _b64e(raw) != value:
+        raise P2PError("non-canonical base64url value")
+    return raw
+
+
+def _b32(raw: bytes) -> str:
+    return base64.b32encode(raw).decode("ascii").rstrip("=").lower()
+
+
+def node_id_for_key(public_key: Ed25519PublicKey) -> str:
+    return "ocw-node:" + _b32(hashlib.sha256(raw_public_key_bytes(public_key)).digest())
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _parse_time(value: str) -> datetime:
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError) as exc:
+        raise P2PError("invalid envelope timestamp") from exc
+    if result.tzinfo is None:
+        raise P2PError("envelope timestamp must include timezone")
+    return result.astimezone(timezone.utc)
+
+
+def create_envelope(private_key: Ed25519PrivateKey, message_type: str,
+                    payload: Mapping[str, Any], message_id: str | None = None) -> dict[str, Any]:
+    if message_type not in SUPPORTED_MESSAGES:
+        raise P2PError("unsupported P2P message type")
+    if not isinstance(payload, Mapping):
+        raise P2PError("P2P payload must be an object")
+    public_key = private_key.public_key()
+    unsigned = {
+        "protocol": PROTOCOL,
+        "protocol_version": PROTOCOL_VERSION,
+        "message_id": message_id or _b64e(secrets.token_bytes(24)),
+        "sender": node_id_for_key(public_key),
+        "sender_public_key": _b64e(raw_public_key_bytes(public_key)),
+        "sent_at": _utc_now(),
+        "message_type": message_type,
+        "payload": dict(payload),
+    }
+    signature = private_key.sign(ENVELOPE_DOMAIN + rfc8785.dumps(unsigned))
+    return {**unsigned, "signature": _b64e(signature)}
+
+
+def verify_envelope(envelope: Mapping[str, Any], trusted_peers: Mapping[str, Ed25519PublicKey],
+                    now: datetime | None = None) -> bool:
+    required = {"protocol", "protocol_version", "message_id", "sender", "sender_public_key",
+                "sent_at", "message_type", "payload", "signature"}
+    if not isinstance(envelope, Mapping) or set(envelope) != required:
+        raise P2PError("malformed P2P envelope")
+    if envelope["protocol"] != PROTOCOL or envelope["protocol_version"] != PROTOCOL_VERSION:
+        raise P2PError("unsupported P2P protocol")
+    if envelope["message_type"] not in SUPPORTED_MESSAGES:
+        raise P2PError("unsupported P2P message type")
+    message_id = envelope["message_id"]
+    if not isinstance(message_id, str) or len(message_id) < 22 or len(message_id) > 128:
+        raise P2PError("invalid P2P message_id")
+    sent = _parse_time(envelope["sent_at"])
+    current = now or datetime.now(timezone.utc)
+    if abs((current - sent).total_seconds()) > MAX_CLOCK_SKEW_SECONDS:
+        raise P2PError("P2P message outside allowed clock window")
+    public_raw = _b64d(envelope["sender_public_key"])
+    if len(public_raw) != 32:
+        raise P2PError("invalid sender public key")
+    public_key = Ed25519PublicKey.from_public_bytes(public_raw)
+    sender = node_id_for_key(public_key)
+    if sender != envelope["sender"]:
+        raise P2PError("sender id does not match public key")
+    pinned = trusted_peers.get(sender)
+    if pinned is None or raw_public_key_bytes(pinned) != public_raw:
+        raise P2PError("sender is not a pinned trusted peer")
+    unsigned = dict(envelope)
+    signature = _b64d(unsigned.pop("signature"))
+    if len(signature) != 64:
+        raise P2PError("invalid envelope signature length")
+    try:
+        public_key.verify(signature, ENVELOPE_DOMAIN + rfc8785.dumps(unsigned))
+    except InvalidSignature as exc:
+        raise P2PError("invalid P2P envelope signature") from exc
+    if not isinstance(envelope["payload"], Mapping):
+        raise P2PError("P2P payload must be an object")
+    return True
+
+
+class P2PNode:
+    """Async TCP node with signed envelopes and persistent replay protection.
+
+    Peer trust is explicit. Discovery never adds a peer to the trust pinset by itself.
+    Registry writes are local atomic commits, not a global consensus decision.
+    """
+
+    def __init__(self, private_key: Ed25519PrivateKey,
+                 trusted_peers: Mapping[str, Ed25519PublicKey],
+                 registry: SQLiteRegistry, state_db: str | Path,
+                 guardian=None, ssl_context=None):
+        self.private_key = private_key
+        self.node_id = node_id_for_key(private_key.public_key())
+        self.trusted_peers = dict(trusted_peers)
+        self.registry = registry
+        self.guardian = guardian
+        self.ssl_context = ssl_context
+        self.state_db = str(state_db)
+        self.server = None
+        self._seen_lock = asyncio.Lock()
+        with sqlite3.connect(self.state_db) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS received_messages (
+                sender TEXT NOT NULL, message_id TEXT NOT NULL, received_at TEXT NOT NULL,
+                PRIMARY KEY(sender, message_id))""")
+
+    async def start(self, host: str = "127.0.0.1", port: int = 0):
+        self.server = await asyncio.start_server(
+            self._handle_connection, host, port, ssl=self.ssl_context, limit=MAX_FRAME_BYTES + 4)
+        return self.server.sockets[0].getsockname()
+
+    async def close(self):
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+            self.server = None
+
+    async def _read_frame(self, reader: asyncio.StreamReader) -> dict[str, Any]:
+        header = await reader.readexactly(4)
+        size = int.from_bytes(header, "big")
+        if size <= 0 or size > MAX_FRAME_BYTES:
+            raise P2PError("invalid P2P frame size")
+        raw = await reader.readexactly(size)
+        try:
+            value = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise P2PError("invalid P2P JSON frame") from exc
+        if not isinstance(value, dict):
+            raise P2PError("P2P frame must contain an object")
+        return value
+
+    async def _write_frame(self, writer: asyncio.StreamWriter, value: Mapping[str, Any]):
+        raw = rfc8785.dumps(dict(value))
+        if len(raw) > MAX_FRAME_BYTES:
+            raise P2PError("P2P frame exceeds maximum size")
+        writer.write(len(raw).to_bytes(4, "big") + raw)
+        await writer.drain()
+
+    async def _consume_message_id(self, sender: str, message_id: str):
+        async with self._seen_lock:
+            with sqlite3.connect(self.state_db, timeout=30) as db:
+                try:
+                    db.execute("INSERT INTO received_messages(sender,message_id,received_at) VALUES(?,?,?)",
+                               (sender, message_id, _utc_now()))
+                except sqlite3.IntegrityError as exc:
+                    raise P2PError("replayed P2P message") from exc
+
+    async def _handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        try:
+            envelope = await asyncio.wait_for(self._read_frame(reader), timeout=10)
+            verify_envelope(envelope, self.trusted_peers)
+            await self._consume_message_id(envelope["sender"], envelope["message_id"])
+            result = await self._dispatch(envelope["message_type"], envelope["payload"])
+            response_payload = {"in_reply_to": envelope["message_id"], "ok": True, "result": result}
+        except Exception as exc:
+            response_payload = {"ok": False, "error": type(exc).__name__, "message": str(exc)[:256]}
+        try:
+            response = create_envelope(self.private_key, "ping", response_payload)
+            await self._write_frame(writer, response)
+        except Exception:
+            pass
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+    async def _dispatch(self, message_type: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if message_type == "ping":
+            return {"node_id": self.node_id, "protocol_version": PROTOCOL_VERSION}
+        if message_type == "identity.get":
+            one_id = payload.get("one_id")
+            if not isinstance(one_id, str):
+                raise P2PError("identity.get requires one_id")
+            return {"document": self.registry.get_current(one_id)}
+        if message_type == "identity.publish":
+            document = payload.get("document")
+            if not isinstance(document, Mapping):
+                raise P2PError("identity.publish requires document")
+            if self.registry.get_current(document.get("one_id", "")) is None:
+                self.registry.register_genesis(document)
+            else:
+                self.registry.commit_transition(document, request_id=payload.get("request_id"))
+            return {"one_id": document["one_id"], "revision": document["revision"], "accepted": True}
+        if message_type == "recovery.request":
+            if self.guardian is None:
+                raise P2PError("this node is not configured as a guardian")
+            previous, request = payload.get("previous_document"), payload.get("request")
+            if not isinstance(previous, Mapping) or not isinstance(request, Mapping):
+                raise P2PError("recovery.request requires previous_document and request")
+            return {"approval": self.guardian.approve(previous, request)}
+        if message_type == "recovery.approval":
+            approval = payload.get("approval")
+            if not isinstance(approval, Mapping):
+                raise P2PError("recovery.approval requires approval")
+            return {"relayed": True, "guardian_id": approval.get("guardian_id")}
+        raise P2PError("unsupported P2P message")
+
+    async def request(self, peer_id: str, host: str, port: int,
+                      message_type: str, payload: Mapping[str, Any], timeout: float = 10):
+        if peer_id not in self.trusted_peers:
+            raise P2PError("target peer is not in the local trust pinset")
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port, ssl=self.ssl_context), timeout=timeout)
+        try:
+            envelope = create_envelope(self.private_key, message_type, payload)
+            await self._write_frame(writer, envelope)
+            response = await asyncio.wait_for(self._read_frame(reader), timeout=timeout)
+            verify_envelope(response, self.trusted_peers)
+            result = response["payload"]
+            if result.get("ok") is not True:
+                raise P2PError("peer rejected request: " + str(result.get("message", "error")))
+            if result.get("in_reply_to") != envelope["message_id"]:
+                raise P2PError("response does not match request")
+            return result.get("result", {})
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async def broadcast(self, peers: Mapping[str, tuple[str, int]],
+                        message_type: str, payload: Mapping[str, Any], timeout: float = 10):
+        async def send(peer_id, address):
+            try:
+                result = await self.request(peer_id, address[0], address[1], message_type, payload, timeout)
+                return {"ok": True, "result": result}
+            except Exception as exc:
+                return {"ok": False, "error": type(exc).__name__}
+        pairs = await asyncio.gather(*(send(peer_id, address) for peer_id, address in peers.items()))
+        return dict(zip(peers.keys(), pairs))
