@@ -210,6 +210,7 @@ class BFTStateMachine:
         self.active = True
         self.commit_handler = commit_handler
         self.value_validator = None
+        self.value_validator_at = None
         self.admission_gate = None
         self.database = str(database)
         self.vote_store = PersistentVoteStore(database)
@@ -418,11 +419,13 @@ class BFTStateMachine:
             digest = value_digest(value)
             if message["payload"].get("value_hash") != digest:
                 raise BFTError("proposal value hash mismatch")
-            if self.value_validator is not None:
-                try:
+            try:
+                if self.value_validator_at is not None:
+                    self.value_validator_at(height, value)
+                elif self.value_validator is not None:
                     self.value_validator(value)
-                except Exception as exc:
-                    raise BFTError("application value rejected before PREPARE: " + str(exc)) from exc
+            except Exception as exc:
+                raise BFTError("application value rejected before PREPARE: " + str(exc)) from exc
             if state["prepared_hash"] and state["prepared_hash"] != digest:
                 raise BFTError("proposal conflicts with the local prepared lock")
             if not self._persist_message(message):
