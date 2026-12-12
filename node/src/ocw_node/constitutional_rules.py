@@ -60,7 +60,7 @@ def _ratio(value: Any, name: str, *, greater_than_half: bool = False) -> dict[st
     n, d = value["numerator"], value["denominator"]
     if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, d)):
         raise RulesEngineError(name + " ratio values must be integers")
-    if d <= 0 or n < 0 or n > d or (greater_than_half and 2 * n <= d):
+    if d <= 0 or n < 0 or n > d or (name == "quorum" and n == 0) or (greater_than_half and 2 * n <= d):
         raise RulesEngineError(name + " ratio is outside permitted bounds")
     return {"numerator": n, "denominator": d}
 
@@ -216,7 +216,8 @@ class ConstitutionalRulesEngine:
         return True
 
     def activation_command(self, accepted_bundle: Mapping[str, Any]) -> dict[str, Any]:
-        self.verify_bundle(accepted_bundle)
+        if self.verify_bundle(accepted_bundle) is not True:
+            raise RulesEngineError("governance verifier did not confirm the amendment bundle")
         proposal = accepted_bundle.get("proposal", {})
         decision = accepted_bundle.get("decision", {})
         if (accepted_bundle.get("state") != "accepted" or decision.get("state") != "accepted"
