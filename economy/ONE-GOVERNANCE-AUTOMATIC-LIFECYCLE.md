@@ -37,10 +37,10 @@ Construct `GovernanceLifecycleScheduler(governance_store, policy_provider, polic
 and pass it to `P2PNode(..., governance_lifecycle_scheduler=scheduler)`.
 P2P starts and stops the background task with the node lifecycle.
 
-The policy provider receives the signed proposal and must return an object. The
-separate policy verifier must validate the provider's policy against the
-network's trusted, ratified policy source; a local unverified duration is rejected.
-containing:
+The policy provider receives the signed proposal and must return an object
+containing the following fields. The separate policy verifier must validate the
+provider's policy against the network's trusted, ratified policy source; a local
+unverified duration is rejected:
 
 - `discussion_duration_seconds`: a positive integer from an approved,
   versioned governance policy; no default is invented.
@@ -62,6 +62,12 @@ def lifecycle_policy_for(proposal):
         "census_certificate": census_service.certificate_for(proposal),
         "checkpoint_certificate": census_service.checkpoint_for(proposal),
     }
+
+scheduler = GovernanceLifecycleScheduler(
+    governance_store,
+    lifecycle_policy_for,
+    verify_lifecycle_policy,
+)
 ```
 
 The scheduler requires a validator node, completed bootstrap verification,
