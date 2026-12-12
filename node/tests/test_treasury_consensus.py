@@ -83,7 +83,7 @@ def test_treasury_events_are_validated_and_replicated_by_bft_quorum(tmp_path):
         },
         "bft-reservation-key-1",
     )
-    _deliver(nodes, [("v1", nodes["v1"].propose(1, reserve))])
+    _deliver(nodes, [("v0", nodes["v0"].propose(1, reserve))])
 
     expected_hashes = {ledger.last_hash for ledger in ledgers.values()}
     assert len(expected_hashes) == 1
