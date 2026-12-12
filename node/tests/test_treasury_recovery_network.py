@@ -48,7 +48,8 @@ def test_p2p_recovery_fetches_matching_history_from_two_pinned_peers(tmp_path):
             for height, command in enumerate(commands):
                 ledger.apply_consensus_command(0, height, command, value_digest(command))
             source = P2PNode(
-                keys[name], {}, SQLiteRegistry(tmp_path / f"{name}-registry.sqlite"),
+                keys[name], {node_id_for_key(keys["v3"].public_key()): keys["v3"].public_key()},
+                SQLiteRegistry(tmp_path / f"{name}-registry.sqlite"),
                 tmp_path / f"{name}-p2p.sqlite", consensus_engine=engines[name],
                 treasury_ledger=ledger,
             )
