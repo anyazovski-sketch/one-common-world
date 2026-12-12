@@ -797,7 +797,7 @@ The BFT position is bound into the Ledger event ID as
 within each validator epoch. The existing BFT engine provides 2f+1 commit
 certificates; the Treasury does not introduce a separate consensus protocol.
 
-Observers can use \ `await p2p_node.synchronize_from_peer(...)\` to import a
+Observers can use `await p2p_node.synchronize_from_peer(...)\` to import a
 contiguous range of quorum-certified commands without voting. Every certificate
 is verified against the trusted validator set for its epoch before the
 corresponding Treasury event is applied.
@@ -828,5 +828,5 @@ callback that returns literal \`True\` only when the checkpoint is the latest
 trusted state for that ledger. Without this callback, the snapshot verifier
 fails closed. A valid old BFT certificate alone does not prevent rollback.
 
-See \ `../economy/ONE-TREASURY-DISTRIBUTED-REPLICATION-CONSENSUS.md\` for the
+See `../economy/ONE-TREASURY-DISTRIBUTED-REPLICATION-CONSENSUS.md\` for the
 protocol, recovery rules, trust assumptions and production limitations.
