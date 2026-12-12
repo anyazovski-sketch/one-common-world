@@ -44,8 +44,10 @@ Before network bootstrap, the operator MUST configure:
 5. a fresh, empty ONE ID Registry and fresh BFT state database;
 6. Rules Engine, Census and Governance instances sharing the same Registry and
    Rules Engine object;
-7. a BFT engine factory capable of creating a fresh engine for the checkpoint
-   epoch's verified ValidatorSet.
+7. by default, no local validator key is required: the coordinator creates a
+   verification-only `BFTObserverContext`. If this node is itself an elected
+   validator, supply a factory for a fresh `BFTStateMachine` whose private key
+   matches the checkpoint epoch's ValidatorSet.
 
 A remote peer MUST NOT supply or override these trust anchors. For the current
 ruleset-history synchronization implementation, each active validator's P2P
@@ -162,18 +164,25 @@ bootstrap = UnifiedNodeBootstrap(
     port=validator_port,
     checkpoint_epoch=trusted_checkpoint_epoch,
     checkpoint_height=trusted_checkpoint_height,
-    engine_factory=lambda members: create_fresh_bft_engine(members),
+    # Omit engine_factory for the default observer role.
     expected_genesis_validator_set_hash=PINNED_GENESIS_VALIDATOR_SET_HASH,
     expected_genesis_ruleset_hash=PINNED_GENESIS_RULESET_HASH,
 )
 
 report = await bootstrap.run()
 assert report.status == "admitted"
+assert report.node_role == "observer"
 assert node.bootstrap_ready
 ```
 
-The `engine_factory` MUST return a fresh BFT engine backed by an empty state
-database. The Registry must also be empty. A bootstrap exception leaves the node
+By default the node joins as an observer and has no validator signing key.
+Observers verify and archive BFT certificates, import checkpoints and Registry
+state, and may submit Governance decisions to the active BFT leader. They
+cannot propose BFT messages, sign checkpoints, or act as validators.
+
+If `engine_factory` is supplied, it MUST return a fresh BFT engine backed by
+an empty state database and its local key MUST belong to the selected validator
+set. The Registry must also be empty. A bootstrap exception leaves the node
 quarantined; operators must fix the cause and restart/re-run verification.
 
 ## 6. P2P synchronization
@@ -228,6 +237,10 @@ decisions, or peer-provided current state is permitted.
   keys for Ruleset head quorum discovery.
 - Checkpoint packages and individual P2P frames have size limits; chunked,
   resumable snapshots are not yet implemented.
+- The observer verification context follows the configured validator epoch
+  chain, but automatic catch-up across a live epoch boundary still requires
+  coordinated commit-history synchronization and is not a fully automated
+  epoch-handoff service.
 - Cross-database atomicity between Registry, Governance, Rules Engine, Census,
   Decision Ledger, BFT and certificate archive is not yet implemented.
 - A malicious genesis trust anchor, compromised node keys, or colluding BFT
