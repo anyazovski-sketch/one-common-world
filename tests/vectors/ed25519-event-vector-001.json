@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OCW 0.1 Ed25519 canonical event test vector",
+  "description": "Deterministic interoperability vector. The private seed is PUBLIC TEST DATA and MUST NEVER be used for a real participant or production system.",
+  "test_only": true,
+  "private_seed_hex_test_only": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+  "public_key_base64url_nopad": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+  "event_without_signature": {
+    "protocol": "ocw",
+    "protocol_version": "0.1.0",
+    "event_id": "evt-test-0001",
+    "event_type": "profile.updated",
+    "issuer": "one:test-participant",
+    "created_at": "2026-12-12T12:00:00Z",
+    "key_id": "key-test-01",
+    "payload": {
+      "display_name": "Test Participant"
+    }
+  },
+  "canonical_json": "{\"created_at\":\"2026-12-12T12:00:00Z\",\"event_id\":\"evt-test-0001\",\"event_type\":\"profile.updated\",\"issuer\":\"one:test-participant\",\"key_id\":\"key-test-01\",\"payload\":{\"display_name\":\"Test Participant\"},\"protocol\":\"ocw\",\"protocol_version\":\"0.1.0\"}",
+  "signature_message_prefix_utf8": "OCW-EVENT-V1\\n",
+  "signature_base64url_nopad": "QiN_I9g2ZN3Z1mA0OaGmT8VlcKoy2SM3jmtH-LGI1c8kOzY8yNZ-jhaY7IQMS0rx_fvjZpD37Xf6GxKvWmh4AQ",
+  "expected_signature_verification": true,
+  "negative_test": "Changing any signed event field while keeping the signature unchanged MUST cause verification to fail."
+}
