@@ -944,3 +944,47 @@ already be configured, the node must be quarantined, and Treasury writes must
 remain disabled. Historical ValidatorSets must already be locally trusted.
 Mock anchor/audit callbacks in tests are not production security services.
 See `../economy/ONE-TREASURY-BYZANTINE-RECOVERY-SAFE-RESYNCHRONIZATION.md`.
+
+
+### ONE Treasury Snapshot-Based Fast Recovery
+
+The Ledger now supports a compacted journal suffix after a certified snapshot.
+A snapshot restores the full derived Treasury state and establishes the base
+sequence/hash; only BFT-certified commands after its checkpoint are replayed.
+A compacted suffix without its snapshot is rejected. Legacy full journals are
+still supported.
+
+`src/ocw_node/treasury_fast_recovery.py` implements staged recovery from a
+snapshot plus a contiguous certified BFT suffix. It verifies the snapshot
+content hashes, the embedded BFT checkpoint certificate and exact command
+binding, every suffix certificate against its historical ValidatorSet, and an
+external rollback anchor for the final BFT tip. The old journal and old
+snapshot are preserved as no-overwrite evidence files. The staged snapshot and
+suffix are atomically renamed into place, then the Ledger is reopened and
+checked through the ordinary loader.
+
+P2P exposes bounded chunk transfer through `treasury.snapshot.get` and the
+explicit recovery method
+`P2PNode.recover_treasury_from_snapshot_network(...)`. At least two pinned
+peers must return the same snapshot commitment and the same complete BFT
+suffix. After publication, the node imports the checkpoint/suffix certificates
+and runs a fresh independent Treasury replica audit. Quarantine clears only
+after that audit succeeds.
+
+Configure source and recovering nodes with
+`treasury_snapshot_path`. The recovering node also needs
+`treasury_snapshot_anchor_verifier` for subsequent snapshot loading and a
+separate `rollback_anchor_verifier` when invoking network recovery. The source
+must have a healthy continuous integrity monitor before it will serve a
+snapshot. Transfer is chunked at up to 512 KiB per frame and limited to 256 MiB
+per snapshot.
+
+The pre-snapshot journal prefix is not downloaded by the recovering node;
+validators must independently validate that prefix and the complete snapshot
+state before signing the BFT checkpoint. The final suffix tip is separately
+checked against the external monotonic anchor. The reference code does not
+supply a real anchor service, HSM/KMS, automatic snapshot scheduler,
+multi-process journal lock or cross-file atomic transaction. A production
+deployment must provide these services and keep Treasury writes stopped during
+recovery. See
+`../economy/ONE-TREASURY-SNAPSHOT-DISASTER-RECOVERY.md`.
