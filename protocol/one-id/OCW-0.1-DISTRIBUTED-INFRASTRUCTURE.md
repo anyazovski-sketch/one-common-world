@@ -50,7 +50,7 @@ Domain separator: `OCW-ONE-ID-RECOVERY-REQUEST-V1\n`.
 
 All guardian approvals sign the same canonical recovery statement, including request_id and expires_at. A guardian MUST reject expired requests, requests issued too far in the future, malformed timestamps, a mismatch with the pinned identity policy, or a request whose prior revision is not the latest revision it can verify.
 
-The existing ONE ID Core nonce field is retained for compatibility; distributed recovery uses request_id as the globally unique replay key. Implementations MUST NOT treat a nonce's mere presence as replay protection.
+The existing ONE ID Core nonce field is retained for compatibility; distributed recovery uses request_id as the globally unique replay key. The 0.1 reference implementation fixes the validity interval at exactly one hour; the proposed controller signs the complete request to prove possession of the replacement key, and guardians validate that signature before approving. Implementations MUST NOT treat a nonce's mere presence as replay protection.
 
 ## 5. Registry state and transition rules
 
