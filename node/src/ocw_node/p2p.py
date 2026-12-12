@@ -708,6 +708,7 @@ class P2PNode:
                     if (self.rules_engine.active_revision != expected_head[0]
                             or self.rules_engine.active_hash != expected_head[1]):
                         raise P2PError("downloaded ruleset history does not reach the validator-quorum head")
+                    self.rules_engine.mark_bootstrap_verified(expected_head[0], expected_head[1])
                     break
                 if len(activations) != 20:
                     raise P2PError("peer returned an incomplete paginated ruleset history page")
