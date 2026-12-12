@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Mapping
@@ -71,7 +72,9 @@ def _check_safe_integers(value: Any, path: str = "$") -> None:
             raise OCWCryptoError(f"integer outside safe range at {path}")
         return
     if isinstance(value, float):
-        raise OCWCryptoError(f"floating-point values are not allowed at {path}")
+        if not math.isfinite(value):
+            raise OCWCryptoError(f"non-finite number is not allowed at {path}")
+        return
     if isinstance(value, list):
         for index, item in enumerate(value):
             _check_safe_integers(item, f"{path}[{index}]")
@@ -185,7 +188,7 @@ def validate_event(
 ) -> None:
     """Validate an event against the repository's Draft 2020-12 event schema."""
     if schema_path is None:
-        repo_root = Path(__file__).resolve().parents[4]
+        repo_root = Path(__file__).resolve().parents[3]
         schema_path = repo_root / "protocol" / "schemas" / "event.schema.json"
     schema = strict_json_loads(Path(schema_path).read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
