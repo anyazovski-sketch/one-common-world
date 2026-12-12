@@ -232,9 +232,19 @@ class P2PNode:
              if governance_store is not None else None)
         )
         if governance_reward_bridge is not None and (
-            self.decision_ledger is None or self.treasury_ledger is None or governance_store is None
+            self.decision_ledger is None or self.treasury_ledger is None
+            or governance_store is None or self.consensus_engine is None
         ):
-            raise P2PError("automatic Governance rewards require Governance, Decision and Treasury Ledgers")
+            raise P2PError("automatic Governance rewards require Governance, Decision, Treasury and BFT components")
+        if governance_reward_bridge is not None and (
+            getattr(governance_reward_bridge, "decision_ledger", None) is not self.decision_ledger
+            or getattr(governance_reward_bridge, "certificate_store", None) is not certificate_store
+            or certificate_store is None
+        ):
+            raise P2PError(
+                "construct the GovernanceRewardBridge with the injected Decision Ledger and BFT certificate archive "
+                "before TreasuryLedger recovery, then inject both stores into P2PNode"
+            )
         if self.consensus_engine is not None:
             self.consensus_engine.admission_gate = self._require_bootstrap_ready
             previous_value_validator = self.consensus_engine.value_validator
