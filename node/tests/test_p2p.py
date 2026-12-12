@@ -290,6 +290,8 @@ def test_treasury_replica_attestation_endpoint_is_nonce_and_validator_bound(tmp_
         last_hash = "sha256:" + "0" * 64
         def export_snapshot_state(self):
             return {"balances": {}, "reservations": {}, "payments": {}}
+        def verify_hash_chain(self):
+            return True
         def validate_consensus_command(self, *args):
             return True
         def apply_consensus_command(self, *args):
