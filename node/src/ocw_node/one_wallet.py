@@ -15,6 +15,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from ocw_node.treasury_ledger import (
     LedgerError, canonical_bytes, parse_atomic, wallet_account_id,
 )
+from ocw_node.bft import value_digest
+
 
 FEE_PARAMETER_VERSION = "ONE-FEE-0.1.2"
 FIXED_FEE_ATOMIC = 1
@@ -135,9 +137,13 @@ class ONEWalletEngine:
             "payload": payload,
         }
 
-    def apply_finalized_transfer(self, event: Mapping[str, Any]) -> bool:
-        """Apply a locally finalized transfer event; validators call this via BFT."""
-        return self.ledger.process_event(dict(event))
+    def apply_bft_committed_transfer(self, event: Mapping[str, Any], epoch: int, height: int) -> bool:
+        """Apply only after the P2P/BFT layer has verified its commit certificate."""
+        if not isinstance(event, Mapping) or event.get("event_type") != "economy.wallet.transfer.settled.v1":
+            raise LedgerError("WALLET_EVENT_INVALID")
+        command = {"operation": "treasury.ledger_event", "event_type": event["event_type"],
+                   "payload": dict(event["payload"]), "idempotency_key": event["idempotency_key"]}
+        return self.ledger.apply_consensus_command(epoch, height, command, value_digest(command))
 
     async def submit_transfer(self, *, submitter, height: int, **transfer_args):
         """Submit to P2PNode.submit_treasury_event; balance changes only at BFT commit."""
@@ -152,9 +158,13 @@ class ONEWalletEngine:
                     "treasury_share_atomic", "reward_reserve_share_atomic")},
                 "consensus_result": result}
 
-    def apply_finalized_deposit(self, event: Mapping[str, Any]) -> bool:
-        """Apply a deposit only after the configured external settlement proof verifier accepts it."""
-        return self.ledger.process_event(dict(event))
+    def apply_bft_committed_deposit(self, event: Mapping[str, Any], epoch: int, height: int) -> bool:
+        """Apply only after BFT finality and external settlement proof validation."""
+        if not isinstance(event, Mapping) or event.get("event_type") != "economy.wallet.deposit.settled.v1":
+            raise LedgerError("WALLET_EVENT_INVALID")
+        command = {"operation": "treasury.ledger_event", "event_type": event["event_type"],
+                   "payload": dict(event["payload"]), "idempotency_key": event["idempotency_key"]}
+        return self.ledger.apply_consensus_command(epoch, height, command, value_digest(command))
 
     def balance_atomic(self, wallet_id: str) -> int:
         return self.ledger.balance(wallet_account_id(wallet_id))
