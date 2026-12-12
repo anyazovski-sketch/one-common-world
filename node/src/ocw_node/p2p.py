@@ -563,6 +563,8 @@ class P2PNode:
         if message_type == "treasury.snapshot.get":
             self._require_bootstrap_ready()
             self._require_treasury_integrity()
+            if self.treasury_integrity_monitor is None or not self.treasury_integrity_monitor.healthy:
+                raise P2PError("snapshot serving requires a healthy continuous Treasury integrity monitor")
             if self.treasury_snapshot_path is None or not self.treasury_snapshot_path.is_file():
                 raise P2PError("this peer has no published Treasury snapshot")
             offset, chunk_size = payload.get("offset", 0), payload.get("chunk_size", 512 * 1024)
