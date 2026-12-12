@@ -17,14 +17,16 @@ class GovernanceLifecycleScheduler:
     electorate evidence. Vote duration is pinned to the census ruleset. Scheduled
     timestamps derive from proposal creation, not local polling jitter.
     """
-    def __init__(self, governance_store, policy_provider, interval_seconds: float = 2.0):
-        if governance_store is None or not callable(policy_provider):
-            raise GovernanceLifecycleError("Governance Store and lifecycle policy provider are required")
+    def __init__(self, governance_store, policy_provider, policy_verifier, interval_seconds: float = 2.0):
+        if (governance_store is None or not callable(policy_provider)
+                or not callable(policy_verifier)):
+            raise GovernanceLifecycleError("Governance Store, policy provider and policy verifier are required")
         if (isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float))
                 or interval_seconds <= 0):
             raise GovernanceLifecycleError("interval_seconds must be positive")
         self.governance_store = governance_store
         self.policy_provider = policy_provider
+        self.policy_verifier = policy_verifier
         self.interval_seconds = float(interval_seconds)
         self.node = None
         self._stopped = False
@@ -48,6 +50,8 @@ class GovernanceLifecycleScheduler:
         if not isinstance(policy, Mapping):
             raise GovernanceLifecycleError("lifecycle policy provider must return an object")
         self._positive_duration(policy.get("discussion_duration_seconds"), "discussion_duration_seconds")
+        if self.policy_verifier(dict(proposal), dict(policy)) is not True:
+            raise GovernanceLifecycleError("discussion policy proof is not approved/valid")
         return policy
 
     def _voting_duration(self, proposal_id: str) -> int:
@@ -71,10 +75,15 @@ class GovernanceLifecycleScheduler:
             raise GovernanceLifecycleError("scheduler time must be a non-negative integer")
         self.node.rules_engine.require_bootstrap_verified()
         changed = 0
-        for bundle in self.governance_store.export_proposals(limit=100, offset=0):
-            if not bundle:
-                continue
-            proposal = bundle["proposal"]
+        offset = 0
+        while True:
+            page = self.governance_store.export_proposals(limit=100, offset=offset)
+            if not page:
+                break
+            for bundle in page:
+                if not bundle:
+                    continue
+                proposal = bundle["proposal"]
             proposal_id = proposal["proposal_id"]
             state = bundle["state"]
             try:
@@ -107,8 +116,11 @@ class GovernanceLifecycleScheduler:
                     self.governance_store.close_voting(proposal_id, now=deadline)
                     changed += 1
                 self.last_errors.pop(proposal_id, None)
-            except Exception as exc:
-                self.last_errors[proposal_id] = str(exc)[:500]
+                except Exception as exc:
+                    self.last_errors[proposal_id] = str(exc)[:500]
+            if len(page) < 100:
+                break
+            offset += len(page)
         return changed
 
     async def run_forever(self) -> None:
