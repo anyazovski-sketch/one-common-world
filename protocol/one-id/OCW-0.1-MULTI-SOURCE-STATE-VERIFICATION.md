@@ -139,3 +139,10 @@ The reference gate is mandatory, but deployments still need to wire a provider
 and verifier with a local evidence callback that computes all six commitments.
 No default provider is generated because the exact canonical state projection
 must be explicitly defined and audited for each persistent subsystem.
+
+
+**Mandatory local evidence rule:** the verifier constructor requires a
+`verify_evidence` callback. There is no mode in which signed peer attestations
+alone authorize admission. The callback MUST compare the complete local
+recovery evidence against the attested commitments and return exactly
+`True`; missing callbacks or any other result fail closed.
