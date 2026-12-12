@@ -864,6 +864,12 @@ class P2PNode:
                     if transition["from_epoch"] != self.consensus_engine.members.epoch:
                         break
                     self.certificate_store.import_and_apply(anchor_certificate)
+                    if not getattr(self.consensus_engine, "is_validator", True):
+                        # Observer contexts follow the certified epoch chain without
+                        # acquiring validator privileges or a private signing key.
+                        self.consensus_engine.members = self.epoch_store._set_from_transition(transition)
+                        accepted += 1
+                        continue
                     # Existing validators advance one epoch at a time so their old BFT
                     # state is anchored before changing the engine's active membership.
                     accepted += 1
