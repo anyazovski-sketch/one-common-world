@@ -30,7 +30,8 @@ from .decision_ledger import ConstitutionalDecisionLedger, DecisionLedgerError
 from .bft import value_digest
 from .constitutional_rules import ACTIVATION_OPERATION, RulesEngineError
 from .validator_attestation import ValidatorStateAttestationService, ValidatorAttestationError
-from .treasury_security import create_replica_attestation
+from .treasury_security import create_replica_attestation, audit_replica_attestations
+from .treasury_monitor import TreasuryIntegrityMonitor, TreasuryIntegrityError
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
@@ -161,7 +162,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -173,6 +174,15 @@ class P2PNode:
         if treasury_replica_attestation_provider is not None and not callable(treasury_replica_attestation_provider):
             raise P2PError("treasury_replica_attestation_provider must be callable")
         self.treasury_replica_attestation_provider = treasury_replica_attestation_provider
+        self.treasury_integrity_monitor = None
+        self._treasury_integrity_task = None
+        if treasury_replica_attestation_provider is not None and treasury_ledger is not None:
+            try:
+                self.treasury_integrity_monitor = TreasuryIntegrityMonitor(
+                    treasury_ledger, self._audit_treasury_integrity,
+                    interval_seconds=treasury_integrity_interval)
+            except ValueError as exc:
+                raise P2PError("invalid Treasury integrity monitor configuration: " + str(exc)) from exc
         if treasury_ledger is not None and not all(callable(getattr(treasury_ledger, name, None))
                 for name in ("validate_consensus_command", "apply_consensus_command")):
             raise P2PError("treasury_ledger does not implement the consensus Ledger interface")
@@ -227,6 +237,8 @@ class P2PNode:
             def validate_application_value_at(height, value):
                 if previous_value_validator_at is not None:
                     previous_value_validator_at(height, value)
+                if isinstance(value, Mapping) and value.get("operation") in {"treasury.ledger_event", "treasury.snapshot.checkpoint"}:
+                    self._require_treasury_integrity()
                 if isinstance(value, Mapping) and value.get("operation") == "treasury.ledger_event":
                     if self.treasury_ledger is None:
                         raise GovernanceError("validator has no Treasury Ledger configured")
@@ -262,6 +274,7 @@ class P2PNode:
                         raise P2PError("ruleset activation command hash mismatch")
                     return self.rules_engine.apply_consensus_command(epoch, height, value)
                 if value.get("operation") == "treasury.ledger_event":
+                    self._require_treasury_integrity()
                     if self.treasury_ledger is None:
                         raise P2PError("Treasury Ledger is not configured")
                     return self.treasury_ledger.apply_consensus_command(epoch, height, value, digest)
@@ -286,6 +299,7 @@ class P2PNode:
                     self.rules_engine.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value)
                 elif value.get("operation") == "treasury.ledger_event":
+                    self._require_treasury_integrity()
                     if self.treasury_ledger is None:
                         raise P2PError("Treasury Ledger is not configured")
                     self.treasury_ledger.apply_consensus_command(
@@ -351,6 +365,8 @@ class P2PNode:
     async def start(self, host: str = "127.0.0.1", port: int = 0):
         self.server = await asyncio.start_server(
             self._handle_connection, host, port, ssl=self.server_ssl_context, limit=MAX_FRAME_BYTES + 4)
+        if self.treasury_integrity_monitor is not None and self._treasury_integrity_task is None:
+            self._treasury_integrity_task = asyncio.create_task(self.treasury_integrity_monitor.run_forever())
         if self.state_attestation_service is not None and self._attestation_task is None:
             self._attestation_task = asyncio.create_task(
                 self.state_attestation_service.run_forever(
@@ -358,6 +374,13 @@ class P2PNode:
         return self.server.sockets[0].getsockname()
 
     async def close(self):
+        if self._treasury_integrity_task is not None:
+            self._treasury_integrity_task.cancel()
+            try:
+                await self._treasury_integrity_task
+            except asyncio.CancelledError:
+                pass
+            self._treasury_integrity_task = None
         if self._attestation_task is not None:
             self._attestation_task.cancel()
             try:
@@ -421,6 +444,74 @@ class P2PNode:
                 await writer.wait_closed()
             except Exception:
                 pass
+
+    def _require_treasury_integrity(self) -> None:
+        if self.treasury_ledger is None:
+            raise P2PError("Treasury Ledger is not configured")
+        if self.treasury_integrity_monitor is not None:
+            try:
+                self.treasury_integrity_monitor.require_healthy()
+            except TreasuryIntegrityError as exc:
+                raise P2PError("Treasury operations quarantined: " + str(exc)) from exc
+
+    async def _audit_treasury_integrity(self) -> dict[str, Any]:
+        if (self.treasury_ledger is None or self.consensus_engine is None
+                or self.certificate_store is None or self.treasury_replica_attestation_provider is None):
+            raise TreasuryIntegrityError("MONITOR_CONFIGURATION_INCOMPLETE")
+        members = self.consensus_engine.members
+        height = self.certificate_store.next_missing_height() - 1
+        if height < 0:
+            raise TreasuryIntegrityError("NO_FINALIZED_BFT_HEIGHT")
+        nonce = secrets.token_urlsafe(32)
+        attestations, unavailable = [], []
+        local_validator_id = getattr(self.consensus_engine, "validator_id", None)
+        if local_validator_id is None:
+            local_validator_id = next((vid for vid, key in members.validators.items()
+                                       if node_id_for_key(key) == self.node_id), None)
+        for validator_id, public_key in members.validators.items():
+            if validator_id == local_validator_id:
+                try:
+                    item = self.treasury_replica_attestation_provider(members.epoch, height, nonce)
+                    if hasattr(item, "__await__"):
+                        item = await item
+                    if isinstance(item, Mapping):
+                        attestations.append(dict(item))
+                    else:
+                        unavailable.append(validator_id)
+                except Exception:
+                    unavailable.append(validator_id)
+                continue
+            peer_id = node_id_for_key(public_key)
+            address = self.consensus_peers.get(validator_id)
+            if (not isinstance(address, (tuple, list)) or len(address) != 2
+                    or peer_id not in self.trusted_peers):
+                unavailable.append(validator_id)
+                continue
+            try:
+                response = await self.request(
+                    peer_id, address[0], address[1], "treasury.replica.attestation.get",
+                    {"epoch": members.epoch, "height": height, "nonce": nonce},
+                    timeout=min(10.0, self.treasury_integrity_monitor.interval_seconds))
+                item = response.get("attestation")
+                if isinstance(item, Mapping) and item.get("validator_id") == validator_id:
+                    attestations.append(dict(item))
+                else:
+                    unavailable.append(validator_id)
+            except Exception:
+                unavailable.append(validator_id)
+        report = audit_replica_attestations(
+            attestations, members, nonce, height, self.treasury_ledger.ledger_id)
+        local_state_hash = "sha256:" + hashlib.sha256(
+            rfc8785.dumps(self.treasury_ledger.export_snapshot_state())).hexdigest()
+        commitment = report.get("state_commitment")
+        report["local_match"] = bool(
+            report.get("accepted") is True and isinstance(commitment, Mapping)
+            and commitment.get("sequence") == self.treasury_ledger._sequence_base + len(self.treasury_ledger.journal)
+            and commitment.get("last_hash") == self.treasury_ledger.last_hash
+            and commitment.get("state_hash") == local_state_hash)
+        report["local_state_hash"] = local_state_hash
+        report["unavailable_validators"] = sorted(unavailable)
+        return report
 
     def _require_bootstrap_ready(self) -> None:
         if self.bootstrap_required and not self.bootstrap_ready:
@@ -570,6 +661,7 @@ class P2PNode:
                 except Exception as exc:
                     raise P2PError("ruleset activation rejected before BFT proposal: " + str(exc)) from exc
             if value.get("operation") == "treasury.ledger_event":
+                self._require_treasury_integrity()
                 if self.treasury_ledger is None:
                     raise P2PError("Treasury Ledger is not configured on this node")
                 try:
@@ -578,6 +670,7 @@ class P2PNode:
                 except Exception as exc:
                     raise P2PError("Treasury command rejected before BFT proposal: " + str(exc)) from exc
             if value.get("operation") == "treasury.snapshot.checkpoint":
+                self._require_treasury_integrity()
                 if self.treasury_ledger is None:
                     raise P2PError("Treasury Ledger is not configured on this node")
                 try:
@@ -837,6 +930,7 @@ class P2PNode:
                                     idempotency_key: str, height: int) -> dict[str, Any]:
         """Submit a Treasury event to the current BFT leader for quorum finality."""
         self._require_bootstrap_ready()
+        self._require_treasury_integrity()
         if self.consensus_engine is None:
             raise P2PError("BFT consensus engine is not configured")
         if (not isinstance(event_type, str) or not event_type.endswith(".v1")
@@ -873,6 +967,7 @@ class P2PNode:
                                                    height: int) -> dict[str, Any]:
         """Quorum-certify an exact Treasury snapshot commitment and return its BFT certificate."""
         self._require_bootstrap_ready()
+        self._require_treasury_integrity()
         if self.consensus_engine is None or self.certificate_store is None or self.treasury_ledger is None:
             raise P2PError("BFT, certificate archive and Treasury Ledger are required")
         if not isinstance(snapshot_report, Mapping):
