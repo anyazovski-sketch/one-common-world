@@ -81,6 +81,7 @@ class ConstitutionalDecisionLedger:
                 self.governance_store.quorum_denominator,
                 self.governance_store.approval_numerator,
                 self.governance_store.approval_denominator,
+                census_manager=self.governance_store.census_manager,
             )
             try:
                 verifier.import_proposal_bundle(bundle)
