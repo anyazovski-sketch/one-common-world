@@ -520,6 +520,13 @@ class TreasuryLedger:
         consensus_event = bool(re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id))
         if not (local_event or consensus_event) or idempotency_key != payload["deposit_id"]:
             raise LedgerError("WALLET_DEPOSIT_EVENT_BINDING_INVALID")
+        prior_deposit = next((entry for entry in self._journal
+                              if entry.event_type == "economy.wallet.deposit.settled.v1"
+                              and entry.payload.get("deposit_id") == payload["deposit_id"]), None)
+        if prior_deposit is not None:
+            if prior_deposit.payload == payload:
+                return False
+            raise LedgerError("WALLET_DEPOSIT_ID_CONFLICT")
         if self.wallet_deposit_validator is None:
             raise LedgerError("WALLET_DEPOSIT_VERIFIER_REQUIRED")
         try:
@@ -574,6 +581,13 @@ class TreasuryLedger:
                 or idempotency_key != payload["transaction_id"]):
             raise LedgerError("WALLET_TRANSFER_EVENT_BINDING_INVALID")
         # Exact retries are left to the journal's idempotency fingerprint.
+        prior_transaction = next((entry for entry in self._journal
+                                  if entry.event_type == "economy.wallet.transfer.settled.v1"
+                                  and entry.payload.get("transaction_id") == payload["transaction_id"]), None)
+        if prior_transaction is not None:
+            if prior_transaction.payload == payload:
+                return False
+            raise LedgerError("WALLET_TRANSACTION_ID_CONFLICT")
         if event_id not in self._event_ids:
             previous_nonce = self._wallet_nonces.get(payload["sender_wallet"], 0)
             if payload["nonce"] <= previous_nonce:
