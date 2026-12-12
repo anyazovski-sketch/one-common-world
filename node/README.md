@@ -436,3 +436,15 @@ frame per response. This avoids oversized transfers; the client loops through
 pages. The implementation still relies on the operator-pinned genesis validator
 set and genesis ruleset, and it does not provide a succinct cryptographic proof
 of the entire history. Every historical BFT certificate is verified directly.
+
+
+**Bootstrap readiness is enforced, not advisory.** A Rules Engine instance starts
+with its readiness assertion cleared. GovernanceStore refuses to start voting,
+accept ballots or close a vote until the current ruleset head has been confirmed
+by the active validator quorum. New Census votes and BFT governance/ruleset
+proposals are gated the same way. A successful
+`synchronize_ruleset_history_from_peer(...)` marks the exact quorum-agreed
+revision/hash as ready. On process restart the assertion is cleared and the
+node must re-confirm the head before resuming governance. A locally finalized
+ruleset activation advances the readiness marker only if the previous head
+was already verified.
