@@ -69,6 +69,14 @@ def test_view_change_preserves_highest_prepared_value(tmp_path):
         assert state["prepared_hash"] == value_digest(value)
         assert state["committed_hash"] is None
 
+    # A second leader rotation must carry the persisted prepared certificate too.
+    changes_again = [(name, node.request_view_change(11, 2)) for name, node in nodes.items()]
+    deliver(nodes, changes_again, blocked_kinds=("COMMIT",))
+    for node in nodes.values():
+        state = node._state(11)
+        assert state["view"] == 2
+        assert state["prepared_hash"] == value_digest(value)
+
 
 def test_new_view_cannot_replace_a_prepared_value(tmp_path):
     nodes = setup_nodes(tmp_path)
