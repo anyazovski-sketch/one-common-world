@@ -486,7 +486,7 @@ class P2PNode:
                     self.epoch_store.export_chain()[transition["from_epoch"] - self.epoch_store.genesis_set.epoch - 1]["transition"])
                 verify_commit_certificate_for_members(anchor_certificate, old_set)
                 self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate, old_set)
-                if self.governance_store is not None and isinstance(governance_bundle, Mapping):
+                if isinstance(governance_bundle, Mapping):
                     self.epoch_store.record_governance_authorization(transition["to_epoch"], governance_bundle)
                 if anchor_certificate["epoch"] == self.consensus_engine.members.epoch:
                     self.certificate_store.import_and_apply(anchor_certificate)
