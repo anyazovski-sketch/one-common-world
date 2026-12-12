@@ -347,7 +347,11 @@ class TreasuryLedger:
         binding = {"reservation_id":reservation_id,"amount":amount,
                    "destination_wallet":destination_wallet,"authorization_digest":authorization_digest}
         if payment_id in self._payments:
-            if self._payments[payment_id] != binding: raise LedgerError("STATE_CONFLICT")
+            existing = self._payments[payment_id]
+            if any(existing.get(key) != value for key, value in binding.items()):
+                raise LedgerError("STATE_CONFLICT")
+            if existing.get("status") != "AUTHORIZED":
+                raise LedgerError("PAYMENT_ALREADY_SETTLED")
             return
         authorization_event_id = event_id or "payment-authorization:" + payment_id
         authorization_key = idempotency_key or payment_id
