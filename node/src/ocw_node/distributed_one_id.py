@@ -1,0 +1,245 @@
+"""Reference components for ONE ID guardian approval and replay-safe registry state.
+
+SQLiteRegistry is a durable single-process reference adapter, NOT distributed consensus.
+Production deployments must replicate its state through a separately specified consensus layer.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+from .one_id import (
+    OneIDError,
+    _document_hash,
+    _public_key_text,
+    create_recovery_approvals,
+    verify_one_id,
+    verify_one_id_transition,
+)
+
+MAX_CLOCK_SKEW_SECONDS = 120
+MAX_REQUEST_LIFETIME_SECONDS = 3600
+
+
+class DistributedOneIDError(ValueError):
+    """Invalid guardian or registry operation."""
+
+
+def _parse_utc(value: str) -> datetime:
+    if not isinstance(value, str):
+        raise DistributedOneIDError("timestamp must be a string")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise DistributedOneIDError("invalid RFC3339 timestamp") from exc
+    if parsed.tzinfo is None:
+        raise DistributedOneIDError("timestamp must include a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def validate_recovery_request(request: Mapping[str, Any], now: datetime | None = None) -> None:
+    required = {
+        "protocol", "protocol_version", "request_id", "one_id",
+        "previous_revision", "previous_document_hash",
+        "new_controller_public_key", "issued_at", "expires_at",
+    }
+    if not required.issubset(request):
+        raise DistributedOneIDError("recovery request is missing required fields")
+    if request["protocol"] != "ocw" or request["protocol_version"] != "0.1.0":
+        raise DistributedOneIDError("unsupported recovery request protocol")
+    request_id = request["request_id"]
+    if not isinstance(request_id, str) or len(request_id) < 22 or len(request_id) > 128:
+        raise DistributedOneIDError("request_id must contain at least 128 bits of entropy")
+    if not all(c.isalnum() or c in "-_" for c in request_id):
+        raise DistributedOneIDError("request_id must be unpadded base64url")
+    issued = _parse_utc(request["issued_at"])
+    expires = _parse_utc(request["expires_at"])
+    current = now or datetime.now(timezone.utc)
+    if expires <= issued or (expires - issued).total_seconds() > MAX_REQUEST_LIFETIME_SECONDS:
+        raise DistributedOneIDError("invalid recovery request validity interval")
+    if issued.timestamp() > current.timestamp() + MAX_CLOCK_SKEW_SECONDS:
+        raise DistributedOneIDError("recovery request is issued in the future")
+    if expires.timestamp() < current.timestamp():
+        raise DistributedOneIDError("recovery request has expired")
+
+
+class GuardianNode:
+    """Minimal guardian signer; the caller retains custody of its private key."""
+
+    def __init__(self, guardian_id: str, private_key):
+        if not guardian_id:
+            raise DistributedOneIDError("guardian_id is required")
+        self.guardian_id = guardian_id
+        self._private_key = private_key
+
+    def approve(self, previous_document: Mapping[str, Any], request: Mapping[str, Any],
+                now: datetime | None = None) -> dict[str, str]:
+        validate_recovery_request(request, now=now)
+        if not verify_one_id(previous_document):
+            raise DistributedOneIDError("previous identity document is invalid")
+        if request["one_id"] != previous_document["one_id"]:
+            raise DistributedOneIDError("request targets a different ONE ID")
+        if request["previous_revision"] != previous_document["revision"]:
+            raise DistributedOneIDError("request references a stale revision")
+        if request["previous_document_hash"] != _document_hash(previous_document):
+            raise DistributedOneIDError("request references a different previous document")
+        allowed = {
+            item["guardian_id"]: item["public_key"]
+            for item in previous_document["recovery"]["guardians"]
+        }
+        if self.guardian_id not in allowed:
+            raise DistributedOneIDError("this guardian is not in the pinned recovery policy")
+        if allowed[self.guardian_id] != _public_key_text(self._private_key.public_key()):
+            raise DistributedOneIDError("guardian private key does not match pinned key")
+        # ONE ID Core's nonce is the recovery request id. Its signature is consequently
+        # bound to the identity, prior revision/hash, target key and issue timestamp.
+        approvals = create_recovery_approvals(
+            previous_document,
+            _load_public_key(request["new_controller_public_key"]),
+            {self.guardian_id: self._private_key},
+            nonce=request["request_id"],
+            issued_at=request["issued_at"],
+        )
+        return approvals[0]
+
+
+def _load_public_key(value: str):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    import base64
+    raw = base64.urlsafe_b64decode(value + "=" * ((4 - len(value) % 4) % 4))
+    if len(raw) != 32:
+        raise DistributedOneIDError("invalid replacement controller public key")
+    return Ed25519PublicKey.from_public_bytes(raw)
+
+
+class SQLiteRegistry:
+    """Atomic local registry with durable request-id replay protection.
+
+    Use a shared durable database only within one trusted process boundary. Do not
+    expose this adapter as a globally consistent distributed registry.
+    """
+
+    def __init__(self, database: str | Path):
+        self.database = str(database)
+        with self._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS identities (
+                    one_id TEXT PRIMARY KEY,
+                    revision INTEGER NOT NULL,
+                    document_hash TEXT NOT NULL,
+                    document_json TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active'
+                );
+                CREATE TABLE IF NOT EXISTS transitions (
+                    one_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    document_hash TEXT NOT NULL,
+                    document_json TEXT NOT NULL,
+                    request_id TEXT,
+                    PRIMARY KEY (one_id, revision),
+                    UNIQUE (request_id)
+                );
+                CREATE TABLE IF NOT EXISTS consumed_requests (
+                    request_id TEXT PRIMARY KEY,
+                    one_id TEXT NOT NULL,
+                    statement_hash TEXT NOT NULL,
+                    consumed_at TEXT NOT NULL
+                );
+            """)
+
+    def _connect(self):
+        db = sqlite3.connect(self.database, timeout=30, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA journal_mode = WAL")
+        return db
+
+    def register_genesis(self, document: Mapping[str, Any]) -> None:
+        if not verify_one_id(document) or document["revision"] != 1:
+            raise DistributedOneIDError("only a valid revision-1 document can be registered")
+        one_id = document["one_id"]
+        digest = _document_hash(document)
+        encoded = json.dumps(document, sort_keys=True, separators=(",", ":"))
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT document_hash FROM identities WHERE one_id=?", (one_id,)).fetchone()
+            if existing:
+                raise DistributedOneIDError("ONE ID is already registered; genesis cannot be overwritten")
+            db.execute("INSERT INTO identities(one_id, revision, document_hash, document_json) VALUES(?,?,?,?)",
+                       (one_id, 1, digest, encoded))
+            db.execute("INSERT INTO transitions(one_id, revision, document_hash, document_json) VALUES(?,?,?,?)",
+                       (one_id, 1, digest, encoded))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def get_current(self, one_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT document_json FROM identities WHERE one_id=?", (one_id,)).fetchone()
+            return json.loads(row["document_json"]) if row else None
+
+    def commit_transition(self, candidate: Mapping[str, Any], request_id: str | None = None,
+                          now: datetime | None = None) -> None:
+        one_id = candidate.get("one_id")
+        if not isinstance(one_id, str):
+            raise DistributedOneIDError("candidate has no ONE ID")
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT revision, document_hash, document_json FROM identities WHERE one_id=?",
+                             (one_id,)).fetchone()
+            if not row:
+                raise DistributedOneIDError("ONE ID is not registered")
+            previous = json.loads(row["document_json"])
+            if candidate.get("revision") != row["revision"] + 1:
+                raise DistributedOneIDError("candidate is stale or skips a revision")
+            if not verify_one_id_transition(previous, candidate):
+                raise DistributedOneIDError("candidate transition proof is invalid")
+            transition = candidate.get("transition", {})
+            if transition.get("type") == "threshold_recovery":
+                if not request_id or transition.get("nonce") != request_id:
+                    raise DistributedOneIDError("recovery request_id does not match signed transition nonce")
+                if request_id in (r[0] for r in db.execute(
+                    "SELECT request_id FROM consumed_requests WHERE request_id=?", (request_id,)
+                )):
+                    raise DistributedOneIDError("recovery request_id has already been consumed")
+                statement_hash = _document_hash({
+                    "one_id": one_id,
+                    "previous_revision": previous["revision"],
+                    "previous_document_hash": row["document_hash"],
+                    "new_revision": candidate["revision"],
+                    "new_controller_public_key": candidate["controller"]["public_key"],
+                    "request_id": request_id,
+                })
+                db.execute(
+                    "INSERT INTO consumed_requests(request_id, one_id, statement_hash, consumed_at) VALUES(?,?,?,?)",
+                    (request_id, one_id, statement_hash, (now or datetime.now(timezone.utc)).isoformat()),
+                )
+            elif request_id is not None:
+                raise DistributedOneIDError("request_id is only valid for threshold recovery")
+            digest = _document_hash(candidate)
+            encoded = json.dumps(candidate, sort_keys=True, separators=(",", ":"))
+            db.execute("INSERT INTO transitions(one_id, revision, document_hash, document_json, request_id) VALUES(?,?,?,?,?)",
+                       (one_id, candidate["revision"], digest, encoded, request_id))
+            db.execute("UPDATE identities SET revision=?, document_hash=?, document_json=? WHERE one_id=?",
+                       (candidate["revision"], digest, encoded, one_id))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def history(self, one_id: str) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT document_json FROM transitions WHERE one_id=? ORDER BY revision ASC", (one_id,)
+            ).fetchall()
+            return [json.loads(row["document_json"]) for row in rows]
