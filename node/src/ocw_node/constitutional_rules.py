@@ -166,6 +166,13 @@ class ConstitutionalRulesEngine:
             columns = {row[1] for row in db.execute("PRAGMA table_info(constitutional_rulesets)")}
             if "activation_command_json" not in columns:
                 db.execute("ALTER TABLE constitutional_rulesets ADD COLUMN activation_command_json BLOB")
+            db.execute("""CREATE TABLE IF NOT EXISTS ruleset_bootstrap_state (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                verified_revision INTEGER, verified_hash TEXT)""")
+            db.execute("INSERT OR IGNORE INTO ruleset_bootstrap_state VALUES(1,NULL,NULL)")
+            # A process restart invalidates the previous readiness assertion.
+            # The node must re-confirm the current head with an active validator quorum.
+            db.execute("UPDATE ruleset_bootstrap_state SET verified_revision=NULL,verified_hash=NULL WHERE singleton=1")
             row = db.execute("SELECT ruleset_hash,ruleset_json FROM constitutional_rulesets WHERE revision=1").fetchone()
             encoded = rfc8785.dumps(genesis)
             if row is None:
@@ -220,6 +227,33 @@ class ConstitutionalRulesEngine:
             raise RulesEngineError("checkpoint references a stale or non-active ruleset")
         self.get_by_hash(digest)
         return True
+
+    @property
+    def bootstrap_verified(self) -> bool:
+        active = self.active()
+        digest = ruleset_hash(active)
+        with sqlite3.connect(self.database) as db:
+            row = db.execute(
+                "SELECT verified_revision,verified_hash FROM ruleset_bootstrap_state WHERE singleton=1"
+            ).fetchone()
+        return row is not None and row[0] == active["revision"] and row[1] == digest
+
+    def require_bootstrap_verified(self) -> None:
+        if not self.bootstrap_verified:
+            raise RulesEngineError(
+                "ruleset history has not been confirmed against the active validator quorum"
+            )
+
+    def mark_bootstrap_verified(self, revision: int, digest: str) -> None:
+        active = self.active()
+        if (isinstance(revision, bool) or not isinstance(revision, int)
+                or revision != active["revision"] or digest != ruleset_hash(active)):
+            raise RulesEngineError("cannot mark an unverified or non-current ruleset head as bootstrapped")
+        with sqlite3.connect(self.database) as db:
+            db.execute(
+                "UPDATE ruleset_bootstrap_state SET verified_revision=?,verified_hash=? WHERE singleton=1",
+                (revision, digest))
+            db.commit()
 
     def history(self) -> list[dict[str, Any]]:
         """Return the locally stored, hash-linked ruleset metadata from genesis."""
@@ -400,5 +434,12 @@ class ConstitutionalRulesEngine:
                        (rules["revision"], digest, previous, epoch, height,
                         rfc8785.dumps(rules), proposal_id,
                         rfc8785.dumps(dict(command))))
+            readiness = db.execute(
+                "SELECT verified_revision,verified_hash FROM ruleset_bootstrap_state WHERE singleton=1"
+            ).fetchone()
+            if readiness is not None and readiness[0] == current[0] and readiness[1] == current[1]:
+                db.execute(
+                    "UPDATE ruleset_bootstrap_state SET verified_revision=?,verified_hash=? WHERE singleton=1",
+                    (rules["revision"], digest))
             db.commit()
         return True
