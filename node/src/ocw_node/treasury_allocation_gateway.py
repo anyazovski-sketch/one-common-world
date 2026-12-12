@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any, Callable, Mapping
 
 from ocw_node.treasury_ledger import LedgerError, parse_atomic
+from ocw_node.bft import value_digest
 
 
 class TreasuryAllocationAuthorizationPolicy:
@@ -62,8 +63,14 @@ class ONEAutonomousTreasuryGateway:
             "payload": payload,
         }
 
-    def apply_finalized_reservation(self, event: Mapping[str, Any]) -> bool:
-        return self.ledger.process_event(dict(event))
+    def apply_bft_committed_reservation(self, event: Mapping[str, Any], epoch: int, height: int) -> bool:
+        """Apply only after the P2P/BFT layer has verified its commit certificate."""
+        if (not isinstance(event, Mapping)
+                or event.get("event_type") != "treasury.autonomous.reservation.created.v1"):
+            raise LedgerError("AUTONOMOUS_ALLOCATION_EVENT_INVALID")
+        command = {"operation": "treasury.ledger_event", "event_type": event["event_type"],
+                   "payload": dict(event["payload"]), "idempotency_key": event["idempotency_key"]}
+        return self.ledger.apply_consensus_command(epoch, height, command, value_digest(command))
 
     async def submit_reservation(self, *, submitter, height: int,
                                  allocation: Mapping[str, Any]):
