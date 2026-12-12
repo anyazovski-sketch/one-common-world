@@ -594,3 +594,49 @@ the signed commitments. P2P validators may expose `state.attestation.get` via
 `P2PNode(state_attestation_provider=...)`; the provider must derive claims from
 local verified stores. See
 `../protocol/one-id/OCW-0.1-MULTI-SOURCE-STATE-VERIFICATION.md`.
+
+
+## Validator State Attestation Service (VSAS)
+
+Every configured BFT validator now creates a local
+`ValidatorStateAttestationService` automatically when P2P, the Rules Engine,
+EpochTransitionStore, Census and Governance share their verified stores. No
+application-supplied commitment dictionary or manual signing callback is
+required.
+
+The service derives the six Multi-Source commitments itself:
+
+- checkpoint certificate hash, after verifying the stored quorum certificate;
+- Registry state root, recomputed from the local Registry and compared with the
+  certified checkpoint snapshot;
+- Ruleset history head, after validating the hash-linked history and the
+  ruleset active at the checkpoint;
+- validator history head, from anchored validator transitions and the active
+  validator-set hash;
+- Census state hash, after re-verifying each stored certificate against its
+  checkpoint and checking the canonical roster/Merkle root;
+- Governance state hash, from the shared GovernanceStore export.
+
+A persistent `(epoch, height)` signing lock prevents a validator from
+publishing two different statements for the same checkpoint. Repeated requests
+return the identical signed attestation. If any local evidence is missing,
+inconsistent, or fails verification, no attestation is emitted.
+
+On P2P server start, an asynchronous refresh loop checks for the newest
+locally certified checkpoint in the active epoch and automatically computes
+and persists its attestation. Authenticated peers retrieve an exact checkpoint
+attestation through `state.attestation.get`; the response is signed by the
+validator's Ed25519 key and is then checked by
+`MultiSourceStateVerifier`. The scheduler stops cleanly when the P2P node
+closes.
+
+This is automatic local attestation publication, not a substitute for BFT
+finality or independent evidence verification. Validator membership remains
+permissioned; distinct keys do not prove distinct operators or hosting
+independence. GovernanceStore currently commits its locally exported proposal
+state, including discussion state, and therefore deployments must synchronize
+that state consistently. The service does not yet provide hardware-backed key
+custody, remote attestation of the execution environment, chunked snapshots,
+or protection against a validator whose operator controls its signing key and
+all local stores. Independent adversarial multi-node testing and a security
+audit remain required before production.
