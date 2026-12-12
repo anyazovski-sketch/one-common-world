@@ -105,10 +105,10 @@ an alternate consensus algorithm.
 - Validator membership remains permissioned; no permissionless Sybil-resistant admission.
 - Distinct validator keys do not guarantee distinct owners or infrastructure.
 - A quorum of colluding or compromised validators can certify a false state.
-- The module is not yet wired into `UnifiedNodeBootstrap.run()` or the
-  `NetworkRecoveryCoordinator`; deployments must invoke it before accepting
-  the selected checkpoint package. The next integration step is a multi-peer
-  attestation endpoint and mandatory bootstrap gate.
+- Validator membership remains permissioned and its genesis trust anchor is
+  operator-pinned.
+- The verifier now requires a ValidatorIndependenceAssessor; credential issuers
+  and independent observer services must still be configured by the deployment.
 - No automatic source diversity scoring, retry scheduler, or chunked transfer.
 - No cryptographic proof of complete validator-set history beyond existing
   epoch transition and commit-certificate verification.
@@ -146,3 +146,32 @@ must be explicitly defined and audited for each persistent subsystem.
 alone authorize admission. The callback MUST compare the complete local
 recovery evidence against the attested commitments and return exactly
 `True`; missing callbacks or any other result fail closed.
+
+
+## 9. Validator independence and anti-collusion gate
+
+The matching state quorum is not sufficient by itself. Before returning
+`status="verified"`, `MultiSourceStateVerifier` MUST call a configured
+`ValidatorIndependenceAssessor` for exactly the validators in the matching
+quorum. Missing assessor, missing profile, invalid profile signature,
+unverified operator/infrastructure credential, insufficient distinct control
+domains, excessive common infrastructure concentration or suspicious
+coordination evidence is a hard failure.
+
+The assessor requires two independently implemented evidence callbacks:
+`verify_profile_evidence` and `verify_coordination_evidence`. These callbacks
+must validate governance-approved credentials and independent observer
+evidence; they must not simply return true for self-declared profile fields.
+See `OCW-0.1-VALIDATOR-INDEPENDENCE-AND-ANTI-COLLUSION.md`.
+
+P2P also exposes `validator.independence.get` using a configured
+`independence_evidence_provider(epoch, height, validator_ids)`. The provider
+returns signed validator profiles and observer signals. The outer P2P envelope
+authenticates the peer; each profile is separately signed by the validator.
+The receiver must still verify credential provenance and observer evidence.
+
+`UnifiedNodeBootstrap` requires the assessor to be configured and validates
+the returned independence report immediately before admission. Network
+Recovery inherits the same gate. A successful assessment reduces some
+concentration risks; it is not mathematical proof that operators are unrelated
+or incapable of collusion.
