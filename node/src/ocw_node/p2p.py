@@ -27,7 +27,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose"}
 
 
 class P2PError(ValueError):
@@ -236,6 +236,8 @@ class P2PNode:
                 raise P2PError("identity.get requires one_id")
             return {"document": self.registry.get_current(one_id)}
         if message_type == "identity.publish":
+            if self.consensus_engine is not None:
+                raise P2PError("direct identity.publish is disabled when BFT is configured; submit a consensus command")
             document = payload.get("document")
             if not isinstance(document, Mapping):
                 raise P2PError("identity.publish requires document")
@@ -256,6 +258,17 @@ class P2PNode:
             if not isinstance(approval, Mapping):
                 raise P2PError("recovery.approval requires approval")
             return {"relayed": True, "guardian_id": approval.get("guardian_id")}
+        if message_type == "consensus.propose":
+            if self.consensus_engine is None:
+                raise P2PError("this node has no BFT consensus engine configured")
+            height, value = payload.get("height"), payload.get("value")
+            if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+                raise P2PError("consensus.propose requires a non-negative height")
+            outbound = self.consensus_engine.propose(height, value)
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
+            return {"accepted": True, "outbound_count": len(outbound)}
         if message_type == "consensus.message":
             if self.consensus_engine is None:
                 raise P2PError("this node has no BFT consensus engine configured")
