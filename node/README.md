@@ -1085,3 +1085,26 @@ funds from `TREASURY_AVAILABLE` to `TREASURY_RESERVED`.
 See `../economy/ONE-WALLET-ATOMIC-TRANSFER-IMPLEMENTATION.md` and
 `../economy/ONE-AUTONOMOUS-ALLOCATION-GATEWAY.md` for trust boundaries,
 deployment configuration and remaining production requirements.
+
+
+## ONE Reward Engine & Reward Reserve Distribution
+
+`src/ocw_node/reward_engine.py` prepares proof-gated reward claims. The
+Ledger accepts `economy.reward.claimed.v1` only with a configured
+`reward_eligibility_validator`, exact policy amount, deterministic claim ID,
+and BFT event position. Settlement atomically debits
+`REWARD_RESERVE_AVAILABLE` and credits the beneficiary wallet.
+
+Configure `RewardEligibilityPolicy` against a trusted governance/ONE ID proof
+provider on every validator before Ledger recovery and before accepting BFT
+commands. The verifier must confirm vote finality or initiative acceptance,
+the submission-time author/co-author record, and wallet-to-ONE-ID binding.
+The reference module does not include that production provider.
+
+Vote rewards are 1 ONE per confirmed vote per ONE ID per referendum.
+Accepted-initiative rewards are 100 ONE for the original registered author.
+Claims with registered initiative co-authors are blocked until the network
+adopts a deterministic allocation rule; no equal or discretionary split is
+assumed. Reward claim fingerprints are preserved in snapshots and rebuilt
+during journal recovery. See
+`../economy/ONE-REWARD-ENGINE-AND-DISTRIBUTION.md`.
