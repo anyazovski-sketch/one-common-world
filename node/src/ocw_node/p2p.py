@@ -480,9 +480,9 @@ class P2PNode:
                     or isinstance(height, bool) or not isinstance(height, int) or height < 0
                     or not isinstance(nonce, str) or not 16 <= len(nonce) <= 256):
                 raise P2PError("Treasury replica attestation requires valid epoch, height and fresh nonce")
-            if (self.consensus_engine.members.epoch != epoch
-                    or getattr(self.consensus_engine, "last_committed_height", height) < height):
-                raise P2PError("Treasury replica is not synchronized to the requested BFT position")
+            if (self.consensus_engine.members.epoch != epoch or self.certificate_store is None
+                    or self.certificate_store.next_missing_height() - 1 < height):
+                raise P2PError("Treasury replica is not finalized through the requested BFT position")
             result = provider(epoch, height, nonce)
             if hasattr(result, "__await__"):
                 result = await result
