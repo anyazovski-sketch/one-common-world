@@ -75,6 +75,14 @@ class FakeDecisionLedger:
         return None
 
 
+class FakeMultiSourceVerifier:
+    validator_set = SimpleNamespace(quorum_size=1)
+
+    async def verify(self, *, expected_epoch, expected_height, checkpoint_certificate, evidence):
+        return {"status": "verified", "epoch": expected_epoch, "height": expected_height,
+                "validator_ids": ["v0"], "state_commitment": "c" * 64}
+
+
 class FakeNode:
     def __init__(self, tmp_path, rules_fail=False):
         private, _ = generate_keypair()
@@ -144,6 +152,7 @@ def _make_bootstrap(node):
         lambda members: object(),
         expected_genesis_validator_set_hash=validator_set_hash(node.members),
         expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
+        multi_source_verifier=FakeMultiSourceVerifier(),
     )
 
 
@@ -156,9 +165,12 @@ def test_unified_bootstrap_runs_stages_in_order_and_admits_only_at_end(tmp_path,
     report = asyncio.run(_make_bootstrap(node).run())
 
     assert report.status == "admitted"
+    assert report.multi_source_validator_ids == ["v0"]
+    assert report.multi_source_state_commitment == "c" * 64
     assert report.completed_stages == [
         "trust_anchor", "validator_epochs", "checkpoint", "registry",
-        "ruleset_history", "census", "governance", "finality", "admitted",
+        "ruleset_history", "census", "governance", "finality",
+        "multi_source_verification", "admitted",
     ]
     assert node.bootstrap_required is True
     assert node.bootstrap_ready is True
@@ -191,6 +203,7 @@ def test_unified_bootstrap_defaults_to_non_validator_observer(tmp_path, monkeypa
         node, "peer", "127.0.0.1", 9000, 0, 7,
         expected_genesis_validator_set_hash=validator_set_hash(node.members),
         expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
+        multi_source_verifier=FakeMultiSourceVerifier(),
     )
     report = asyncio.run(bootstrap.run())
 
@@ -211,3 +224,38 @@ def test_unified_bootstrap_requires_operator_pinned_genesis_ruleset_hash(tmp_pat
     assert node.bootstrap_ready is False
     assert node.bootstrap_stage == "quarantined"
     assert node.calls == []
+
+
+def test_unified_bootstrap_rejects_missing_multi_source_verifier(tmp_path):
+    node = FakeNode(tmp_path)
+    bootstrap = UnifiedNodeBootstrap(
+        node, "peer", "127.0.0.1", 9000, 0, 7,
+        expected_genesis_validator_set_hash=validator_set_hash(node.members),
+        expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
+    )
+    with pytest.raises(BootstrapError, match="MultiSourceStateVerifier is mandatory"):
+        asyncio.run(bootstrap.run())
+    assert node.bootstrap_ready is False
+    assert node.bootstrap_stage == "quarantined"
+
+
+def test_unified_bootstrap_multi_source_failure_keeps_node_quarantined(tmp_path, monkeypatch):
+    class RejectingVerifier(FakeMultiSourceVerifier):
+        async def verify(self, **kwargs):
+            raise RuntimeError("no matching independent validator quorum")
+
+    node = FakeNode(tmp_path)
+    monkeypatch.setattr(bootstrap_module, "export_snapshot",
+                        lambda registry, epoch, height: {"state_root": "b" * 64})
+    monkeypatch.setattr(bootstrap_module, "_validate_snapshot_contents", lambda snapshot: None)
+    bootstrap = UnifiedNodeBootstrap(
+        node, "peer", "127.0.0.1", 9000, 0, 7,
+        lambda members: object(),
+        expected_genesis_validator_set_hash=validator_set_hash(node.members),
+        expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
+        multi_source_verifier=RejectingVerifier(),
+    )
+    with pytest.raises(BootstrapError, match="no matching independent"):
+        asyncio.run(bootstrap.run())
+    assert node.bootstrap_ready is False
+    assert node.bootstrap_stage == "quarantined"
