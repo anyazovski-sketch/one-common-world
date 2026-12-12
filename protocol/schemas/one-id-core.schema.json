@@ -4,52 +4,222 @@
   "description": "Version 0.1 self-signed identity document with a predeclared threshold recovery policy. A valid self-signature is not proof of uniqueness or network consensus.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["protocol", "protocol_version", "one_id", "revision", "participant_type", "created_at", "updated_at", "controller", "recovery", "signature"],
+  "required": [
+    "protocol",
+    "protocol_version",
+    "one_id",
+    "revision",
+    "participant_type",
+    "created_at",
+    "updated_at",
+    "controller",
+    "recovery",
+    "signature"
+  ],
   "properties": {
-    "protocol": {"const": "ocw"},
-    "protocol_version": {"const": "0.1.0"},
-    "one_id": {"type": "string", "pattern": "^one:[a-z2-7]{52}$"},
-    "revision": {"type": "integer", "minimum": 1},
-    "participant_type": {"enum": ["human", "ai_agent"]},
-    "display_name": {"type": "string", "minLength": 1, "maxLength": 128},
-    "created_at": {"type": "string", "format": "date-time"},
-    "updated_at": {"type": "string", "format": "date-time"},
+    "protocol": {
+      "const": "ocw"
+    },
+    "protocol_version": {
+      "const": "0.1.0"
+    },
+    "one_id": {
+      "type": "string",
+      "pattern": "^one:[a-z2-7]{52}$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "participant_type": {
+      "enum": [
+        "human",
+        "ai_agent"
+      ]
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
     "controller": {
-      "type": "object", "additionalProperties": false,
-      "required": ["key_id", "algorithm", "encoding", "public_key"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key_id",
+        "algorithm",
+        "encoding",
+        "public_key"
+      ],
       "properties": {
-        "key_id": {"type": "string", "minLength": 1},
-        "algorithm": {"const": "Ed25519"},
-        "encoding": {"const": "base64url-nopad"},
-        "public_key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}
+        "key_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "algorithm": {
+          "const": "Ed25519"
+        },
+        "encoding": {
+          "const": "base64url-nopad"
+        },
+        "public_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
       }
     },
     "recovery": {
-      "type": "object", "additionalProperties": false,
-      "required": ["threshold", "guardians"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "threshold",
+        "guardians"
+      ],
       "properties": {
-        "threshold": {"type": "integer", "minimum": 1},
+        "threshold": {
+          "type": "integer",
+          "minimum": 1
+        },
         "guardians": {
-          "type": "array", "minItems": 1,
+          "type": "array",
+          "minItems": 1,
           "items": {
-            "type": "object", "additionalProperties": false,
-            "required": ["guardian_id", "public_key"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "guardian_id",
+              "public_key"
+            ],
             "properties": {
-              "guardian_id": {"type": "string", "minLength": 1, "maxLength": 128},
-              "public_key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}
+              "guardian_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "public_key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$"
+              }
             }
           }
         }
       }
     },
     "signature": {
-      "type": "object", "additionalProperties": false,
-      "required": ["algorithm", "encoding", "value"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "encoding",
+        "value"
+      ],
       "properties": {
-        "algorithm": {"const": "Ed25519"},
-        "encoding": {"const": "base64url-nopad"},
-        "value": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$"}
+        "algorithm": {
+          "const": "Ed25519"
+        },
+        "encoding": {
+          "const": "base64url-nopad"
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
       }
+    },
+    "transition": {
+      "type": "object",
+      "description": "Proof authorizing the immediately preceding identity revision.",
+      "required": [
+        "type",
+        "previous_document_hash"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "controller_key_rotation",
+            "threshold_recovery"
+          ]
+        },
+        "previous_document_hash": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "authorization_signature": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "issued_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "guardian_id",
+              "signature"
+            ],
+            "properties": {
+              "guardian_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "signature": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{86}$"
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "controller_key_rotation"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "authorization_signature"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "threshold_recovery"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "nonce",
+              "issued_at",
+              "approvals"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
     }
   }
 }
