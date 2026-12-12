@@ -201,3 +201,40 @@ P2P APIs:
 - `await node.broadcast_epoch_transition(transition_certificate, commit_certificate, governance_bundle)`
 
 The default quorum/approval ratios are provisional engineering parameters, not ratified constitutional rules. The electorate snapshot must come from a verifiable network census; a local SQLite store and authenticated gossip are not global governance consensus. See `../protocol/one-id/OCW-0.1-GOVERNANCE-LAYER.md`.
+
+
+## Constitutional Decision Ledger (BFT finality)
+
+The decision ledger in `src/ocw_node/decision_ledger.py` turns a local governance tally into a network-finalized decision only after BFT commit. Every validator independently verifies the full signed proposal bundle, frozen electorate, ballots, and recomputed tally before PREPARE.
+
+Configure `P2PNode(..., governance_store=governance_store, consensus_engine=engine)` on every validator. The node wires:
+- governance decision validation into the BFT pre-PREPARE application-value check;
+- BFT finality into the decision ledger;
+- Commit Certificate archiving and restart recovery;
+- P2P anti-entropy for missed decisions.
+
+Submit a closed proposal decision through the current validator leader:
+
+```python
+result = await node.submit_governance_decision(proposal_id, height=next_height)
+```
+
+A peer can retrieve one finalized decision and its Commit Certificate:
+
+```python
+proof = await node.fetch_finalized_decision_from_peer(
+    peer_id, host, port, proposal_id
+)
+```
+
+Or recover a bounded sequence of missed BFT decisions:
+
+```python
+applied = await node.synchronize_decision_ledger_from_peer(
+    peer_id, host, port, start_height=next_missing_height, limit=100
+)
+```
+
+The receiver checks the certificate against its trusted active validator set and verifies that the committed BFT command exactly matches the requested governance bundle before applying it. Startup recovery replays archived governance commands idempotently.
+
+See `../protocol/one-id/OCW-0.1-CONSTITUTIONAL-DECISION-LEDGER.md` for the protocol and security limitations. In particular, BFT finality does not prove that the electorate snapshot is globally complete; a quorum-certified participant census and a ratified constitutional ruleset remain future work.
