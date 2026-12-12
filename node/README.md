@@ -525,3 +525,29 @@ failure behavior, assumptions and current limitations. The genesis trust
 anchor, BFT < 1/3 Byzantine assumption, permissioned validator membership,
 P2P-key/validator-key matching requirement, size limits and lack of
 cross-database atomic transactions remain explicit limitations.
+
+
+## Network Recovery & Rejoin Protocol
+
+Previously admitted nodes are not trusted indefinitely. After long offline
+periods, local data loss, validator-set changes, history conflicts, or
+checkpoint rollback, use `ocw_node.network_recovery.NetworkRecoveryCoordinator`.
+It quarantines the active node first, creates a separate fresh replacement,
+runs the complete `UnifiedNodeBootstrap` verification sequence, and invokes
+the deployment's promotion callback only after the replacement is admitted.
+The former node remains quarantined.
+
+The replacement factory MUST create a P2P node with `require_bootstrap=True`,
+fresh Registry/BFT/Rules/Census/Governance stores, pinned genesis trust anchors,
+trusted peer identities and production TLS. The bootstrap factory MUST return
+a fully configured `UnifiedNodeBootstrap`. The promotion callback must perform
+an atomic service/process handoff; the reference library cannot provide
+atomicity across external processes or infrastructure.
+
+`RecoveryJournal` persists recovery IDs, incident classes, ordered stage
+events, bootstrap summary and failures in SQLite. Journal records are audit
+metadata, not consensus certificates. A restart MUST default to quarantine
+until runtime admission is re-verified.
+
+See `protocol/one-id/OCW-0.1-NETWORK-RECOVERY-AND-REJOIN.md` for the
+normative workflow, assumptions and limitations.
