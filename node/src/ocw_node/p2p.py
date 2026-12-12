@@ -200,6 +200,10 @@ class P2PNode:
                     self.rules_engine.verify_command(value)
             self.consensus_engine.value_validator = validate_application_value
         self.validator_retired = False
+        self.bootstrap_required = False
+        self.bootstrap_ready = True
+        self.bootstrap_stage = "not_required"
+        self._bootstrap_in_progress = False
         self.certificate_db = str(state_db) + ".certificates.sqlite3"
         self.checkpoint_db = str(state_db) + ".checkpoints.sqlite3"
         self.certificate_store = None
@@ -247,7 +251,8 @@ class P2PNode:
             self.certificate_store.recover_after_restart()
             self.checkpoint_manager = StateCheckpointManager(
                 self.checkpoint_db, self.consensus_engine,
-                self.registry, self.certificate_store
+                self.registry, self.certificate_store,
+                validator_set_resolver=self._verified_validator_set_for_epoch
             )
         else:
             self.checkpoint_manager = None
@@ -322,6 +327,10 @@ class P2PNode:
             except Exception:
                 pass
 
+    def _require_bootstrap_ready(self) -> None:
+        if self.bootstrap_required and not self.bootstrap_ready and not self._bootstrap_in_progress:
+            raise P2PError("node is quarantined: Unified Node Bootstrap has not completed")
+
     def _require_ruleset_ready(self) -> None:
         if self.rules_engine is None:
             if self.allow_legacy_rules:
@@ -336,7 +345,7 @@ class P2PNode:
         if self.epoch_store is None:
             raise P2PError("validator epoch history is not configured")
         members = self.epoch_store.validator_set_for_epoch(epoch)
-        if self.governance_store is not None:
+        if self.governance_store is not None and not self._bootstrap_in_progress:
             for certificate in self.epoch_store.export_chain():
                 transition = certificate["transition"]
                 if transition["to_epoch"] > epoch:
@@ -379,6 +388,7 @@ class P2PNode:
                 raise P2PError("recovery.approval requires approval")
             return {"relayed": True, "guardian_id": approval.get("guardian_id")}
         if message_type == "consensus.propose":
+            self._require_bootstrap_ready()
             if self.consensus_engine is None:
                 raise P2PError("this node has no BFT consensus engine configured")
             height, value = payload.get("height"), payload.get("value")
@@ -427,6 +437,7 @@ class P2PNode:
                     await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
             return {"accepted": True, "outbound_count": len(outbound)}
         if message_type == "consensus.message":
+            self._require_bootstrap_ready()
             if self.consensus_engine is None or self.validator_retired:
                 raise P2PError("this node is not an active BFT validator")
             message = payload.get("message")
@@ -464,7 +475,7 @@ class P2PNode:
             try:
                 transition = transition_certificate["transition"]
                 governance_bundle = payload.get("governance_bundle")
-                if self.governance_store is not None:
+                if self.governance_store is not None and not self._bootstrap_in_progress:
                     if not isinstance(governance_bundle, Mapping):
                         raise P2PError("constitutional governance authorization is required")
                     self.governance_store.verify_governed_validator_transition(governance_bundle, transition)
@@ -817,16 +828,17 @@ class P2PNode:
                 raise P2PError("peer supplied an invalid epoch transition: " + str(exc)) from exc
         return accepted
 
-    def attach_consensus_engine(self, engine, at_height: int) -> None:
+    def attach_consensus_engine(self, engine, at_height: int, epoch: int | None = None) -> None:
         """Attach a newly bootstrapped validator engine after verifying its epoch chain."""
         if self.epoch_store is None:
             raise P2PError("validator epoch transition store is not configured")
         if isinstance(at_height, bool) or not isinstance(at_height, int) or at_height < 0:
             raise P2PError("invalid validator bootstrap height")
         from .epoch_transition import validator_set_hash
-        if self.governance_store is not None:
+        if self.governance_store is not None and not self._bootstrap_in_progress:
             self._require_ruleset_ready()
-        expected_unverified = self.epoch_store.validator_set_for(at_height)
+        expected_unverified = (self.epoch_store.validator_set_for(at_height)
+                               if epoch is None else self.epoch_store.validator_set_for_epoch(epoch))
         expected = self._verified_validator_set_for_epoch(expected_unverified.epoch)
         if engine.members.epoch != expected.epoch or validator_set_hash(engine.members) != validator_set_hash(expected):
             raise P2PError("BFT engine membership does not match the verified epoch at bootstrap height")
@@ -887,7 +899,8 @@ class P2PNode:
         engine.commit_handler = apply_finalized_command
         self.certificate_store.recover_after_restart()
         self.checkpoint_manager = StateCheckpointManager(
-            self.checkpoint_db, engine, self.registry, self.certificate_store)
+            self.checkpoint_db, engine, self.registry, self.certificate_store,
+            validator_set_resolver=self._verified_validator_set_for_epoch)
 
     async def broadcast_epoch_transition(self, transition_certificate: Mapping[str, Any],
                                           commit_certificate: Mapping[str, Any],
@@ -964,6 +977,7 @@ class P2PNode:
         return True
 
     def create_checkpoint_vote(self, height: int) -> dict[str, Any]:
+        self._require_bootstrap_ready()
         if self.checkpoint_manager is None:
             raise P2PError("this node has no checkpoint manager configured")
         try:
