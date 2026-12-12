@@ -20,7 +20,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from .crypto import _check_safe_integers, raw_public_key_bytes, strict_json_loads
-from .distributed_one_id import SQLiteRegistry\nfrom .commit_sync import CommitCertificateStore, CommitCertificateError, async_sync_from_peer
+from .distributed_one_id import SQLiteRegistry
+from .commit_sync import CommitCertificateStore, CommitCertificateError, async_sync_from_peer
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
