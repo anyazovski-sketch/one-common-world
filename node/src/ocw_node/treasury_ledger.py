@@ -227,7 +227,7 @@ class TreasuryLedger:
                 self._restore_derived_state(entry)
             if not self.verify_hash_chain():
                 raise PersistenceError("JOURNAL_HASH_CHAIN_INVALID")
-        except PersistenceError:
+        except (PersistenceError, SnapshotError):
             raise
         except Exception as exc:
             raise PersistenceError("JOURNAL_RECOVERY_FAILED") from exc
