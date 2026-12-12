@@ -179,7 +179,7 @@ class GovernanceLifecycleScheduler:
         proposal_id = command["proposal_id"]
         bundle = self.governance_store.get_proposal(proposal_id)
         if command["transition"] == "discussion_to_voting":
-            if bundle["state"] == "voting":
+            if bundle["state"] in {"voting", "accepted", "rejected"}:
                 return False
             policy = command["policy"]
             self.governance_store.start_voting(
