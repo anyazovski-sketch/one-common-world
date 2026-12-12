@@ -246,6 +246,8 @@ class GovernanceStore:
                      census_certificate: Mapping[str, Any] | None = None,
                      checkpoint_certificate: Mapping[str, Any] | None = None) -> bool:
         """Freeze an electorate. With CIC configured, only a quorum-certified census is accepted."""
+        if self.rules_engine is not None:
+            self.rules_engine.require_bootstrap_verified()
         started = int(time.time()) if now is None else now
         census_entries = None
         census_id = None
