@@ -441,7 +441,9 @@ class TreasuryLedger:
         if not all(isinstance(payload[k], str) and payload[k] for k in required):
             raise LedgerError("WALLET_DEPOSIT_SCHEMA_INVALID")
         parse_atomic(payload["amount_atomic"], True)
-        if event_id != "wallet-deposit:" + payload["deposit_id"] or idempotency_key != payload["deposit_id"]:
+        local_event = event_id == "wallet-deposit:" + payload["deposit_id"]
+        consensus_event = bool(re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id))
+        if not (local_event or consensus_event) or idempotency_key != payload["deposit_id"]:
             raise LedgerError("WALLET_DEPOSIT_EVENT_BINDING_INVALID")
         if self.wallet_deposit_validator is None:
             raise LedgerError("WALLET_DEPOSIT_VERIFIER_REQUIRED")
