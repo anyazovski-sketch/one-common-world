@@ -599,7 +599,7 @@ class TreasuryLedger:
         if (not re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id)
                 or idempotency_key != payload["transaction_id"]):
             raise LedgerError("WALLET_TRANSFER_REQUIRES_BFT_FINALITY")
-        # Exact retries are left to the journal's idempotency fingerprint.
+        # Persisted payload fingerprints keep retries idempotent after snapshot compaction.
         transaction_fingerprint = "sha256:" + sha256(canonical_bytes(payload)).hexdigest()
         prior_transaction = self._wallet_transactions.get(payload["transaction_id"])
         if prior_transaction is not None:
