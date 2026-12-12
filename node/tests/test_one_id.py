@@ -135,5 +135,4 @@ def test_rotation_transition_rejects_wrong_previous_revision():
     rotated = rotate_controller_key(doc, old_key, new_key)
     altered_previous = deepcopy(doc)
     altered_previous["display_name"] = "Different identity document"
-    with pytest.raises(OneIDError, match="previous document"):
-        verify_one_id_transition(altered_previous, rotated)
+    assert not verify_one_id_transition(altered_previous, rotated)
