@@ -330,7 +330,7 @@ class P2PNode:
                 pass
 
     def _require_bootstrap_ready(self) -> None:
-        if self.bootstrap_required and not self.bootstrap_ready and not self._bootstrap_in_progress:
+        if self.bootstrap_required and not self.bootstrap_ready:
             raise P2PError("node is quarantined: Unified Node Bootstrap has not completed")
 
     def _require_ruleset_ready(self) -> None:
