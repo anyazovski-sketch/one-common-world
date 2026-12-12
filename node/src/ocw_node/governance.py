@@ -69,7 +69,8 @@ class GovernanceStore:
     def __init__(self, database: str | Path, registry,
                  quorum_numerator: int = 1, quorum_denominator: int = 2,
                  approval_numerator: int = 2, approval_denominator: int = 3,
-                 census_manager=None, allow_legacy_electorate: bool = False):
+                 census_manager=None, allow_legacy_electorate: bool = False,
+                 rules_engine=None):
         for n, d, label in ((quorum_numerator, quorum_denominator, "quorum"),
                             (approval_numerator, approval_denominator, "approval")):
             if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, d)) or d <= 0 or n < 0 or n > d:
@@ -81,6 +82,20 @@ class GovernanceStore:
         self.quorum_numerator, self.quorum_denominator = quorum_numerator, quorum_denominator
         self.approval_numerator, self.approval_denominator = approval_numerator, approval_denominator
         self.census_manager = census_manager
+        self.rules_engine = rules_engine
+        if self.rules_engine is not None:
+            try:
+                active = self.rules_engine.active()["rules"]["governance"]
+                expected = (active["quorum"]["numerator"], active["quorum"]["denominator"],
+                            active["approval"]["numerator"], active["approval"]["denominator"])
+                supplied = (quorum_numerator, quorum_denominator,
+                            approval_numerator, approval_denominator)
+                if supplied != expected:
+                    raise GovernanceError("caller-supplied thresholds differ from active constitutional rules")
+            except GovernanceError:
+                raise
+            except Exception as exc:
+                raise GovernanceError("cannot load active constitutional ruleset: " + str(exc)) from exc
         if not isinstance(allow_legacy_electorate, bool):
             raise GovernanceError("allow_legacy_electorate must be boolean")
         self.allow_legacy_electorate = allow_legacy_electorate
@@ -231,6 +246,18 @@ class GovernanceStore:
             try:
                 self.census_manager.verify_certificate(census_certificate, checkpoint_certificate)
                 statement = census_certificate["statement"]
+                if self.rules_engine is not None:
+                    self.rules_engine.verify_checkpoint_ruleset(
+                        statement["epoch"], statement["height"], statement["ruleset_hash"])
+                    if statement["ruleset_hash"] != self.rules_engine.active_hash:
+                        raise ValueError("census uses stale rules; rebuild from latest certified checkpoint")
+                    active = self.rules_engine.get_by_hash(statement["ruleset_hash"])["rules"]["governance"]
+                    if (self.quorum_numerator, self.quorum_denominator) != (
+                        active["quorum"]["numerator"], active["quorum"]["denominator"]):
+                        raise ValueError("quorum differs from active constitutional rules")
+                    if (self.approval_numerator, self.approval_denominator) != (
+                        active["approval"]["numerator"], active["approval"]["denominator"]):
+                        raise ValueError("approval threshold differs from active constitutional rules")
                 census_id = statement["census_id"]
                 census_entries = self.census_manager.entries_for(census_id)
                 if (len(census_entries) != statement["entry_count"]
