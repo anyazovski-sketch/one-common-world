@@ -380,7 +380,31 @@ class TreasuryLedger:
 
     def _restore_derived_state(self, entry):
         payload = entry.payload
-        if entry.event_type == "treasury.reservation.created.v1":
+        if entry.event_type == "economy.wallet.deposit.settled.v1":
+            if self.wallet_deposit_validator is None:
+                raise PersistenceError("JOURNAL_WALLET_DEPOSIT_VERIFIER_REQUIRED")
+            try:
+                accepted = self.wallet_deposit_validator(dict(payload))
+            except Exception as exc:
+                raise PersistenceError("JOURNAL_WALLET_DEPOSIT_PROOF_INVALID") from exc
+            if accepted is not True:
+                raise PersistenceError("JOURNAL_WALLET_DEPOSIT_PROOF_INVALID")
+        elif entry.event_type == "economy.wallet.transfer.settled.v1":
+            if self.wallet_transfer_validator is None:
+                raise PersistenceError("JOURNAL_WALLET_TRANSFER_VERIFIER_REQUIRED")
+            try:
+                accepted = self.wallet_transfer_validator(dict(payload))
+            except Exception as exc:
+                raise PersistenceError("JOURNAL_WALLET_TRANSFER_SIGNATURE_INVALID") from exc
+            if accepted is not True:
+                raise PersistenceError("JOURNAL_WALLET_TRANSFER_SIGNATURE_INVALID")
+            sender = payload.get("sender_wallet")
+            nonce = payload.get("nonce")
+            if (not isinstance(sender, str) or not sender or type(nonce) is not int
+                    or nonce <= self._wallet_nonces.get(sender, 0)):
+                raise PersistenceError("JOURNAL_WALLET_NONCE_INVALID")
+            self._wallet_nonces[sender] = nonce
+        elif entry.event_type == "treasury.reservation.created.v1":
             amount = parse_atomic(payload["amount_atomic"], True)
             reservation_id = payload["reservation_id"]
             if reservation_id in self._reservations:
