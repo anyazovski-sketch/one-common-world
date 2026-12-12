@@ -82,6 +82,7 @@ class UnifiedNodeBootstrap:
         *,
         expected_genesis_validator_set_hash: str | None = None,
         expected_genesis_ruleset_hash: str | None = None,
+        require_tls: bool = True,
         governance_page_size: int = 50,
         certificate_batch_size: int = 100,
     ):
@@ -94,6 +95,7 @@ class UnifiedNodeBootstrap:
         self.engine_factory = engine_factory
         self.expected_genesis_validator_set_hash = expected_genesis_validator_set_hash
         self.expected_genesis_ruleset_hash = expected_genesis_ruleset_hash
+        self.require_tls = require_tls
         self.governance_page_size = governance_page_size
         self.certificate_batch_size = certificate_batch_size
         self.report = BootstrapReport(
@@ -128,6 +130,12 @@ class UnifiedNodeBootstrap:
         if any(isinstance(x, bool) or not isinstance(x, int) or x < 0
                for x in (self.checkpoint_epoch, self.checkpoint_height)):
             raise BootstrapError("invalid checkpoint epoch or height")
+        if not isinstance(self.require_tls, bool):
+            raise BootstrapError("require_tls must be boolean")
+        if self.require_tls and (
+            node.client_ssl_context is None or node.server_ssl_context is None
+        ):
+            raise BootstrapError("production bootstrap requires both P2P client and server TLS contexts")
         if not callable(self.engine_factory):
             raise BootstrapError("a fresh BFT engine factory is required")
         if not 1 <= self.governance_page_size <= 100 or not 1 <= self.certificate_batch_size <= 100:
