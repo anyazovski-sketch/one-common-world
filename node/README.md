@@ -238,3 +238,32 @@ applied = await node.synchronize_decision_ledger_from_peer(
 The receiver checks the certificate against its trusted active validator set and verifies that the committed BFT command exactly matches the requested governance bundle before applying it. Startup recovery replays archived governance commands idempotently.
 
 See `../protocol/one-id/OCW-0.1-CONSTITUTIONAL-DECISION-LEDGER.md` for the protocol and security limitations. In particular, BFT finality does not prove that the electorate snapshot is globally complete; a quorum-certified participant census and a ratified constitutional ruleset remain future work.
+
+
+## Constitutional Identity Census (CIC)
+
+The reference implementation is in `src/ocw_node/constitutional_census.py`.
+It derives the electorate from the complete identity table in a quorum-certified
+state checkpoint, rather than accepting a proposer-supplied list. Only Registry
+identities with status `active` and a fully verified current document/transition
+history are included. Human and AI identities are treated identically.
+
+Each validator independently calls `build_vote(checkpoint_certificate, snapshot,
+ruleset_hash)`. Validators exchange the resulting signed votes; a certificate is
+assembled with `assemble_certificate(votes)` and the derived entries are stored
+with `store(certificate, entries, checkpoint_certificate)`. A participant proof
+can then be obtained with `proof_for(census_id, one_id)` and checked using
+`verify_member(entry, proof, certificate, checkpoint_certificate)`.
+
+The census binds the checkpoint epoch, height, state root, validator-set hash,
+ruleset hash, total entry count, and Merkle root. The persistent local vote lock
+prevents one validator from signing conflicting census roots for the same
+epoch/height/ruleset. Inclusion proofs are independently verifiable.
+
+**Integration status:** this is the census engine and certificate format; it is
+not yet wired into GovernanceStore ballot admission or P2P census synchronization.
+The legacy `start_voting(..., electorate_snapshot)` API remains available and
+must not be treated as globally complete. The next integration step must make
+governance proposals reference a certified census and reject ballots without
+its membership proof. See
+`../protocol/one-id/OCW-0.1-CONSTITUTIONAL-IDENTITY-CENSUS.md`.
