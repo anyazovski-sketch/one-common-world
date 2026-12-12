@@ -5,13 +5,15 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 ## Accepted principles
 
 - Token: ONE.
+- Atomic-unit precision: **1 ONE = 100 indivisible atomic units** (two decimal places).
+- Valid token amounts MUST be represented as non-negative integers of atomic units; fractional atomic units are invalid.
 - Genesis reward reserve ceiling: `10^100 ONE`; the precise genesis allocation record must be auditable.
 - New token emission is stopped.
 - A transaction fee MUST be strictly greater than zero.
 - Accepted fee model: **combined** — a positive fixed component plus a positive percentage component.
 - Collected fees redistribute existing ONE; they MUST NOT mint new tokens.
 - A wallet is linked to a ONE ID.
-- Accounting uses integer/fixed-point arithmetic only; floating-point arithmetic is forbidden.
+- Accounting uses integer arithmetic in atomic units only; floating-point arithmetic is forbidden.
 - Registration MUST remain free. Anti-Sybil measures are separate and MUST NOT depend on mandatory registration fees.
 
 ## Specifications
@@ -29,6 +31,6 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 
 This directory currently defines policy and specifications; it does not yet contain a production wallet, transaction engine, treasury, or reward engine.
 
-Before production activation, the project must approve atomic-unit precision, exact fixed fee and percentage rate, fee-routing shares, treasury replenishment rules, genesis allocation and custody, creator reward trigger, reward payout ledger, wallet key custody/recovery, and transaction settlement integration.
+Before production activation, the project must approve the exact fixed fee and percentage rate, fee-routing shares, treasury replenishment rules, genesis allocation and custody, creator reward trigger, reward payout ledger, wallet key custody/recovery, and transaction settlement integration.
 
 No implementation may invent local network-wide economic parameters or claim production readiness without conformance tests and security review.
