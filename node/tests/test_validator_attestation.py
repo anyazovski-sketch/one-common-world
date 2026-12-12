@@ -84,7 +84,8 @@ def make_service(tmp_path, monkeypatch):
     pairs = [generate_keypair() for _ in range(4)]
     members = ValidatorSet(0, {f"v{i}": pair[0].public_key()
                                for i, pair in enumerate(pairs)}, 1)
-    certificate = {"checkpoint": "certified"}
+    certificate = {"epoch": 0, "height": 7, "state_root": "c" * 64,
+                   "checkpoint": "certified"}
     snapshot = {"epoch": 0, "height": 7, "state_root": "c" * 64}
     checkpoint = FakeCheckpointManager(tmp_path / "checkpoint.sqlite", certificate, snapshot)
     rules = FakeRules()
@@ -122,7 +123,8 @@ def test_service_derives_and_signs_all_six_commitments(tmp_path, monkeypatch):
     import base64
     signature = base64.urlsafe_b64decode(attestation["signature"] + "==")
     private_key.public_key().verify(signature, DOMAIN + __import__("rfc8785").dumps(unsigned))
-    assert attestation["checkpoint_certificate_hash"] == state_commitment({"checkpoint": "certified"})
+    assert attestation["checkpoint_certificate_hash"] == state_commitment({"epoch": 0, "height": 7, "state_root": "c" * 64,
+                       "checkpoint": "certified"})
 
 
 def test_service_persists_checkpoint_signing_lock(tmp_path, monkeypatch):
