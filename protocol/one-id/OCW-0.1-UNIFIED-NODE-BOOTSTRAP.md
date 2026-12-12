@@ -255,3 +255,34 @@ Existing deployments that omit `require_bootstrap=True` retain the legacy
 non-gated behavior for development and tests. Production nodes MUST enable the
 gate. Legacy Rules Engine/electorate escape hatches remain migration/test-only
 and MUST NOT be enabled in production.
+
+
+## Mandatory Multi-Source Admission Gate
+
+The bootstrap constructor MUST receive a configured
+`MultiSourceStateVerifier`. Missing verifier configuration is a bootstrap
+failure. After all checkpoint, Registry, Ruleset, validator epoch, Census,
+Governance and finality data have been imported and independently validated,
+but before the node is admitted, the coordinator invokes the verifier against
+the imported checkpoint certificate and a local evidence summary. The verifier
+must require a unique matching quorum of distinct active validators. Its
+`verify_evidence` callback MUST independently compare the downloaded evidence
+with the local Registry, Ruleset history, validator history, Census and
+Governance stores. Any exception, absent quorum, wrong coordinates or malformed
+result leaves the node quarantined. Network Recovery inherits this gate because
+it must invoke the same Unified Node Bootstrap on a fresh replacement node.
+
+P2P validators may expose `state.attestation.get` by configuring
+`P2PNode(state_attestation_provider=...)`. The provider must return an
+attestation signed by the validator key over the canonical statement defined
+in the Multi-Source protocol. The P2P envelope authenticates the transport peer;
+the inner Ed25519 attestation authenticates the validator's state statement.
+The provider is deliberately application-supplied: a validator must derive
+commitments from its own verified local stores, never echo values supplied by
+the requester.
+
+The bootstrap verifier should fetch each configured source independently,
+bind peer IDs to validator IDs and ensure no duplicate validator contributes
+more than once. A single neighbor can remain a bulk-data relay but cannot satisfy
+the admission quorum. See
+`OCW-0.1-MULTI-SOURCE-STATE-VERIFICATION.md`.
