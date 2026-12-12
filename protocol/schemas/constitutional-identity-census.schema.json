@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OCW Constitutional Identity Census Certificate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["statement", "votes"],
+  "properties": {
+    "statement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "protocol_version", "census_id", "epoch", "height", "state_root", "validator_set_hash", "ruleset_hash", "entry_count", "census_root"],
+      "properties": {
+        "protocol": {"const": "ocw-constitutional-census"},
+        "protocol_version": {"const": "0.1.0"},
+        "census_id": {"type": "string", "minLength": 1},
+        "epoch": {"type": "integer", "minimum": 0},
+        "height": {"type": "integer", "minimum": 0},
+        "state_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "validator_set_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "ruleset_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "entry_count": {"type": "integer", "minimum": 0},
+        "census_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "votes": {"type": "array", "items": {"type": "object"}}
+  }
+}
