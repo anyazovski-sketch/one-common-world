@@ -568,7 +568,13 @@ class P2PNode:
         if message_type == "governance.sync":
             if self.governance_store is None:
                 raise P2PError("this node has no governance store configured")
-            return {"proposals": self.governance_store.export_proposals(payload.get("limit", 100))}
+            limit, offset = payload.get("limit", 100), payload.get("offset", 0)
+            if (isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100
+                    or isinstance(offset, bool) or not isinstance(offset, int) or offset < 0):
+                raise P2PError("invalid governance pagination request")
+            return {"proposals": self.governance_store.export_proposals(limit, offset),
+                    "offset": offset, "limit": limit,
+                    "total_count": self.governance_store.proposal_count()}
         if message_type == "governance.proposal.publish":
             if self.governance_store is None:
                 raise P2PError("this node has no governance store configured")
@@ -748,17 +754,35 @@ class P2PNode:
                                                limit: int = 100) -> int:
         if self.governance_store is None:
             raise P2PError("this node has no governance store configured")
-        response = await self.request(peer_id, host, port, "governance.sync", {"limit": limit})
-        bundles = response.get("proposals")
-        if not isinstance(bundles, list) or len(bundles) > 100:
-            raise P2PError("peer returned an invalid governance bundle list")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise P2PError("governance page size must be between 1 and 100")
         imported = 0
-        for bundle in bundles:
-            try:
-                if self.governance_store.import_proposal_bundle(bundle):
-                    imported += 1
-            except GovernanceError as exc:
-                raise P2PError("peer supplied invalid governance data: " + str(exc)) from exc
+        offset = 0
+        total = None
+        while total is None or offset < total:
+            response = await self.request(peer_id, host, port, "governance.sync",
+                                          {"limit": limit, "offset": offset})
+            bundles = response.get("proposals")
+            page_total = response.get("total_count")
+            if (not isinstance(bundles, list) or len(bundles) > limit
+                    or isinstance(page_total, bool) or not isinstance(page_total, int)
+                    or page_total < 0 or response.get("offset") != offset):
+                raise P2PError("peer returned an invalid Governance page")
+            if total is None:
+                total = page_total
+            elif page_total != total:
+                raise P2PError("Governance proposal set changed during bootstrap pagination")
+            if len(bundles) != min(limit, max(0, total - offset)):
+                raise P2PError("Governance page has a gap or is incomplete")
+            for bundle in bundles:
+                try:
+                    if self.governance_store.import_proposal_bundle(bundle):
+                        imported += 1
+                except GovernanceError as exc:
+                    raise P2PError("peer supplied invalid governance data: " + str(exc)) from exc
+            offset += len(bundles)
+            if not bundles:
+                break
         return imported
 
     async def broadcast_governance_proposal(self, proposal_id: str,
