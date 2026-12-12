@@ -142,9 +142,22 @@ class StateCheckpointManager:
         return db
 
     def _verify_prefix(self, height: int) -> dict[str, Any]:
-        expected = 0
-        certificates = self.certificate_store.export_range(0, min(height + 1, 100))
-        # For histories over 100 entries, walk the archive in bounded batches.
+        epoch = self.engine.members.epoch
+        start = 0
+        with self._connect() as db:
+            anchor = db.execute(
+                "SELECT height,state_root,certificate_json FROM checkpoint_certificates "
+                "WHERE epoch=? AND height<? ORDER BY height DESC LIMIT 1",
+                (epoch, height)).fetchone()
+        if anchor is not None:
+            anchored = json.loads(anchor["certificate_json"])
+            self.verify_certificate(anchored)
+            if anchored["state_root"] != anchor["state_root"]:
+                raise CheckpointError("stored checkpoint anchor is inconsistent")
+            start = anchor["height"] + 1
+        expected = start
+        last_certificate = None
+        # Verify every post-anchor commit certificate in bounded batches.
         while expected <= height:
             batch = self.certificate_store.export_range(expected, min(100, height - expected + 1))
             if not batch:
@@ -153,14 +166,20 @@ class StateCheckpointManager:
                 if cert["height"] != expected:
                     raise CheckpointError(f"non-contiguous commit history at height {expected}")
                 self.certificate_store.verify(cert)
+                last_certificate = cert
                 expected += 1
+        if last_certificate is None:
+            last_batch = self.certificate_store.export_range(height, 1)
+            if not last_batch:
+                raise CheckpointError("checkpoint height has no commit certificate")
+            last_certificate = last_batch[0]
         with self.registry._connect() as db:
             rows = db.execute(
                 "SELECT height,value_hash FROM consensus_applied WHERE epoch=? AND height<=? ORDER BY height",
-                (self.engine.members.epoch, height)).fetchall()
+                (epoch, height)).fetchall()
         if len(rows) != height + 1 or any(row["height"] != i for i, row in enumerate(rows)):
             raise CheckpointError("Registry does not contain a complete consensus-applied prefix")
-        return certificates[-1] if certificates and certificates[-1]["height"] == height else self.certificate_store.export_range(height, 1)[0]
+        return last_certificate
 
     def create_vote(self, height: int) -> dict[str, Any]:
         last_certificate = self._verify_prefix(height)
