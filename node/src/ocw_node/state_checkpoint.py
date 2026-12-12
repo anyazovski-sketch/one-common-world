@@ -206,6 +206,7 @@ class StateCheckpointManager:
         self.registry = registry
         self.certificate_store = certificate_store
         self.validator_set_resolver = validator_set_resolver
+        self.admission_gate = None
         with sqlite3.connect(self.database) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS checkpoint_votes (
                 epoch INTEGER NOT NULL, height INTEGER NOT NULL, state_root TEXT NOT NULL,
@@ -279,6 +280,8 @@ class StateCheckpointManager:
         return last_certificate
 
     def create_vote(self, height: int) -> dict[str, Any]:
+        if self.admission_gate is not None:
+            self.admission_gate()
         last_certificate = self._verify_prefix(height)
         snapshot = export_snapshot(self.registry, self.engine.members.epoch, height)
         statement = _checkpoint_statement(self.engine.members.epoch, height,
