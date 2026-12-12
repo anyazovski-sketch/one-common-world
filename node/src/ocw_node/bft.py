@@ -220,21 +220,26 @@ class BFTStateMachine:
         vote = self.vote_store.cast_vote(self.private_key, self.validator_id, self.members,
                                          height, view, "PREPARE", digest)
         # Adapt the durable primitive vote to the network envelope.
-        return self._emit("PREPARE", height, view, {"value_hash": digest, "vote": vote})
+        message = self._emit("PREPARE", height, view, {"value_hash": digest, "vote": vote})
+        followups = self.receive(message)
+        return [message, *followups]
 
     def _commit(self, height: int, view: int, digest: str) -> dict[str, Any]:
         vote = self.vote_store.cast_vote(self.private_key, self.validator_id, self.members,
                                          height, view, "COMMIT", digest)
-        return self._emit("COMMIT", height, view, {"value_hash": digest, "vote": vote})
+        message = self._emit("COMMIT", height, view, {"value_hash": digest, "vote": vote})
+        followups = self.receive(message)
+        return [message, *followups]
 
     def _view_change(self, height: int, target_view: int) -> dict[str, Any]:
         state = self._state(height)
         prepared = None
         if state["prepared_hash"] is not None:
+            prepare_messages = self._messages(height, state["prepared_view"], "PREPARE")
             prepared = {"prepared_view": state["prepared_view"],
                         "value_hash": state["prepared_hash"],
                         "value": state["prepared_value"],
-                        "prepare_qc": self._messages(height, state["prepared_view"], "PREPARE")}
+                        "prepare_qc": [m["payload"]["vote"] for m in prepare_messages]}
         return self._emit("VIEW_CHANGE", height, target_view, {"target_view": target_view, "prepared": prepared})
 
     def request_view_change(self, height: int, target_view: int | None = None) -> list[dict[str, Any]]:
@@ -261,9 +266,7 @@ class BFTStateMachine:
         _hash_text(digest)
         if value_digest(value) != digest:
             raise BFTError("prepared value hash mismatch")
-        qc = _vote_qc(prepared.get("prepare_qc"), self.members, "PREPARE", height, pview, digest)
-        if len(qc) < self.members.quorum_size:
-            raise BFTError("prepared proof lacks a prepare quorum")
+        verify_inner_qc(prepared.get("prepare_qc"), self.members, height, pview, "PREPARE", digest)
         return pview, digest, value
 
     def _new_view(self, height: int, target: int) -> dict[str, Any]:
@@ -301,7 +304,7 @@ class BFTStateMachine:
                 raise BFTError("proposal conflicts with the local prepared lock")
             if not self._persist_message(message):
                 return []
-            return [self._prepare(height, view, digest)]
+            return self._prepare(height, view, digest)
         if kind == "PREPARE":
             if view != state["view"]:
                 raise BFTError("PREPARE belongs to a stale or future view")
@@ -312,10 +315,10 @@ class BFTStateMachine:
             votes = [m["payload"]["vote"] for m in self._messages(height, view, "PREPARE")]
             # Each inner vote is independently bound to epoch/height/view/phase/value.
             if len(votes) >= self.members.quorum_size:
-                qc = verify_inner_qc(votes, self.members, height, view, "PREPARE", digest)
+                verify_inner_qc(votes, self.members, height, view, "PREPARE", digest)
                 self._save_state(height, prepared_view=view, prepared_hash=digest,
                                  prepared_value=self._proposal_value(height, view, digest))
-                return [self._commit(height, view, digest)]
+                return self._commit(height, view, digest)
             return []
         if kind == "COMMIT":
             if view != state["view"]:
@@ -341,7 +344,8 @@ class BFTStateMachine:
                 return []
             changes = self._messages(height, target, "VIEW_CHANGE")
             if len(changes) >= self.members.quorum_size and self.leader(target) == self.validator_id:
-                return [self._new_view(height, target)]
+                new_view = self._new_view(height, target)
+                return [new_view, *self.receive(new_view)]
             return []
         if kind == "NEW_VIEW":
             if view <= state["view"] or message["sender"] != self.leader(view):
