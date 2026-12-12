@@ -27,6 +27,7 @@ from .epoch_transition import EpochTransitionError, transition_hash
 from .state_checkpoint import StateCheckpointManager, CheckpointError
 from .governance import GovernanceStore, GovernanceError
 from .decision_ledger import ConstitutionalDecisionLedger, DecisionLedgerError
+from .bft import value_digest
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
