@@ -59,7 +59,7 @@ def test_p2p_snapshot_fast_recovery_from_two_pinned_peers(tmp_path):
         suffix_command = {
             "operation": "treasury.ledger_event",
             "event_type": "treasury.reservation.released.v1",
-            "payload": {"reservation_id": "p2p-fast-r1", "amount_atomic": "2000"},
+            "payload": {"reservation_id": "p2p-fast-r1", "amount_atomic": "2000", "reason": "P2P fast recovery test"},
             "idempotency_key": "p2p-fast-release",
         }
         _deliver(engines, [("v0", engines["v0"].propose(3, suffix_command))])
