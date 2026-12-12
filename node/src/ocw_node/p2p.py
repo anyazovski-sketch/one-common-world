@@ -1633,20 +1633,29 @@ class P2PNode:
             journal_path = self.treasury_ledger._store.path
             ledger_id = self.treasury_ledger.ledger_id
             try:
+                historical_sets = {
+                    epoch: (self.consensus_engine.members if self.epoch_store is None
+                            and epoch == active_epoch
+                            else self._verified_validator_set_for_epoch(epoch))
+                    for epoch in epochs
+                }
                 result = recover_treasury_journal(
                     journal_path, ledger_id=ledger_id, certificates=certificates,
-                    validator_sets={
-                        epoch: (self.consensus_engine.members if self.epoch_store is None
-                                and epoch == active_epoch
-                                else self._verified_validator_set_for_epoch(epoch))
-                        for epoch in epochs
-                    },
+                    validator_sets=historical_sets,
                     rollback_anchor_verifier=rollback_anchor_verifier,
                     recovery_id=recovery_id,
                 )
                 rebuilt = TreasuryLedger(ledger_id=ledger_id, storage_path=journal_path)
                 self.treasury_ledger = rebuilt
                 self.treasury_integrity_monitor.ledger = rebuilt
+                # Rebuild the local certificate archive and BFT application tip
+                # before the monitor queries the active epoch's finalized height.
+                for certificate in certificates:
+                    if certificate["epoch"] == active_epoch:
+                        self.certificate_store.import_and_apply(certificate)
+                    else:
+                        self.certificate_store.store_historical(
+                            certificate, historical_sets[certificate["epoch"]])
                 report = await self.treasury_integrity_monitor.run_once()
                 result["post_recovery_audit"] = report
                 result["matching_sources"] = sorted(item[0] for item in matching)
