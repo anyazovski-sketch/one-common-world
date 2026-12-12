@@ -82,14 +82,14 @@ def verify_inclusion_proof(entry, proof, expected_root):
     if node.hex()!=expected_root: raise CensusError("proof root mismatch")
     return True
 
-def derive_eligible_entries(snapshot):
+def derive_eligible_entries(snapshot, eligible_statuses=("active",)):
     """All active valid ONE IDs at the certified height; humans and AI are equal."""
     _validate_snapshot_contents(snapshot)
     entries=[]
     for row in snapshot["tables"]["identities"]:
         if not isinstance(row,list) or len(row)!=5: raise CensusError("invalid identity row")
         one_id,revision,digest,document_json,status=row
-        if status!="active": continue
+        if status not in eligible_statuses: continue
         document=json.loads(document_json)
         if document.get("one_id")!=one_id or document.get("revision")!=revision:
             raise CensusError("identity row/document mismatch")
@@ -146,8 +146,9 @@ def _statement(value):
 
 class ConstitutionalIdentityCensus:
     """Local census builder/store; BFT votes certify a deterministic full-registry census."""
-    def __init__(self,database: str|Path,checkpoint_manager):
+    def __init__(self,database: str|Path,checkpoint_manager,rules_engine=None):
         self.database=str(database); self.checkpoint_manager=checkpoint_manager
+        self.rules_engine=rules_engine
         with sqlite3.connect(self.database) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS census_certificates(
                 census_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,height INTEGER NOT NULL,
@@ -157,14 +158,31 @@ class ConstitutionalIdentityCensus:
                 census_root TEXT NOT NULL,vote_json BLOB NOT NULL,
                 PRIMARY KEY(epoch,height,ruleset_hash))""")
 
-    def build_vote(self,checkpoint_certificate,snapshot,ruleset_hash):
+    def build_vote(self,checkpoint_certificate,snapshot,ruleset_hash=None):
         manager=self.checkpoint_manager; manager.verify_certificate(checkpoint_certificate)
+        if self.rules_engine is not None:
+            try:
+                active_hash = self.rules_engine.hash_at(
+                    checkpoint_certificate["epoch"], checkpoint_certificate["height"])
+                if ruleset_hash is not None and ruleset_hash != active_hash:
+                    raise CensusError("caller-supplied ruleset hash is not active at the checkpoint")
+                ruleset_hash = active_hash
+                rules = self.rules_engine.get_by_hash(active_hash)["rules"]
+                eligible_statuses = rules["census"]["eligible_statuses"]
+                if rules["census"]["one_vote_per_one_id"] is not True:
+                    raise CensusError("active ruleset does not enforce one vote per ONE ID")
+            except Exception as exc:
+                raise CensusError("cannot resolve certified constitutional ruleset: " + str(exc)) from exc
+        else:
+            if not isinstance(ruleset_hash, str) or len(ruleset_hash) != 64:
+                raise CensusError("ruleset_hash is required when no Constitutional Rules Engine is configured")
+            eligible_statuses = ["active"]
         if (snapshot.get("epoch")!=checkpoint_certificate["epoch"]
             or snapshot.get("height")!=checkpoint_certificate["height"]
             or snapshot.get("state_root")!=checkpoint_certificate["state_root"]
             or _merkle_root(snapshot)!=checkpoint_certificate["state_root"]):
             raise CensusError("snapshot is not the certified checkpoint state")
-        entries=derive_eligible_entries(snapshot); members=manager.engine.members
+        entries=derive_eligible_entries(snapshot, eligible_statuses); members=manager.engine.members
         statement={
             "protocol":"ocw-constitutional-census","protocol_version":"0.1.0",
             "census_id":hashlib.sha256(b"OCW-CENSUS-ID-V1\n"+rfc8785.dumps({
@@ -219,6 +237,12 @@ class ConstitutionalIdentityCensus:
         if any(statement[k]!=checkpoint_certificate[v] for k,v in
                (("epoch","epoch"),("height","height"),("state_root","state_root"))):
             raise CensusError("census/checkpoint binding mismatch")
+        if self.rules_engine is not None:
+            try:
+                self.rules_engine.verify_checkpoint_ruleset(
+                    statement["epoch"], statement["height"], statement["ruleset_hash"])
+            except Exception as exc:
+                raise CensusError("census uses an unknown, stale or unratified ruleset: " + str(exc)) from exc
         if self.assemble_certificate(certificate["votes"])["statement"]!=statement:
             raise CensusError("certificate statement mismatch")
         return True
