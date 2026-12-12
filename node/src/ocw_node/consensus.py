@@ -6,7 +6,6 @@ networked PBFT/view-change state machine or a globally consistent registry.
 """
 from __future__ import annotations
 
-import hashlib
 import sqlite3
 from pathlib import Path
 from typing import Any, Mapping
@@ -17,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from .crypto import raw_public_key_bytes
 
-VOTE_DOMAIN = b"OCW-CONSENSUS-VOTE-V1\\n"
+VOTE_DOMAIN = b"OCW-CONSENSUS-VOTE-V1\n"
 PHASES = {"PREPARE", "COMMIT"}
 
 
