@@ -679,3 +679,40 @@ boundaries, not automatic proof providers. Opaque identifiers and evidence
 references should be used instead of publishing personal data or raw IP
 addresses. See
 `../protocol/one-id/OCW-0.1-VALIDATOR-INDEPENDENCE-AND-ANTI-COLLUSION.md`.
+
+
+## ONE Treasury Ledger Persistence & Recovery
+
+The reference Ledger supports an optional durable append-only JSONL journal:
+
+```python
+from ocw_node.treasury_ledger import TreasuryLedger
+
+ledger = TreasuryLedger(
+    ledger_id="ocw:treasury:one",
+    storage_path="./data/treasury-ledger.jsonl",
+)
+```
+
+Every accepted journal event is serialized with RFC 8785 canonical JSON and
+appended to the journal. The writer flushes the record with `fsync` before
+updating in-memory balances. On startup, the Ledger replays the complete journal
+from the genesis event, revalidates double-entry postings, account balances,
+reservation/payment transitions, sequence numbers and the SHA-256 hash chain.
+Reservations, releases and settled-payment state are reconstructed from the
+journal; no separate balance snapshot is trusted.
+
+Startup fails closed with `PersistenceError` if the journal is truncated,
+malformed, belongs to another ledger ID, violates a financial invariant, or
+contains a broken hash link. A caller must quarantine the affected Ledger and
+restore from a trusted backup; it must not skip or silently repair records.
+
+The persistence adapter is a single-process reference implementation. Its
+thread lock protects concurrent threads in one process, but it does not yet
+provide multi-process file locking, replicated consensus storage, encrypted
+backups, compaction/checkpoints, or rollback-resistant hardware anchoring.
+Keep the journal on a filesystem with reliable append and fsync semantics and
+restrict file permissions. Do not treat this adapter as production custody.
+
+Tests cover restart recovery, restored reservation and settled-payment state,
+tampered records, truncated tails, ledger identity mismatch, and write failures.
