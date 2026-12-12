@@ -146,6 +146,25 @@ class GovernanceStore:
                 raise GovernanceError("validator_set payload must define new_validators, fault_tolerance and activation_height")
             if not payload["new_validators"]:
                 raise GovernanceError("validator candidate set cannot be empty")
+            candidate_ids, validator_ids = set(), set()
+            for candidate in payload["new_validators"]:
+                if not isinstance(candidate, Mapping) or set(candidate) != {"validator_id", "public_key", "candidate_one_id"}:
+                    raise GovernanceError("each validator candidate must identify its ONE ID and public key")
+                if candidate["validator_id"] in validator_ids or candidate["candidate_one_id"] in candidate_ids:
+                    raise GovernanceError("duplicate validator ID or candidate ONE ID")
+                validator_ids.add(candidate["validator_id"])
+                candidate_ids.add(candidate["candidate_one_id"])
+                identity = self.registry.get_current(candidate["candidate_one_id"])
+                if not isinstance(identity, Mapping):
+                    raise GovernanceError("validator candidate ONE ID is not registered")
+                try:
+                    verify_one_id(identity, expected_one_id=candidate["candidate_one_id"])
+                    candidate_key = _public_key_from_text(candidate["public_key"])
+                    controller_key = _public_key_from_text(identity["controller"]["public_key"])
+                except Exception as exc:
+                    raise GovernanceError("invalid validator candidate identity/key: " + str(exc)) from exc
+                if raw_public_key_bytes(candidate_key) != raw_public_key_bytes(controller_key):
+                    raise GovernanceError("validator candidate key must be controlled by the nominated ONE ID")
         elif kind == "constitution_amendment":
             if set(payload) != {"article_id", "current_text_hash", "proposed_text"}:
                 raise GovernanceError("constitution amendment requires article_id, current_text_hash and proposed_text")
@@ -285,6 +304,27 @@ class GovernanceStore:
                        (str(uuid.uuid4()), proposal_id, "decision", rfc8785.dumps(decision), closed))
             db.commit()
         return decision
+
+    def verify_governed_validator_transition(self, bundle: Mapping[str, Any],
+                                             transition: Mapping[str, Any]) -> bool:
+        """Verify that an accepted constitutional vote authorizes this exact validator set."""
+        self.import_proposal_bundle(bundle)
+        proposal_id = bundle["proposal"]["proposal_id"]
+        current = self.get_proposal(proposal_id)
+        if current is None or current["state"] != "accepted" or "decision" not in current:
+            raise GovernanceError("validator transition requires an accepted governance decision")
+        proposal = current["proposal"]
+        if proposal["kind"] != "validator_set":
+            raise GovernanceError("governance proposal is not a validator-set change")
+        payload = proposal["payload"]
+        proposed_members = sorted(
+            [{"validator_id": x["validator_id"], "public_key": x["public_key"]}
+             for x in payload["new_validators"]], key=lambda x: x["validator_id"])
+        if (proposed_members != transition.get("new_validators")
+                or payload["fault_tolerance"] != transition.get("new_fault_tolerance")
+                or payload["activation_height"] != transition.get("activation_height")):
+            raise GovernanceError("transition does not exactly match the ratified validator proposal")
+        return True
 
     def get_proposal(self, proposal_id: str) -> dict[str, Any] | None:
         with self._connect() as db:
