@@ -541,13 +541,20 @@ class GovernanceStore:
                 result["decision"] = json.loads(row["decision_json"])
             return result
 
-    def export_proposals(self, limit: int = 100) -> list[dict[str, Any]]:
+    def export_proposals(self, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise GovernanceError("limit must be between 1 and 100")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise GovernanceError("offset must be a non-negative integer")
         with self._connect() as db:
             ids = [x["proposal_id"] for x in db.execute(
-                "SELECT proposal_id FROM governance_proposals ORDER BY created_at DESC LIMIT ?", (limit,))]
+                "SELECT proposal_id FROM governance_proposals ORDER BY created_at,proposal_id LIMIT ? OFFSET ?",
+                (limit, offset))]
         return [self.get_proposal(pid) for pid in ids]
+
+    def proposal_count(self) -> int:
+        with self._connect() as db:
+            return db.execute("SELECT COUNT(*) FROM governance_proposals").fetchone()[0]
 
     def import_proposal_bundle(self, bundle: Mapping[str, Any]) -> bool:
         if not isinstance(bundle, Mapping) or set(bundle) - {"proposal", "state", "comments", "ballots", "decision", "electorate_snapshot", "census"}:
