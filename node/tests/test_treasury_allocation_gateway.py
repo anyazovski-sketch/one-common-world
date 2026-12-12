@@ -49,6 +49,8 @@ def test_autonomous_allocation_reservation_moves_treasury_funds():
     assert ledger.available_atomic == 7500
     assert ledger.reserved_atomic == 2500
     assert ledger._reservations["res-auto-1"]["payload"]["application_id"] == "application-1"
+    assert gateway.apply_bft_committed_reservation(event, 0, 2) is False
+    assert ledger.available_atomic == 7500 and ledger.reserved_atomic == 2500
 
 
 def test_autonomous_reservation_is_bft_validated_before_commit():
