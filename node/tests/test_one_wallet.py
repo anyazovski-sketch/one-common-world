@@ -39,7 +39,7 @@ def setup_wallets(tmp_path=None):
             "proof_digest": "sha256:" + "d" * 64,
         },
     }
-    engine.apply_finalized_deposit(deposit)
+    engine.apply_bft_committed_deposit(deposit, 0, 1)
     return ledger, engine, sender_key, records
 
 
@@ -70,7 +70,7 @@ def test_fee_formula_and_odd_atomic_remainder():
 def test_wallet_transfer_settles_atomically_and_routes_fee(tmp_path):
     ledger, engine, key, _ = setup_wallets(tmp_path)
     event = signed_transfer(engine, key)
-    assert engine.apply_finalized_transfer(event)
+    assert engine.apply_bft_committed_transfer(event, 0, 2)
     assert engine.balance_atomic("wallet-sender") == 89949
     assert engine.balance_atomic("wallet-recipient") == 10000
     assert ledger.balance("TREASURY_AVAILABLE") == 26
@@ -95,7 +95,7 @@ def test_nonce_replay_across_different_transaction_is_rejected():
     engine.apply_finalized_transfer(first)
     second = signed_transfer(engine, key, tx="tx-2", nonce=1)
     with pytest.raises(LedgerError, match="WALLET_NONCE_REPLAY"):
-        engine.apply_finalized_transfer(second)
+        engine.apply_bft_committed_transfer(second, 0, 3)
 
 
 def test_tampered_signature_or_wallet_identity_is_rejected():
@@ -103,7 +103,7 @@ def test_tampered_signature_or_wallet_identity_is_rejected():
     event = signed_transfer(engine, key)
     bad = {**event, "payload": {**event["payload"], "amount_atomic": "20000"}}
     with pytest.raises(LedgerError):
-        engine.apply_finalized_transfer(bad)
+        engine.apply_bft_committed_transfer(bad, 0, 2)
     with pytest.raises(LedgerError, match="WALLET_SIGNATURE_INVALID"):
         signed_transfer(engine, key, tx="tx-wrong", recipient_one_id="oneid-human")
 
@@ -183,7 +183,7 @@ def test_deposit_requires_external_settlement_proof(tmp_path):
         },
     }
     with pytest.raises(LedgerError, match="WALLET_DEPOSIT_PROOF_INVALID"):
-        engine.apply_finalized_deposit(bad)
+        engine.apply_bft_committed_deposit(bad, 0, 2)
     assert engine.balance_atomic("wallet-sender") == 100000
 
 def test_wallet_transfer_is_validated_and_applied_as_bft_command():
