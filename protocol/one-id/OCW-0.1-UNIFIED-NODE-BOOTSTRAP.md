@@ -286,3 +286,33 @@ bind peer IDs to validator IDs and ensure no duplicate validator contributes
 more than once. A single neighbor can remain a bulk-data relay but cannot satisfy
 the admission quorum. See
 `OCW-0.1-MULTI-SOURCE-STATE-VERIFICATION.md`.
+
+
+## Mandatory Validator Independence Gate
+
+A unique matching 2f+1 state-attestation quorum is not sufficient for
+admission. The configured `MultiSourceStateVerifier` MUST also contain a
+`ValidatorIndependenceAssessor` with mandatory external evidence verifiers.
+The assessor must verify a signed epoch-bound profile for every signer,
+independently validate opaque operator/control and infrastructure credentials,
+and evaluate independently sourced coordination signals.
+
+A quorum is considered independent only if it meets the configured minimum
+number of distinct control domains (default: BFT quorum size), the minimum
+number of infrastructure failure domains and the maximum concentration
+threshold across provider, region, ASN and network dimensions. Suspicious
+coordination evidence or missing/unverifiable credentials fail closed.
+Bootstrap stores the resulting independence report and admits the node only
+when `independence.status == "independent"` and the report covers exactly the
+matching state-attestation signers.
+
+P2P validators may expose `validator.independence.get` through a configured
+`independence_evidence_provider(epoch, height, validator_ids)`. The endpoint
+returns signed profiles and observer signals; it does not make these claims
+trusted. The joining node must independently verify every profile and
+evidence source. Network Recovery inherits this gate.
+
+This is a risk-reduction control, not proof of beneficial ownership or absence
+of collusion. Credential issuer governance, revocation, transparency logs,
+independent monitoring and appeal procedures remain production requirements.
+See `OCW-0.1-VALIDATOR-INDEPENDENCE-AND-ANTI-COLLUSION.md`.
