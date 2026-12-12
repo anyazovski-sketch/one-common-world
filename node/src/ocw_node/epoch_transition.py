@@ -190,6 +190,9 @@ class EpochTransitionStore:
             db.execute("""CREATE TABLE IF NOT EXISTS epoch_transitions (
                 to_epoch INTEGER PRIMARY KEY, activation_height INTEGER NOT NULL,
                 transition_hash TEXT NOT NULL UNIQUE, certificate_json BLOB NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS epoch_commit_anchors (
+                to_epoch INTEGER PRIMARY KEY, anchor_epoch INTEGER NOT NULL,
+                anchor_height INTEGER NOT NULL, certificate_json BLOB NOT NULL)""")
         self._load_chain()
 
     def _connect(self):
@@ -295,6 +298,46 @@ class EpochTransitionStore:
     def latest_set(self) -> ValidatorSet:
         chain = self._load_chain()
         return self.genesis_set if not chain else self._set_from_transition(chain[-1]["transition"])
+
+    def record_commit_anchor(self, to_epoch: int, certificate: Mapping[str, Any]) -> bool:
+        chain = self._load_chain()
+        if not isinstance(to_epoch, int) or isinstance(to_epoch, bool) or to_epoch < 1 or to_epoch > len(chain):
+            raise EpochTransitionError("unknown target epoch for commit anchor")
+        transition = chain[to_epoch - 1]["transition"]
+        if (certificate.get("epoch") != transition["from_epoch"]
+                or certificate.get("height") != transition["activation_height"] - 1
+                or certificate.get("value") != {
+                    "operation": "validator.epoch_transition",
+                    "transition_hash": transition_hash(transition)}):
+            raise EpochTransitionError("commit certificate does not anchor this epoch transition")
+        encoded = rfc8785.dumps(dict(certificate)).decode("utf-8")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT certificate_json FROM epoch_commit_anchors WHERE to_epoch=?",
+                             (to_epoch,)).fetchone()
+            if row:
+                if json.loads(row["certificate_json"]) != dict(certificate):
+                    raise EpochTransitionError("conflicting commit anchor for epoch")
+                db.commit()
+                return False
+            db.execute("INSERT INTO epoch_commit_anchors VALUES(?,?,?,?)",
+                       (to_epoch, certificate["epoch"], certificate["height"], encoded))
+            db.commit()
+        return True
+
+    def get_commit_anchor(self, to_epoch: int) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT certificate_json FROM epoch_commit_anchors WHERE to_epoch=?",
+                             (to_epoch,)).fetchone()
+        return None if row is None else json.loads(row["certificate_json"])
+
+    def export_anchored_chain(self) -> list[dict[str, Any]]:
+        result = []
+        for certificate in self._load_chain():
+            epoch = certificate["transition"]["to_epoch"]
+            result.append({"transition_certificate": certificate,
+                           "commit_certificate": self.get_commit_anchor(epoch)})
+        return result
 
     def export_chain(self) -> list[dict[str, Any]]:
         return self._load_chain()
