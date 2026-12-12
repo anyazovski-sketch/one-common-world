@@ -21,7 +21,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from .crypto import _check_safe_integers, raw_public_key_bytes, strict_json_loads
 from .distributed_one_id import SQLiteRegistry
-from .commit_sync import CommitCertificateStore, CommitCertificateError, async_sync_from_peer
+from .commit_sync import (CommitCertificateStore, CommitCertificateError, async_sync_from_peer,
+                          verify_commit_certificate_for_members)
+from .epoch_transition import EpochTransitionError, transition_hash
 from .state_checkpoint import StateCheckpointManager, CheckpointError
 
 PROTOCOL = "ocw-p2p"
@@ -29,7 +31,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish"}
 
 
 class P2PError(ValueError):
@@ -148,7 +150,8 @@ class P2PNode:
                  trusted_peers: Mapping[str, Ed25519PublicKey],
                  registry: SQLiteRegistry, state_db: str | Path,
                  guardian=None, server_ssl_context=None, client_ssl_context=None,
-                 consensus_engine=None, consensus_peers: Mapping[str, tuple[str, int]] | None = None):
+                 consensus_engine=None, consensus_peers: Mapping[str, tuple[str, int]] | None = None,
+                 epoch_store=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -158,18 +161,23 @@ class P2PNode:
         self.client_ssl_context = client_ssl_context
         self.consensus_engine = consensus_engine
         self.consensus_peers = dict(consensus_peers or {})
+        self.epoch_store = epoch_store
+        self.validator_retired = False
+        self.certificate_db = str(state_db) + ".certificates.sqlite3"
+        self.checkpoint_db = str(state_db) + ".checkpoints.sqlite3"
         self.certificate_store = None
         if self.consensus_engine is not None:
             self.certificate_store = CommitCertificateStore(
-                str(state_db) + ".certificates.sqlite3", self.consensus_engine, self.registry
+                self.certificate_db, self.consensus_engine, self.registry
             )
             previous_commit_handler = self.consensus_engine.commit_handler
             def apply_finalized_command(height, value, digest):
                 certificate = self.certificate_store.build_local(height)
                 self.certificate_store.store(certificate)
-                self.registry.apply_consensus_command(
-                    self.consensus_engine.members.epoch, height, value, digest
-                )
+                if value.get("operation") != "validator.epoch_transition":
+                    self.registry.apply_consensus_command(
+                        self.consensus_engine.members.epoch, height, value, digest
+                    )
                 if previous_commit_handler is not None:
                     previous_commit_handler(height, value, digest)
             self.consensus_engine.commit_handler = apply_finalized_command
@@ -177,7 +185,7 @@ class P2PNode:
             # and local Registry application.
             self.certificate_store.recover_after_restart()
             self.checkpoint_manager = StateCheckpointManager(
-                str(state_db) + ".checkpoints.sqlite3", self.consensus_engine,
+                self.checkpoint_db, self.consensus_engine,
                 self.registry, self.certificate_store
             )
         else:
@@ -290,8 +298,21 @@ class P2PNode:
             height, value = payload.get("height"), payload.get("value")
             if isinstance(height, bool) or not isinstance(height, int) or height < 0:
                 raise P2PError("consensus.propose requires a non-negative height")
-            if not isinstance(value, Mapping) or value.get("operation") not in {"identity.genesis", "identity.transition"}:
-                raise P2PError("consensus.propose requires an identity.genesis or identity.transition command")
+            if self.validator_retired:
+                raise P2PError("this node is no longer a validator in the active epoch")
+            if not isinstance(value, Mapping) or value.get("operation") not in {
+                    "identity.genesis", "identity.transition", "validator.epoch_transition"}:
+                raise P2PError("unsupported consensus command")
+            if value.get("operation") == "validator.epoch_transition":
+                if self.epoch_store is None:
+                    raise P2PError("validator epoch transition store is not configured")
+                target = self.epoch_store.latest_set.epoch + 1
+                chain = self.epoch_store.export_chain()
+                if target < 1 or target > len(chain):
+                    raise P2PError("transition certificate must be stored before its BFT anchor")
+                transition = chain[target - 1]["transition"]
+                if height != transition["activation_height"] - 1 or value.get("transition_hash") != transition_hash(transition):
+                    raise P2PError("BFT anchor must commit the exact transition hash at activation_height - 1")
             if self.consensus_engine.validator_id != self.consensus_engine.leader(self.consensus_engine._state(height)["view"]):
                 raise P2PError("proposal must be submitted to the current BFT leader")
             outbound = self.consensus_engine.propose(height, value)
@@ -300,8 +321,8 @@ class P2PNode:
                     await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
             return {"accepted": True, "outbound_count": len(outbound)}
         if message_type == "consensus.message":
-            if self.consensus_engine is None:
-                raise P2PError("this node has no BFT consensus engine configured")
+            if self.consensus_engine is None or self.validator_retired:
+                raise P2PError("this node is not an active BFT validator")
             message = payload.get("message")
             if not isinstance(message, Mapping):
                 raise P2PError("consensus.message requires a signed message")
@@ -323,6 +344,29 @@ class P2PNode:
                 raise P2PError("sync limit must be between 1 and 100")
             certificates = self.certificate_store.export_range(start, limit)
             return {"certificates": certificates, "epoch": self.consensus_engine.members.epoch}
+        if message_type == "consensus.epoch.get":
+            if self.epoch_store is None:
+                raise P2PError("validator epoch store is not configured")
+            return {"anchored_transitions": self.epoch_store.export_anchored_chain()}
+        if message_type == "consensus.epoch.publish":
+            if self.epoch_store is None or self.consensus_engine is None:
+                raise P2PError("validator epoch transition is not configured")
+            transition_certificate = payload.get("transition_certificate")
+            anchor_certificate = payload.get("commit_certificate")
+            if not isinstance(transition_certificate, Mapping) or not isinstance(anchor_certificate, Mapping):
+                raise P2PError("epoch publish requires transition and BFT commit certificates")
+            try:
+                self.epoch_store.add(transition_certificate)
+                transition = transition_certificate["transition"]
+                old_set = self.epoch_store.genesis_set if transition["from_epoch"] == self.epoch_store.genesis_set.epoch else self.epoch_store._set_from_transition(
+                    self.epoch_store.export_chain()[transition["from_epoch"] - self.epoch_store.genesis_set.epoch - 1]["transition"])
+                verify_commit_certificate_for_members(anchor_certificate, old_set)
+                self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate)
+                if anchor_certificate["epoch"] == self.consensus_engine.members.epoch:
+                    self.certificate_store.import_and_apply(anchor_certificate)
+            except (EpochTransitionError, CommitCertificateError, IndexError) as exc:
+                raise P2PError("epoch transition rejected: " + str(exc)) from exc
+            return {"accepted": True, "to_epoch": transition["to_epoch"]}
         if message_type == "consensus.checkpoint.get":
             if self.checkpoint_manager is None:
                 raise P2PError("this node has no checkpoint manager configured")
@@ -356,6 +400,95 @@ class P2PNode:
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def synchronize_epoch_from_peer(self, peer_id: str, host: str, port: int) -> int:
+        if self.epoch_store is None or self.consensus_engine is None:
+            raise P2PError("validator epoch transition is not configured")
+        response = await self.request(peer_id, host, port, "consensus.epoch.get", {})
+        packages = response.get("anchored_transitions")
+        if not isinstance(packages, list) or len(packages) > 256:
+            raise P2PError("peer returned an invalid epoch transition chain")
+        accepted = 0
+        for package in packages:
+            if not isinstance(package, Mapping):
+                raise P2PError("malformed epoch transition package")
+            transition_certificate = package.get("transition_certificate")
+            anchor_certificate = package.get("commit_certificate")
+            if not isinstance(transition_certificate, Mapping) or not isinstance(anchor_certificate, Mapping):
+                continue
+            transition = transition_certificate.get("transition", {})
+            if transition.get("to_epoch") <= self.epoch_store.latest_set.epoch:
+                continue
+            if transition.get("from_epoch") != self.consensus_engine.members.epoch:
+                break
+            try:
+                self.epoch_store.add(transition_certificate)
+                verify_commit_certificate_for_members(anchor_certificate, self.consensus_engine.members)
+                self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate)
+                self.certificate_store.import_and_apply(anchor_certificate)
+            except (EpochTransitionError, CommitCertificateError) as exc:
+                raise P2PError("peer supplied an invalid epoch transition: " + str(exc)) from exc
+            accepted += 1
+            break  # One epoch at a time; activation is required before validating the next anchor.
+        return accepted
+
+    async def broadcast_epoch_transition(self, transition_certificate: Mapping[str, Any],
+                                          commit_certificate: Mapping[str, Any]) -> int:
+        if self.epoch_store is None:
+            raise P2PError("validator epoch transition store is not configured")
+        if not self.consensus_peers:
+            return 0
+        payload = {"transition_certificate": dict(transition_certificate),
+                   "commit_certificate": dict(commit_certificate)}
+        results = await asyncio.gather(*[
+            self.request(peer_id, host, port, "consensus.epoch.publish", payload)
+            for peer_id, (host, port) in self.consensus_peers.items()
+        ], return_exceptions=True)
+        return sum(1 for result in results if not isinstance(result, Exception)
+                   and result.get("accepted") is True)
+
+    def activate_validator_epoch(self, next_height: int) -> bool:
+        if self.epoch_store is None or self.consensus_engine is None:
+            raise P2PError("validator epoch transition store is not configured")
+        target_epoch = self.consensus_engine.members.epoch + 1
+        chain = self.epoch_store.export_chain()
+        if target_epoch > len(chain):
+            raise P2PError("next validator epoch transition is not available")
+        transition = chain[target_epoch - 1]["transition"]
+        if next_height < transition["activation_height"]:
+            raise P2PError("activation height has not been reached")
+        anchor = self.epoch_store.get_commit_anchor(target_epoch)
+        if anchor is None:
+            raise P2PError("transition has no verified old-epoch BFT commit anchor")
+        digest = transition_hash(transition)
+        try:
+            verify_commit_certificate_for_members(anchor, self.consensus_engine.members)
+            active = self.consensus_engine.activate_validator_set(
+                self.epoch_store._set_from_transition(transition),
+                transition["activation_height"], digest)
+        except (EpochTransitionError, CommitCertificateError, Exception) as exc:
+            if isinstance(exc, P2PError):
+                raise
+            raise P2PError("validator epoch activation refused: " + str(exc)) from exc
+        if not active:
+            self.validator_retired = True
+            return False
+        self.certificate_store = CommitCertificateStore(
+            self.certificate_db, self.consensus_engine, self.registry)
+        previous_commit_handler = self.consensus_engine.commit_handler
+        def apply_finalized_command(height, value, value_hash):
+            certificate = self.certificate_store.build_local(height)
+            self.certificate_store.store(certificate)
+            if value.get("operation") != "validator.epoch_transition":
+                self.registry.apply_consensus_command(
+                    self.consensus_engine.members.epoch, height, value, value_hash)
+            if previous_commit_handler is not None:
+                previous_commit_handler(height, value, value_hash)
+        self.consensus_engine.commit_handler = apply_finalized_command
+        self.certificate_store.recover_after_restart()
+        self.checkpoint_manager = StateCheckpointManager(
+            self.checkpoint_db, self.consensus_engine, self.registry, self.certificate_store)
+        return True
 
     def create_checkpoint_vote(self, height: int) -> dict[str, Any]:
         if self.checkpoint_manager is None:
