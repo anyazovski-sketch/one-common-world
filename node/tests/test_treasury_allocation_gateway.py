@@ -82,3 +82,10 @@ def test_autonomous_reservation_submission_does_not_spend_before_finality():
     assert result["submitted"] is True
     assert calls[0][3] == 11
     assert ledger.available_atomic == 10000
+
+def test_allocation_event_cannot_bypass_bft_finality_with_local_event_id():
+    ledger, gateway = setup_gateway()
+    event = gateway.prepare_reservation(allocation_payload())
+    with pytest.raises(LedgerError, match="AUTONOMOUS_ALLOCATION_REQUIRES_BFT_FINALITY"):
+        ledger.process_event(event)
+    assert ledger.available_atomic == 10000 and ledger.reserved_atomic == 0
