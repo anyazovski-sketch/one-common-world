@@ -87,6 +87,8 @@ class TreasuryLedger:
         self._base_hash = "sha256:" + "0"*64
         self._last_hash = self._base_hash
         self._store = TreasuryJournalStore(storage_path) if storage_path is not None else None
+        self._snapshot_path = Path(snapshot_path) if snapshot_path is not None else None
+        self._compacted_journal = False
         self._loading = False
         if self._store is not None:
             self._recover_from_store(snapshot_path=snapshot_path, snapshot_verifier=snapshot_verifier)
@@ -184,6 +186,26 @@ class TreasuryLedger:
                 records = self._store.read_all()
             except PersistenceError:
                 return False
+            anchor_path = self._store.path.with_name(self._store.path.name + ".snapshot-anchor")
+            if anchor_path.exists():
+                if self._snapshot_path is None or not self._snapshot_path.is_file():
+                    return False
+                try:
+                    anchor = json.loads(anchor_path.read_text("utf-8"))
+                    snapshot = read_snapshot(self._snapshot_path)
+                    expected_anchor = {
+                        "format": "ocw.treasury.snapshot-anchor.v1",
+                        "ledger_id": self.ledger_id,
+                        "sequence": snapshot["sequence"],
+                        "last_hash": snapshot["last_hash"],
+                        "snapshot_hash": snapshot["snapshot_hash"],
+                    }
+                    if anchor != expected_anchor:
+                        return False
+                except Exception:
+                    return False
+            elif self._compacted_journal:
+                return False
             base_sequence = self._sequence_base
             previous = self._base_hash if base_sequence else "sha256:" + "0" * 64
             required = {"ledger_id", "sequence", "event_id", "event_type", "source",
@@ -250,8 +272,27 @@ class TreasuryLedger:
             records = self._store.read_all()
             start_sequence = 0
             replay_records = records
+            anchor_path = self._store.path.with_name(self._store.path.name + ".snapshot-anchor")
+            anchor_manifest = None
+            if anchor_path.exists():
+                try:
+                    anchor_manifest = json.loads(anchor_path.read_text("utf-8"))
+                except Exception as exc:
+                    raise PersistenceError("SNAPSHOT_ANCHOR_MANIFEST_INVALID") from exc
+                if snapshot_path is None or not Path(snapshot_path).is_file():
+                    raise PersistenceError("COMPACTED_JOURNAL_SNAPSHOT_MISSING")
             if snapshot_path is not None and Path(snapshot_path).exists():
                 document = read_snapshot(snapshot_path)
+                if anchor_manifest is not None:
+                    expected_anchor = {
+                        "format": "ocw.treasury.snapshot-anchor.v1",
+                        "ledger_id": self.ledger_id,
+                        "sequence": document["sequence"],
+                        "last_hash": document["last_hash"],
+                        "snapshot_hash": document["snapshot_hash"],
+                    }
+                    if anchor_manifest != expected_anchor:
+                        raise SnapshotError("SNAPSHOT_ANCHOR_MANIFEST_MISMATCH")
                 verify_snapshot_certificate(document, snapshot_verifier)
                 snapshot_sequence = document["sequence"]
                 if records and records[0].get("sequence") == 1:
@@ -261,6 +302,9 @@ class TreasuryLedger:
                 else:
                     # Fast-recovery journal: only the suffix is retained. The
                     # first suffix record must chain directly from the snapshot.
+                    self._compacted_journal = True
+                    if anchor_manifest is None:
+                        raise SnapshotError("SNAPSHOT_ANCHOR_MANIFEST_REQUIRED")
                     if document["ledger_id"] != self.ledger_id:
                         raise SnapshotError("SNAPSHOT_LEDGER_ID_MISMATCH")
                     if records:
