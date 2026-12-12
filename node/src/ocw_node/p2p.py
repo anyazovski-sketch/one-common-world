@@ -312,7 +312,9 @@ class P2PNode:
                 if index < 0 or index >= len(chain):
                     raise P2PError("transition certificate must be stored before its BFT anchor")
                 transition = chain[index]["transition"]
-                if height != transition["activation_height"] - 1 or value.get("transition_hash") != transition_hash(transition):
+                if (transition["from_epoch"] != self.consensus_engine.members.epoch
+                        or height != transition["activation_height"] - 1
+                        or value.get("transition_hash") != transition_hash(transition)):
                     raise P2PError("BFT anchor must commit the exact transition hash at activation_height - 1")
             if self.consensus_engine.validator_id != self.consensus_engine.leader(self.consensus_engine._state(height)["view"]):
                 raise P2PError("proposal must be submitted to the current BFT leader")
@@ -362,7 +364,7 @@ class P2PNode:
                 old_set = self.epoch_store.genesis_set if transition["from_epoch"] == self.epoch_store.genesis_set.epoch else self.epoch_store._set_from_transition(
                     self.epoch_store.export_chain()[transition["from_epoch"] - self.epoch_store.genesis_set.epoch - 1]["transition"])
                 verify_commit_certificate_for_members(anchor_certificate, old_set)
-                self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate)
+                self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate, old_set)
                 if anchor_certificate["epoch"] == self.consensus_engine.members.epoch:
                     self.certificate_store.import_and_apply(anchor_certificate)
             except (EpochTransitionError, CommitCertificateError, IndexError) as exc:
@@ -425,7 +427,8 @@ class P2PNode:
             try:
                 self.epoch_store.add(transition_certificate)
                 verify_commit_certificate_for_members(anchor_certificate, self.consensus_engine.members)
-                self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate)
+                self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate,
+                                                       self.consensus_engine.members)
                 self.certificate_store.import_and_apply(anchor_certificate)
             except (EpochTransitionError, CommitCertificateError) as exc:
                 raise P2PError("peer supplied an invalid epoch transition: " + str(exc)) from exc
@@ -457,8 +460,10 @@ class P2PNode:
         if index < 0 or index >= len(chain):
             raise P2PError("next validator epoch transition is not available")
         transition = chain[index]["transition"]
-        if next_height < transition["activation_height"]:
-            raise P2PError("activation height has not been reached")
+        if next_height != transition["activation_height"]:
+            raise P2PError("activation must occur exactly at the agreed epoch boundary")
+        if transition["from_epoch"] != self.consensus_engine.members.epoch:
+            raise P2PError("transition source epoch does not match the active BFT epoch")
         anchor = self.epoch_store.get_commit_anchor(target_epoch)
         if anchor is None:
             raise P2PError("transition has no verified old-epoch BFT commit anchor")
@@ -467,7 +472,7 @@ class P2PNode:
             verify_commit_certificate_for_members(anchor, self.consensus_engine.members)
             active = self.consensus_engine.activate_validator_set(
                 self.epoch_store._set_from_transition(transition),
-                transition["activation_height"], digest)
+                transition["activation_height"], digest, transition["new_set_hash"])
         except (EpochTransitionError, CommitCertificateError, Exception) as exc:
             if isinstance(exc, P2PError):
                 raise
