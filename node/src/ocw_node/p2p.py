@@ -156,6 +156,15 @@ class P2PNode:
         self.client_ssl_context = client_ssl_context
         self.consensus_engine = consensus_engine
         self.consensus_peers = dict(consensus_peers or {})
+        if self.consensus_engine is not None:
+            previous_commit_handler = self.consensus_engine.commit_handler
+            def apply_finalized_command(height, value, digest):
+                self.registry.apply_consensus_command(
+                    self.consensus_engine.members.epoch, height, value, digest
+                )
+                if previous_commit_handler is not None:
+                    previous_commit_handler(height, value, digest)
+            self.consensus_engine.commit_handler = apply_finalized_command
         self.state_db = str(state_db)
         self.server = None
         self._seen_lock = asyncio.Lock()
@@ -264,6 +273,10 @@ class P2PNode:
             height, value = payload.get("height"), payload.get("value")
             if isinstance(height, bool) or not isinstance(height, int) or height < 0:
                 raise P2PError("consensus.propose requires a non-negative height")
+            if not isinstance(value, Mapping) or value.get("operation") not in {"identity.genesis", "identity.transition"}:
+                raise P2PError("consensus.propose requires an identity.genesis or identity.transition command")
+            if self.consensus_engine.validator_id != self.consensus_engine.leader(self.consensus_engine._state(height)["view"]):
+                raise P2PError("proposal must be submitted to the current BFT leader")
             outbound = self.consensus_engine.propose(height, value)
             for item in outbound:
                 if self.consensus_peers:
