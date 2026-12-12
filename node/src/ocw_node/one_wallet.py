@@ -152,5 +152,9 @@ class ONEWalletEngine:
                     "treasury_share_atomic", "reward_reserve_share_atomic")},
                 "consensus_result": result}
 
+    def apply_finalized_deposit(self, event: Mapping[str, Any]) -> bool:
+        """Apply a deposit only after the configured external settlement proof verifier accepts it."""
+        return self.ledger.process_event(dict(event))
+
     def balance_atomic(self, wallet_id: str) -> int:
         return self.ledger.balance(wallet_account_id(wallet_id))
