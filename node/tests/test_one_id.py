@@ -75,10 +75,9 @@ def test_recovery_requires_threshold():
     doc, _, guardians = make_identity()
     replacement, _ = generate_keypair()
     issued_at = "2026-12-12T12:00:00Z"
-    approvals = create_recovery_approvals(doc, replacement.public_key(),
-        {"g0": guardians["g0"]}, nonce="recovery-002", issued_at=issued_at)
     with pytest.raises(OneIDError, match="insufficient"):
-        recover_one_id(doc, replacement, approvals, "recovery-002", issued_at)
+        create_recovery_approvals(doc, replacement.public_key(),
+            {"g0": guardians["g0"]}, nonce="recovery-002", issued_at=issued_at)
 
 
 def test_recovery_rejects_duplicate_guardian_approval():
@@ -128,3 +127,13 @@ def test_identity_cannot_be_recreated_by_simple_key_rotation():
     rotated = rotate_controller_key(doc, old_key, new_key)
     assert rotated["one_id"] == doc["one_id"]
     assert rotated["created_at"] == doc["created_at"]
+
+
+def test_rotation_transition_rejects_wrong_previous_revision():
+    doc, old_key, _ = make_identity()
+    new_key, _ = generate_keypair()
+    rotated = rotate_controller_key(doc, old_key, new_key)
+    altered_previous = deepcopy(doc)
+    altered_previous["display_name"] = "Different identity document"
+    with pytest.raises(OneIDError, match="previous document"):
+        verify_one_id_transition(altered_previous, rotated)
