@@ -370,6 +370,7 @@ class P2PNode:
                 raise P2PError("identity.get requires one_id")
             return {"document": self.registry.get_current(one_id)}
         if message_type == "identity.publish":
+            self._require_bootstrap_ready()
             if self.consensus_engine is not None:
                 raise P2PError("direct identity.publish is disabled when BFT is configured; submit a consensus command")
             document = payload.get("document")
@@ -381,6 +382,7 @@ class P2PNode:
                 self.registry.commit_transition(document, request_id=payload.get("request_id"))
             return {"one_id": document["one_id"], "revision": document["revision"], "accepted": True}
         if message_type == "recovery.request":
+            self._require_bootstrap_ready()
             if self.guardian is None:
                 raise P2PError("this node is not configured as a guardian")
             previous, request = payload.get("previous_document"), payload.get("request")
@@ -388,6 +390,7 @@ class P2PNode:
                 raise P2PError("recovery.request requires previous_document and request")
             return {"approval": self.guardian.approve(previous, request)}
         if message_type == "recovery.approval":
+            self._require_bootstrap_ready()
             approval = payload.get("approval")
             if not isinstance(approval, Mapping):
                 raise P2PError("recovery.approval requires approval")
@@ -471,6 +474,7 @@ class P2PNode:
                 raise P2PError("validator epoch store is not configured")
             return {"anchored_transitions": self.epoch_store.export_anchored_chain()}
         if message_type == "consensus.epoch.publish":
+            self._require_bootstrap_ready()
             if self.epoch_store is None or self.consensus_engine is None:
                 raise P2PError("validator epoch transition is not configured")
             transition_certificate = payload.get("transition_certificate")
@@ -581,6 +585,7 @@ class P2PNode:
                     "offset": offset, "limit": limit,
                     "total_count": self.governance_store.proposal_count()}
         if message_type == "governance.proposal.publish":
+            self._require_bootstrap_ready()
             if self.governance_store is None:
                 raise P2PError("this node has no governance store configured")
             bundle = payload.get("bundle")
