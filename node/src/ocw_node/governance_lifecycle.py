@@ -120,6 +120,8 @@ class GovernanceLifecycleScheduler:
         scheduled_at = command.get("scheduled_at")
         if isinstance(scheduled_at, bool) or not isinstance(scheduled_at, int) or scheduled_at < 0:
             raise GovernanceLifecycleError("invalid scheduled lifecycle timestamp")
+        if int(time.time()) < scheduled_at:
+            raise GovernanceLifecycleError("lifecycle transition is not yet due on this validator")
         bundle = self.governance_store.get_proposal(proposal_id)
         if bundle is None:
             raise GovernanceLifecycleError("lifecycle command references an unknown proposal")
