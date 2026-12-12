@@ -135,6 +135,13 @@ class UnifiedNodeBootstrap:
             raise BootstrapError("invalid checkpoint epoch or height")
         if not isinstance(self.require_tls, bool):
             raise BootstrapError("require_tls must be boolean")
+        for label, digest in (
+            ("genesis validator-set", self.expected_genesis_validator_set_hash),
+            ("genesis Ruleset", self.expected_genesis_ruleset_hash),
+        ):
+            if (not isinstance(digest, str) or len(digest) != 64
+                    or any(char not in "0123456789abcdef" for char in digest)):
+                raise BootstrapError("operator-pinned " + label + " hash is mandatory and must be lowercase SHA-256")
         if self.require_tls and (
             node.client_ssl_context is None or node.server_ssl_context is None
         ):
@@ -266,12 +273,10 @@ class UnifiedNodeBootstrap:
 
             self._stage("trust_anchor")
             genesis_hash = validator_set_hash(node.epoch_store.genesis_set)
-            if (self.expected_genesis_validator_set_hash is not None
-                    and genesis_hash != self.expected_genesis_validator_set_hash):
+            if genesis_hash != self.expected_genesis_validator_set_hash:
                 raise BootstrapError("operator-pinned genesis validator-set hash mismatch")
             genesis_ruleset_hash = node.rules_engine.history()[0]["ruleset_hash"]
-            if (self.expected_genesis_ruleset_hash is not None
-                    and genesis_ruleset_hash != self.expected_genesis_ruleset_hash):
+            if genesis_ruleset_hash != self.expected_genesis_ruleset_hash:
                 raise BootstrapError("operator-pinned genesis Ruleset hash mismatch")
             self._complete("trust_anchor")
 
