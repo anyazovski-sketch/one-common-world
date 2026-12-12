@@ -3,7 +3,7 @@ from collections import deque
 
 import pytest
 
-from ocw_node.bft import BFTStateMachine
+from ocw_node.bft import BFTObserverContext, BFTStateMachine
 from ocw_node.commit_sync import CommitCertificateError, CommitCertificateStore
 from ocw_node.consensus import ValidatorSet
 from ocw_node.crypto import generate_keypair
@@ -101,3 +101,34 @@ def test_p2p_startup_recovers_commit_after_finality_callback_crash(tmp_path):
     P2PNode(keys["v0"], {}, recovered_registry, tmp_path / "recovered-p2p.db",
             consensus_engine=recovered_engine)
     assert recovered_registry.get_current(document["one_id"]) == document
+
+
+
+def test_observer_verifies_and_applies_commit_certificates_without_validator_keys(tmp_path):
+    keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+    members = ValidatorSet(31, {name: key.public_key() for name, key in keys.items()}, 1)
+    validators = {name: BFTStateMachine(name, key, members, tmp_path / f"observer-source-{name}.db")
+                  for name, key in keys.items()}
+    participant, _ = generate_keypair()
+    guardian, _ = generate_keypair()
+    document = create_one_id("human", participant, [("guardian-a", guardian.public_key())], 1)
+    command = {"operation": "identity.genesis", "document": document}
+    queue = deque(("v0", message) for message in validators["v0"].propose(0, command))
+    while queue:
+        sender, message = queue.popleft()
+        for recipient, engine in validators.items():
+            if recipient != sender:
+                queue.extend((recipient, outgoing) for outgoing in engine.receive(message))
+    source_store = CommitCertificateStore(tmp_path / "observer-source-certs.db", validators["v0"])
+    certificate = source_store.build_local(0)
+
+    observer = BFTObserverContext(members, tmp_path / "observer-context.db")
+    registry = SQLiteRegistry(tmp_path / "observer-registry.db")
+    observer_store = CommitCertificateStore(
+        tmp_path / "observer-certs.db", observer, registry)
+    assert observer.is_validator is False
+    assert observer_store.import_and_apply(certificate) is True
+    assert registry.get_current(document["one_id"]) == document
+    assert observer._state(0)["committed_hash"] == certificate["value_hash"]
+    assert observer_store.export_range(0, 1)[0] == certificate
+    assert observer_store.recover_after_restart() == 0
