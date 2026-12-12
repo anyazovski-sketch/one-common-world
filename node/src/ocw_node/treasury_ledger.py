@@ -184,10 +184,18 @@ class TreasuryLedger:
                 records = self._store.read_all()
             except PersistenceError:
                 return False
-            previous = "sha256:" + "0" * 64
+            base_sequence = self._sequence_base
+            previous = self._base_hash if base_sequence else "sha256:" + "0" * 64
             required = {"ledger_id", "sequence", "event_id", "event_type", "source",
                         "idempotency_key", "payload", "postings", "previous_hash", "event_hash"}
-            for sequence, record in enumerate(records, start=1):
+            # A compacted journal contains only the suffix after the trusted snapshot.
+            # A legacy full journal may still contain the complete prefix.
+            compacted = bool(base_sequence and (
+                not records or records[0].get("sequence") == base_sequence + 1))
+            expected_start = base_sequence + 1 if compacted else 1
+            if base_sequence and not compacted and len(records) < base_sequence:
+                return False
+            for sequence, record in enumerate(records, start=expected_start):
                 if (not isinstance(record, dict) or set(record) != required
                         or record.get("ledger_id") != self.ledger_id
                         or record.get("sequence") != sequence
@@ -202,8 +210,9 @@ class TreasuryLedger:
                 if record.get("event_hash") != expected:
                     return False
                 previous = expected
-            return (len(records) == self._sequence_base + len(self._journal)
-                    and previous == self._last_hash)
+            expected_total = (len(self._journal) if compacted
+                              else self._sequence_base + len(self._journal))
+            return (len(records) == expected_total and previous == self._last_hash)
 
     def export_snapshot_state(self):
         """Return deterministic, JSON-safe state for a signed checkpoint."""
@@ -240,14 +249,34 @@ class TreasuryLedger:
         try:
             records = self._store.read_all()
             start_sequence = 0
+            replay_records = records
             if snapshot_path is not None and Path(snapshot_path).exists():
                 document = read_snapshot(snapshot_path)
                 verify_snapshot_certificate(document, snapshot_verifier)
-                verify_journal_prefix(records, document, self.ledger_id)
-                restore_snapshot_state(self, document)
-                start_sequence = document["sequence"]
+                snapshot_sequence = document["sequence"]
+                if records and records[0].get("sequence") == 1:
+                    # Backward-compatible full journal: verify its hash prefix.
+                    verify_journal_prefix(records, document, self.ledger_id)
+                    replay_records = records[snapshot_sequence:]
+                else:
+                    # Fast-recovery journal: only the suffix is retained. The
+                    # first suffix record must chain directly from the snapshot.
+                    if document["ledger_id"] != self.ledger_id:
+                        raise SnapshotError("SNAPSHOT_LEDGER_ID_MISMATCH")
+                    if records:
+                        first = records[0]
+                        if (first.get("sequence") != snapshot_sequence + 1
+                                or first.get("previous_hash") != document["last_hash"]):
+                            raise SnapshotError("SNAPSHOT_SUFFIX_ANCHOR_MISMATCH")
+                    restore_snapshot_state(self, document)
+                    replay_records = records
+                if self._sequence_base == 0:
+                    restore_snapshot_state(self, document)
+                start_sequence = snapshot_sequence
+            elif records and records[0].get("sequence") != 1:
+                raise PersistenceError("COMPACTED_JOURNAL_REQUIRES_TRUSTED_SNAPSHOT")
             self._loading = True
-            for index, record in enumerate(records[start_sequence:], start=start_sequence + 1):
+            for index, record in enumerate(replay_records, start=start_sequence + 1):
                 required = {"ledger_id", "sequence", "event_id", "event_type", "source",
                             "idempotency_key", "payload", "postings", "previous_hash", "event_hash"}
                 if set(record) != required or record.get("ledger_id") != self.ledger_id:
