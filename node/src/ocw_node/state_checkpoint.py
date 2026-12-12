@@ -234,6 +234,7 @@ class StateCheckpointManager:
             start = anchor["height"] + 1
         expected = start
         last_certificate = None
+        verified_hashes: dict[int, str] = {}
         # Verify every post-anchor commit certificate in bounded batches.
         while expected <= height:
             batch = self.certificate_store.export_range(expected, min(100, height - expected + 1))
@@ -243,6 +244,7 @@ class StateCheckpointManager:
                 if cert["height"] != expected:
                     raise CheckpointError(f"non-contiguous commit history at height {expected}")
                 self.certificate_store.verify(cert)
+                verified_hashes[expected] = cert["value_hash"]
                 last_certificate = cert
                 expected += 1
         if last_certificate is None:
@@ -256,6 +258,10 @@ class StateCheckpointManager:
                 (epoch, height)).fetchall()
         if len(rows) != height + 1 or any(row["height"] != i for i, row in enumerate(rows)):
             raise CheckpointError("Registry does not contain a complete consensus-applied prefix")
+        for row in rows:
+            expected_hash = verified_hashes.get(row["height"])
+            if expected_hash is not None and row["value_hash"] != expected_hash:
+                raise CheckpointError("Registry ledger hash differs from its verified commit certificate")
         return last_certificate
 
     def create_vote(self, height: int) -> dict[str, Any]:
