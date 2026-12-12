@@ -49,15 +49,31 @@ The implementation foundation defines two signed phases:
 
 A phase quorum certificate (QC) is a set of at least 2f+1 valid, distinct validator signatures over exactly the same tuple (epoch, height, round, phase, value_hash). Mixed tuples, duplicate signers, inactive validators, stale epochs, malformed signatures, and under-threshold certificates MUST be rejected.
 
-The first code increment implements vote encoding/verification and QC validation. A full protocol MUST add authenticated proposal delivery, PREPARE/COMMIT state transitions, commit certificates, timeouts, view changes, safe leader replacement, and recovery of locked values before it can claim BFT finality. These are not implied by the vote primitives.
+The reference state machine now implements authenticated PROPOSE/PREPARE/COMMIT messages and view changes. Each outer BFT message is signed by the sender; PREPARE and COMMIT additionally carry the corresponding signed vote primitive. The inner vote validator identity MUST match the outer message sender.
 
-## 5. Anti-equivocation and durable locks
+A replica becomes prepared only after a valid PREPARE QC. It may emit COMMIT only after that prepared lock is durably stored. A height is finalized only after a valid COMMIT QC for the same value. COMMIT messages received before the local PREPARE QC are retained and checked after the prepared lock is established; they do not independently finalize a value.
+
+## 5. View change and safe leader replacement
+
+The reference uses deterministic round-robin leaders over the sorted validator IDs: leader(view) = validators[view mod N]. A deployment MUST use the same canonical validator ordering on every replica.
+
+A VIEW_CHANGE message targets a strictly higher view and carries either no prepared proof or the highest locally prepared value together with its PREPARE QC. A new leader may send NEW_VIEW only after collecting at least 2f+1 distinct, valid VIEW_CHANGE messages for the target view.
+
+Every receiver independently verifies every included VIEW_CHANGE message and every embedded PREPARE QC. The new leader MUST select the value with the highest prepared view represented in the quorum. If two valid proofs claim different values at the same highest prepared view, the receiver MUST reject the NEW_VIEW and halt/quarantine that height. If no prepared proof exists in the quorum, the leader may propose a new value. Otherwise, the new proposal MUST carry exactly the selected value and digest.
+
+The quorum intersection between a PREPARE certificate and a VIEW_CHANGE quorum is at least f+1 validators; under the configured bound, at least one is honest. An honest prepared validator reports its durable prepared proof, preventing a valid new-view quorum from discarding that lock. A replica MUST persist the accepted view and selected prepared lock before voting in the new view.
+
+A validator MUST NOT vote for a conflicting value in the same view/height/phase. A view change does not erase prior vote locks. If fewer than 2f+1 validators can provide view-change messages, the node MUST remain in the old view and stop progress rather than appointing an unproven leader.
+
+This is a PBFT-style reference protocol and still requires independent formal review, especially for crash recovery, message reordering, retransmission, and interactions between committed and prepared state.
+
+## 6. Anti-equivocation and durable locks
 
 A validator MUST NOT sign two different value hashes for the same (epoch, height, round, phase). The local reference implementation enforces this with a durable SQLite uniqueness constraint and transaction. A repeated request for the same value returns the previously persisted vote; a conflicting value is rejected.
 
 This local lock is necessary but not sufficient for full PBFT safety. The complete protocol must define cross-round locking and view-change proofs so that a new leader cannot replace a value that may already be committed. Database rollback, disk cloning, key compromise, or restoring stale snapshots can defeat local anti-equivocation; production validators need protected durable storage, backups with rollback detection, and operational controls.
 
-## 6. Network partitions and liveness
+## 7. Network partitions and liveness
 
 - Only a valid quorum may finalize a value.
 - A minority partition MUST NOT finalize new state.
@@ -67,7 +83,7 @@ This local lock is necessary but not sufficient for full PBFT safety. The comple
 
 Safety takes precedence over liveness during partitions. The protocol does not promise progress when fewer than 2f+1 validators can communicate.
 
-## 7. ONE ID state-machine rules
+## 8. ONE ID state-machine rules
 
 A committed transition MUST satisfy the ONE ID Core transition proof and Registry rules:
 
@@ -81,13 +97,13 @@ A committed transition MUST satisfy the ONE ID Core transition proof and Registr
 
 The state machine MUST be deterministic and atomic. A node MUST NOT update its public current identity state before verifying a commit certificate.
 
-## 8. Validator membership changes
+## 9. Validator membership changes
 
 Membership changes are themselves consensus commands. A new validator set takes effect only at a committed epoch boundary. The transition records the prior and next validator-set hashes and the activation height. No validator may unilaterally add, remove, or replace a validator. Old-epoch votes cannot authorize new-epoch values.
 
 The bootstrap validator set is configured explicitly. The network's constitutional governance must later define the open, Sybil-resistant process for selecting and rotating validators without granting any single owner unilateral control.
 
-## 9. Security and operational requirements
+## 10. Security and operational requirements
 
 - Use Ed25519 with domain-separated signatures and RFC 8785 canonical JSON.
 - Use authenticated encrypted transport in production; application signatures remain mandatory.
@@ -97,13 +113,15 @@ The bootstrap validator set is configured explicitly. The network's constitution
 - Publish validator-set changes, commit certificates, and auditable state checkpoints.
 - Independently review cryptographic code, deterministic execution, key custody, and the complete view-change protocol before production use.
 
-## 10. Current reference implementation
+## 11. Current reference implementation
 
-- `node/src/ocw_node/consensus.py`: validator-set constraints, signed PREPARE/COMMIT votes, vote verification, QC verification, and durable per-round anti-equivocation.
-- `node/tests/test_consensus.py`: membership bounds, vote signatures, quorum threshold, duplicate/mixed vote rejection, and persistent lock behavior.
+- `node/src/ocw_node/consensus.py`: validator-set constraints, signed vote primitives, QC verification, and durable per-round anti-equivocation.
+- `node/src/ocw_node/bft.py`: signed proposal/prepare/commit/view-change/new-view messages, prepared-lock proofs, safe leader rotation, durable state, and commit callback.
+- `node/src/ocw_node/p2p.py`: `consensus.propose` and `consensus.message` transport integration; direct identity publishing is disabled when BFT is configured.
+- `node/tests/test_bft.py`: commit finality, view-change lock preservation, rejection of conflicting proposals, quorum requirements, and restart persistence.
 
-This is a foundation, not a complete consensus engine. The next required increment is the full proposal/prepare/commit state machine with safe view change and checkpoint/recovery, followed by P2P integration and multi-process partition tests.
+The implementation is a reference engine. Its command semantics are supplied by the deployment's deterministic validator/commit handler; it is not yet a production registry or a permissionless consensus network.
 
-## 11. Non-goals and explicit limitations
+## 12. Non-goals and explicit limitations
 
 This baseline does not claim permissionless validator membership, global consensus, censorship resistance, production availability, or resistance to compromise of more than f validators. It does not change ONE ID lifecycle rules or the ONE token economy. Basic social participation remains independent of token balances and transaction fees.
