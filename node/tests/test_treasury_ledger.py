@@ -336,7 +336,7 @@ def test_snapshot_recovers_checkpoint_and_replays_only_journal_suffix(tmp_path):
     assert recovered.reserved_atomic == 0
     assert recovered.balance("TREASURY_SETTLEMENT_OUTFLOW") == 2000
     assert recovered._sequence_base == 2
-    assert [entry.sequence for entry in recovered.journal] == [3, 4, 5]
+    assert [entry.sequence for entry in recovered.journal] == [3, 4, 5, 6]
     assert recovered.verify_hash_chain()
 
 
@@ -387,6 +387,7 @@ def test_snapshot_rejects_certificate_for_another_snapshot(tmp_path):
 
 def test_snapshot_rejects_journal_prefix_anchor_mismatch(tmp_path):
     from ocw_node.treasury_snapshot import SnapshotError
+    from ocw_node.treasury_persistence import PersistenceError
 
     journal_path = tmp_path / "treasury.jsonl"
     snapshot_path = tmp_path / "treasury.snapshot.json"
@@ -399,3 +400,27 @@ def test_snapshot_rejects_journal_prefix_anchor_mismatch(tmp_path):
     with pytest.raises(PersistenceError):
         TreasuryLedger(storage_path=journal_path, snapshot_path=snapshot_path,
                        snapshot_verifier=lambda digest, cert: True)
+
+
+def test_authorized_payment_survives_restart_without_a_snapshot(tmp_path):
+    journal_path = tmp_path / "treasury.jsonl"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("10000", event_id="auth-restart-genesis")
+    ledger.reserve(
+        reservation_id="auth-restart-res", award_id="auth-restart-award",
+        beneficiary_one_id="oneid-auth-restart", destination_wallet="wallet-auth-restart",
+        amount_atomic="5000", event_id="auth-restart-reserve",
+        idempotency_key="auth-restart-reserve-key",
+    )
+    ledger.authorize_payment(
+        "auth-restart-payment", "auth-restart-res", "2000",
+        "wallet-auth-restart", "auth-restart-digest",
+    )
+
+    recovered = TreasuryLedger(storage_path=journal_path)
+    assert recovered._payments["auth-restart-payment"]["status"] == "AUTHORIZED"
+    assert recovered.settle_payment(
+        "auth-restart-payment", "2000", "wallet-auth-restart",
+        "auth-restart-settle", "auth-restart-settle-key", "auth-restart-chain-tx",
+    )
+    assert recovered.reserved_atomic == 3000
