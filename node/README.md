@@ -162,3 +162,42 @@ node = P2PNode(
 ```
 
 Validator-set quorum authorization is not a democratic selection process. The genesis set is a local trust anchor, peer keys must be pinned, and constitutional participant governance/open validator admission remain separate work. See `../protocol/one-id/OCW-0.1-VALIDATOR-EPOCH-TRANSITIONS.md`.
+
+
+## Constitutional Governance Layer
+
+The reference implementation is in `src/ocw_node/governance.py`. It provides signed proposals, signed discussion comments, a frozen verified ONE ID electorate, one signed ballot per ONE ID, deterministic tally/decision records, and authenticated P2P proposal replication.
+
+Human and AI identities share exactly the same ballot schema and weight. The participant type is not consulted during eligibility or tally. Validator candidates must nominate a registered ONE ID and use the Ed25519 controller key currently bound to that identity.
+
+Example:
+
+```python
+from ocw_node.governance import GovernanceStore
+
+governance = GovernanceStore(
+    "governance.sqlite3", registry,
+    quorum_numerator=1, quorum_denominator=2,
+    approval_numerator=2, approval_denominator=3,
+)
+proposal = governance.create_proposal(
+    participant_one_id, participant_private_key,
+    "general", "Network proposal", "Rationale",
+    {"resolution": "example"},
+)
+governance.add_comment(proposal["proposal_id"], participant_one_id,
+                       participant_private_key, "Discussion comment")
+governance.start_voting(proposal["proposal_id"], verified_electorate_one_ids)
+governance.cast_vote(proposal["proposal_id"], participant_one_id,
+                     participant_private_key, "yes")
+decision = governance.close_voting(proposal["proposal_id"])
+```
+
+For validator changes, submit a `validator_set` proposal whose candidates identify their ONE IDs and controller public keys. Once accepted, `create_validator_transition(...)` builds a transition certificate that binds the exact ratified candidate set. Nodes configured with `governance_store` require the governance bundle when publishing or synchronizing validator epoch transitions.
+
+P2P APIs:
+- `await node.synchronize_governance_from_peer(peer_id, host, port)`
+- `await node.broadcast_governance_proposal(proposal_id, peer_addresses)`
+- `await node.broadcast_epoch_transition(transition_certificate, commit_certificate, governance_bundle)`
+
+The default quorum/approval ratios are provisional engineering parameters, not ratified constitutional rules. The electorate snapshot must come from a verifiable network census; a local SQLite store and authenticated gossip are not global governance consensus. See `../protocol/one-id/OCW-0.1-GOVERNANCE-LAYER.md`.
