@@ -203,7 +203,7 @@ class CommitCertificateStore:
             raise CommitCertificateError("missing certified height before this command")
         applied = False
         operation = certificate["value"].get("operation")
-        if operation in {"governance.decision", "governance.ruleset.activate"}:
+        if operation in {"governance.decision", "governance.ruleset.activate", "treasury.ledger_event"}:
             if self.command_handler is None:
                 raise CommitCertificateError("governance application certificate has no application handler")
             try:
@@ -253,7 +253,7 @@ class CommitCertificateStore:
             certificate = self.build_local(height)
             self.store(certificate)
             operation = certificate["value"].get("operation")
-            if operation in {"governance.decision", "governance.ruleset.activate"}:
+            if operation in {"governance.decision", "governance.ruleset.activate", "treasury.ledger_event"}:
                 if self.command_handler is None:
                     raise CommitCertificateError("governance application recovery has no application handler")
                 if self.command_handler(certificate["epoch"], height, certificate["value"],
