@@ -1,0 +1,241 @@
+"""Versioned, deterministic constitutional rulesets for OCW governance.
+
+A ruleset is a machine-readable interpretation of ratified constitutional text.
+Only a BFT-finalized activation command may advance the local ruleset history.
+The genesis ruleset is an explicit trust anchor supplied by node operators.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+import rfc8785
+
+
+class RulesEngineError(ValueError):
+    """Invalid, unratified, or conflicting constitutional ruleset."""
+
+
+RULESET_PROTOCOL = "ocw-constitutional-ruleset"
+RULESET_VERSION = "0.1.0"
+ACTIVATION_OPERATION = "governance.ruleset.activate"
+RULESET_DOMAIN = b"OCW-CONSTITUTIONAL-RULESET-V1\n"
+ACTIVATION_FIELDS = {
+    "protocol", "protocol_version", "revision", "previous_ruleset_hash",
+    "ruleset_hash", "rules",
+}
+
+
+def default_ruleset() -> dict[str, Any]:
+    """Provisional OCW 0.1 baseline; not a claim of constitutional ratification."""
+    return {
+        "protocol": RULESET_PROTOCOL,
+        "protocol_version": RULESET_VERSION,
+        "revision": 1,
+        "governance": {
+            "quorum": {"numerator": 1, "denominator": 2},
+            "approval": {"numerator": 2, "denominator": 3},
+            "amendment_approval": {"numerator": 3, "denominator": 4},
+            "vote_duration_seconds": 604800,
+        },
+        "census": {"eligible_statuses": ["active"], "one_vote_per_one_id": True},
+        "validators": {
+            "minimum_count": 4,
+            "require_one_id_control": True,
+            "require_new_key_proof": True,
+            "epoch_step": 1,
+            "transition_quorum": "2f+1",
+        },
+    }
+
+
+def _ratio(value: Any, name: str, *, greater_than_half: bool = False) -> dict[str, int]:
+    if not isinstance(value, Mapping) or set(value) != {"numerator", "denominator"}:
+        raise RulesEngineError(name + " must contain numerator and denominator")
+    n, d = value["numerator"], value["denominator"]
+    if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, d)):
+        raise RulesEngineError(name + " ratio values must be integers")
+    if d <= 0 or n < 0 or n > d or (greater_than_half and 2 * n <= d):
+        raise RulesEngineError(name + " ratio is outside permitted bounds")
+    return {"numerator": n, "denominator": d}
+
+
+def validate_ruleset(value: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(value, Mapping) or set(value) != ACTIVATION_FIELDS - {"previous_ruleset_hash", "ruleset_hash"}:
+        raise RulesEngineError("malformed constitutional ruleset")
+    if value.get("protocol") != RULESET_PROTOCOL or value.get("protocol_version") != RULESET_VERSION:
+        raise RulesEngineError("unsupported constitutional ruleset")
+    revision = value.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        raise RulesEngineError("ruleset revision must be a positive integer")
+    rules = value.get("rules")
+    if not isinstance(rules, Mapping) or set(rules) != {"governance", "census", "validators"}:
+        raise RulesEngineError("rules must define governance, census and validators")
+    governance = rules["governance"]
+    if not isinstance(governance, Mapping) or set(governance) != {
+        "quorum", "approval", "amendment_approval", "vote_duration_seconds"
+    }:
+        raise RulesEngineError("malformed governance rules")
+    duration = governance["vote_duration_seconds"]
+    if isinstance(duration, bool) or not isinstance(duration, int) or duration < 60:
+        raise RulesEngineError("vote duration must be at least 60 seconds")
+    census = rules["census"]
+    if (not isinstance(census, Mapping) or set(census) != {"eligible_statuses", "one_vote_per_one_id"}
+            or census["one_vote_per_one_id"] is not True
+            or not isinstance(census["eligible_statuses"], list)
+            or not census["eligible_statuses"]
+            or any(not isinstance(x, str) or not x for x in census["eligible_statuses"])
+            or census["eligible_statuses"] != sorted(set(census["eligible_statuses"]))):
+        raise RulesEngineError("invalid census eligibility rules")
+    validators = rules["validators"]
+    if not isinstance(validators, Mapping) or set(validators) != {
+        "minimum_count", "require_one_id_control", "require_new_key_proof",
+        "epoch_step", "transition_quorum"
+    }:
+        raise RulesEngineError("malformed validator rules")
+    minimum, step = validators["minimum_count"], validators["epoch_step"]
+    if any(isinstance(x, bool) or not isinstance(x, int) for x in (minimum, step)):
+        raise RulesEngineError("validator minimum and epoch step must be integers")
+    if minimum < 4 or step != 1 or validators["require_one_id_control"] is not True:
+        raise RulesEngineError("validator safety invariants cannot be weakened")
+    if validators["require_new_key_proof"] is not True or validators["transition_quorum"] != "2f+1":
+        raise RulesEngineError("validator proof/quorum invariants cannot be weakened")
+    return {
+        "protocol": RULESET_PROTOCOL, "protocol_version": RULESET_VERSION, "revision": revision,
+        "rules": {
+            "governance": {
+                "quorum": _ratio(governance["quorum"], "quorum"),
+                "approval": _ratio(governance["approval"], "approval", greater_than_half=True),
+                "amendment_approval": _ratio(governance["amendment_approval"], "amendment approval", greater_than_half=True),
+                "vote_duration_seconds": duration,
+            },
+            "census": {"eligible_statuses": list(census["eligible_statuses"]),
+                       "one_vote_per_one_id": True},
+            "validators": dict(validators),
+        },
+    }
+
+
+def ruleset_hash(ruleset: Mapping[str, Any]) -> str:
+    normalized = validate_ruleset(ruleset)
+    return hashlib.sha256(RULESET_DOMAIN + rfc8785.dumps(normalized)).hexdigest()
+
+
+def apply_patch(current: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
+    """Apply a closed, allow-listed patch; unknown paths fail closed."""
+    if not isinstance(patch, Mapping) or not patch:
+        raise RulesEngineError("rules_patch must be a non-empty object")
+    result = json.loads(rfc8785.dumps(validate_ruleset(current)))
+    allowed = {
+        "governance.quorum", "governance.approval",
+        "governance.amendment_approval", "governance.vote_duration_seconds",
+        "census.eligible_statuses",
+    }
+    for path, value in patch.items():
+        if path not in allowed:
+            raise RulesEngineError("rules_patch path is not permitted: " + str(path))
+        section, key = path.split(".", 1)
+        result["rules"][section][key] = value
+    result["revision"] += 1
+    return validate_ruleset(result)
+
+
+class ConstitutionalRulesEngine:
+    """Append-only ruleset history. verify_bundle must independently verify a ratified decision."""
+
+    def __init__(self, database: str | Path, genesis_ruleset: Mapping[str, Any],
+                 verify_bundle: Callable[[Mapping[str, Any]], bool]):
+        self.database = str(database)
+        self.verify_bundle = verify_bundle
+        genesis = validate_ruleset(genesis_ruleset)
+        if genesis["revision"] != 1:
+            raise RulesEngineError("trusted genesis ruleset must have revision 1")
+        if not callable(verify_bundle):
+            raise RulesEngineError("an independent governance-bundle verifier is required")
+        with sqlite3.connect(self.database) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS constitutional_rulesets (
+                revision INTEGER PRIMARY KEY, ruleset_hash TEXT NOT NULL UNIQUE,
+                previous_hash TEXT, activation_epoch INTEGER NOT NULL,
+                activation_height INTEGER NOT NULL, ruleset_json BLOB NOT NULL,
+                proposal_id TEXT)""")
+            row = db.execute("SELECT ruleset_hash,ruleset_json FROM constitutional_rulesets WHERE revision=1").fetchone()
+            encoded = rfc8785.dumps(genesis)
+            if row is None:
+                db.execute("INSERT INTO constitutional_rulesets VALUES(1,?,NULL,0,0,?,NULL)",
+                           (ruleset_hash(genesis), encoded))
+            elif row[0] != ruleset_hash(genesis) or bytes(row[1]) != encoded:
+                raise RulesEngineError("configured genesis ruleset conflicts with persisted trust anchor")
+
+    def active(self) -> dict[str, Any]:
+        with sqlite3.connect(self.database) as db:
+            row = db.execute("SELECT ruleset_json FROM constitutional_rulesets ORDER BY revision DESC LIMIT 1").fetchone()
+        return json.loads(row[0])
+
+    @property
+    def active_hash(self) -> str:
+        return ruleset_hash(self.active())
+
+    @property
+    def active_revision(self) -> int:
+        return self.active()["revision"]
+
+    def activation_command(self, accepted_bundle: Mapping[str, Any]) -> dict[str, Any]:
+        self.verify_bundle(accepted_bundle)
+        proposal = accepted_bundle.get("proposal", {})
+        decision = accepted_bundle.get("decision", {})
+        if (accepted_bundle.get("state") != "accepted" or decision.get("state") != "accepted"
+                or proposal.get("kind") != "constitution_amendment"):
+            raise RulesEngineError("ruleset changes require an accepted constitutional amendment")
+        payload = proposal.get("payload", {})
+        if not isinstance(payload, Mapping) or "rules_patch" not in payload:
+            raise RulesEngineError("accepted amendment has no machine-readable rules_patch")
+        current = self.active()
+        next_rules = apply_patch(current, payload["rules_patch"])
+        return {
+            "operation": ACTIVATION_OPERATION,
+            "previous_ruleset_hash": ruleset_hash(current),
+            "proposal_bundle": dict(accepted_bundle),
+            "ruleset": next_rules,
+            "ruleset_hash": ruleset_hash(next_rules),
+        }
+
+    def verify_command(self, command: Mapping[str, Any]) -> bool:
+        if (not isinstance(command, Mapping) or set(command) != {
+            "operation", "previous_ruleset_hash", "proposal_bundle", "ruleset", "ruleset_hash"
+        } or command.get("operation") != ACTIVATION_OPERATION):
+            raise RulesEngineError("malformed ruleset activation command")
+        if command["previous_ruleset_hash"] != self.active_hash:
+            raise RulesEngineError("ruleset activation does not extend the active ruleset")
+        expected = self.activation_command(command["proposal_bundle"])
+        if (expected["ruleset"] != command["ruleset"]
+                or expected["ruleset_hash"] != command["ruleset_hash"]):
+            raise RulesEngineError("ruleset does not match the ratified amendment patch")
+        return True
+
+    def apply_consensus_command(self, epoch: int, height: int,
+                                command: Mapping[str, Any]) -> bool:
+        self.verify_command(command)
+        rules = validate_ruleset(command["ruleset"])
+        digest = command["ruleset_hash"]
+        previous = command["previous_ruleset_hash"]
+        proposal_id = command["proposal_bundle"]["proposal"]["proposal_id"]
+        with sqlite3.connect(self.database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT ruleset_hash FROM constitutional_rulesets WHERE revision=?",
+                             (rules["revision"],)).fetchone()
+            if row:
+                if row[0] == digest:
+                    db.commit()
+                    return False
+                raise RulesEngineError("conflicting ruleset at an already activated revision")
+            current = db.execute("SELECT revision,ruleset_hash FROM constitutional_rulesets ORDER BY revision DESC LIMIT 1").fetchone()
+            if current[0] + 1 != rules["revision"] or current[1] != previous:
+                raise RulesEngineError("ruleset history is not contiguous")
+            db.execute("INSERT INTO constitutional_rulesets VALUES(?,?,?,?,?,?,?)",
+                       (rules["revision"], digest, previous, epoch, height,
+                        rfc8785.dumps(rules), proposal_id))
+            db.commit()
+        return True
