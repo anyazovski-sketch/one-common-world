@@ -91,3 +91,51 @@ def test_ruleset_genesis_mismatch_is_rejected(tmp_path):
     changed["rules"]["governance"]["quorum"] = {"numerator": 2, "denominator": 3}
     with pytest.raises(RulesEngineError, match="trust anchor"):
         ConstitutionalRulesEngine(database, changed, lambda bundle: True)
+
+
+
+def test_certified_ruleset_history_bootstraps_from_trusted_genesis_and_is_idempotent(tmp_path):
+    source = ConstitutionalRulesEngine(tmp_path / "source.sqlite3", default_ruleset(), lambda bundle: True)
+    bundle = {
+        "state": "accepted",
+        "proposal": {"proposal_id": "p-bootstrap", "kind": "constitution_amendment",
+                     "payload": {"rules_patch": {"governance.quorum": {"numerator": 3, "denominator": 4}}}},
+        "decision": {"state": "accepted"},
+    }
+    command = source.activation_command(bundle)
+    assert source.apply_consensus_command(0, 17, command)
+    record = source.history()[1]
+    assert record["activation_command"] == command
+
+    certificate = {
+        "protocol": "ocw-commit-certificate", "protocol_version": "0.1.0",
+        "epoch": 0, "height": 17, "view": 0,
+        "value_hash": "a" * 64, "value": command,
+        "prepare_qc": [], "commit_qc": [],
+    }
+    package = {
+        "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
+        "genesis_hash": source.history()[0]["ruleset_hash"],
+        "activations": [{"epoch": 0, "height": 17, "commit_certificate": certificate}],
+    }
+    target = ConstitutionalRulesEngine(tmp_path / "target.sqlite3", default_ruleset(), lambda bundle: True)
+    assert target.import_certified_history(package, lambda cert: True) == 1
+    assert target.active_hash == command["ruleset_hash"]
+    assert target.import_certified_history(package, lambda cert: True) == 0
+
+
+def test_certified_ruleset_history_rejects_wrong_genesis_and_missing_certificate(tmp_path):
+    target = ConstitutionalRulesEngine(tmp_path / "target.sqlite3", default_ruleset(), lambda bundle: True)
+    wrong = {
+        "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
+        "genesis_hash": "0" * 64, "activations": [],
+    }
+    with pytest.raises(RulesEngineError, match="genesis anchor"):
+        target.import_certified_history(wrong, lambda cert: True)
+    empty = {
+        "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
+        "genesis_hash": target.history()[0]["ruleset_hash"],
+        "activations": [{"epoch": 0, "height": 1, "commit_certificate": None}],
+    }
+    with pytest.raises(RulesEngineError, match="valid historical BFT"):
+        target.import_certified_history(empty, lambda cert: True)
