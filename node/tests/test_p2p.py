@@ -190,7 +190,7 @@ def test_p2p_epoch_transition_sync_requires_old_bft_commit_and_switches_epoch(tm
         assert steps < 500
 
     anchor_certificate = nodes["v0"].certificate_store.build_local(50)
-    source_store.record_commit_anchor(21, anchor_certificate)
+    source_store.record_commit_anchor(21, anchor_certificate, members)
 
     async def exchange_and_activate():
         host, port = await nodes["v0"].start("127.0.0.1", 0)
