@@ -187,6 +187,7 @@ class P2PNode:
             str(state_db) + ".decision-ledger.sqlite3", governance_store)
             if governance_store is not None else None)
         if self.consensus_engine is not None:
+            self.consensus_engine.admission_gate = self._require_bootstrap_ready
             previous_value_validator = self.consensus_engine.value_validator
             def validate_application_value(value):
                 if previous_value_validator is not None:
@@ -259,6 +260,7 @@ class P2PNode:
                 self.registry, self.certificate_store,
                 validator_set_resolver=self._verified_validator_set_for_epoch
             )
+            self.checkpoint_manager.admission_gate = self._require_bootstrap_ready
         else:
             self.checkpoint_manager = None
         self.state_db = str(state_db)
@@ -884,6 +886,7 @@ class P2PNode:
                 if self.epoch_store.get_commit_anchor(transition["to_epoch"]) is None:
                     raise P2PError("verified epoch chain is missing a required BFT commit anchor")
         self.consensus_engine = engine
+        engine.admission_gate = self._require_bootstrap_ready
         previous_value_validator = engine.value_validator
         def validate_application_value(value):
             if previous_value_validator is not None:
@@ -937,6 +940,7 @@ class P2PNode:
         self.checkpoint_manager = StateCheckpointManager(
             self.checkpoint_db, engine, self.registry, self.certificate_store,
             validator_set_resolver=self._verified_validator_set_for_epoch)
+        self.checkpoint_manager.admission_gate = self._require_bootstrap_ready
 
     async def broadcast_epoch_transition(self, transition_certificate: Mapping[str, Any],
                                           commit_certificate: Mapping[str, Any],
@@ -1071,6 +1075,7 @@ class P2PNode:
 
     async def broadcast(self, peers: Mapping[str, tuple[str, int]],
                         message_type: str, payload: Mapping[str, Any], timeout: float = 10):
+        self._require_bootstrap_ready()
         async def send(peer_id, address):
             try:
                 result = await self.request(peer_id, address[0], address[1], message_type, payload, timeout)
