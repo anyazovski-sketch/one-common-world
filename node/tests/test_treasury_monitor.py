@@ -68,3 +68,31 @@ def test_local_state_mismatch_quarantines_even_with_validator_quorum(tmp_path):
     with pytest.raises(TreasuryIntegrityError, match="LOCAL_LEDGER_DIFFERS"):
         asyncio.run(monitor.run_once())
     assert monitor.status == "quarantined"
+
+
+
+def test_durable_journal_tampering_quarantines_even_if_memory_is_unchanged(tmp_path):
+    ledger = _ledger(tmp_path)
+    journal_path = tmp_path / "treasury.jsonl"
+    journal_path.write_bytes(journal_path.read_bytes() + b'{"tampered":true}\\n')
+    monitor = TreasuryIntegrityMonitor(
+        ledger, lambda: {"accepted": True, "status": "quorum_consistent", "local_match": True},
+        interval_seconds=1,
+    )
+    with pytest.raises(TreasuryIntegrityError, match="DURABLE_JOURNAL_INTEGRITY_INVALID"):
+        asyncio.run(monitor.run_once())
+    assert monitor.status == "quarantined"
+
+
+def test_stopping_monitor_invalidates_previous_health(tmp_path):
+    ledger = _ledger(tmp_path)
+    monitor = TreasuryIntegrityMonitor(
+        ledger, lambda: {"accepted": True, "status": "quorum_consistent", "local_match": True},
+        interval_seconds=1,
+    )
+    asyncio.run(monitor.run_once())
+    assert monitor.healthy
+    monitor.invalidate()
+    assert monitor.status == "quarantined"
+    with pytest.raises(TreasuryIntegrityError, match="MONITOR_STOPPED"):
+        monitor.require_healthy()
