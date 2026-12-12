@@ -35,11 +35,11 @@ The PREPARE and COMMIT quorum certificate for that command is stored as a normal
 P2P adds:
 - `consensus.epoch.get` — serve the verified transition chain and any available BFT commit anchors;
 - `consensus.epoch.publish` — receive a transition certificate plus its old-epoch commit certificate;
-- `synchronize_epoch_from_peer(peer_id, host, port)` — retrieve and independently verify the next anchored transition from a pinned peer;
+- `synchronize_epoch_from_peer(peer_id, host, port)` — retrieve and independently verify anchored transitions from a pinned peer. An existing validator advances one epoch at a time; a new node without a BFT engine can verify and store the complete available chain;
 - `broadcast_epoch_transition(transition_certificate, commit_certificate)` — publish an anchored transition to configured validator peers;
 - `activate_validator_epoch(next_height)` — activate only at the exact agreed boundary, after checking the old BFT state and new validator-set hash.
 
-The BFT engine rejects activation without the exact committed anchor, rejects a mismatching new validator-set hash, and refuses activation if it has already committed old-epoch state at or beyond the boundary. A node removed from the next validator set is marked retired from BFT participation.
+The BFT engine rejects activation without the exact committed anchor, rejects a mismatching new validator-set hash, and refuses activation if it has already committed old-epoch state at or beyond the boundary. A node removed from the next validator set advances its verification context but cannot vote. A newly admitted validator can synchronize the chain before creating its BFT engine, then call `attach_consensus_engine(engine, at_height)`; the engine membership is checked against the independently verified set and every activated epoch must have a stored BFT anchor.
 
 ## Implementation
 
