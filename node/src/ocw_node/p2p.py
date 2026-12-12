@@ -824,7 +824,10 @@ class P2PNode:
         if isinstance(at_height, bool) or not isinstance(at_height, int) or at_height < 0:
             raise P2PError("invalid validator bootstrap height")
         from .epoch_transition import validator_set_hash
-        expected = self.epoch_store.validator_set_for(at_height)
+        if self.governance_store is not None:
+            self._require_ruleset_ready()
+        expected_unverified = self.epoch_store.validator_set_for(at_height)
+        expected = self._verified_validator_set_for_epoch(expected_unverified.epoch)
         if engine.members.epoch != expected.epoch or validator_set_hash(engine.members) != validator_set_hash(expected):
             raise P2PError("BFT engine membership does not match the verified epoch at bootstrap height")
         for certificate in self.epoch_store.export_chain():
@@ -840,13 +843,29 @@ class P2PNode:
             if isinstance(value, Mapping) and value.get("operation") == "governance.decision":
                 if self.decision_ledger is None:
                     raise GovernanceError("validator has no Constitutional Governance Layer configured")
+                self._require_ruleset_ready()
                 self.decision_ledger.verify_command(value)
+            if isinstance(value, Mapping) and value.get("operation") == "governance.ruleset.activate":
+                if self.rules_engine is None:
+                    raise GovernanceError("validator has no Constitutional Rules Engine configured")
+                self._require_ruleset_ready()
+                self.rules_engine.verify_command(value)
         engine.value_validator = validate_application_value
         self.validator_retired = False
+        def apply_synced_application_command(epoch, height, value, digest):
+            if value.get("operation") == "governance.decision":
+                if self.decision_ledger is None:
+                    raise P2PError("governance decision ledger is not configured")
+                return self.decision_ledger.apply_consensus_command(epoch, height, value, digest)
+            if value.get("operation") == "governance.ruleset.activate":
+                if self.rules_engine is None or value_digest(value) != digest:
+                    raise P2PError("invalid or unconfigured ruleset activation command")
+                return self.rules_engine.apply_consensus_command(epoch, height, value)
+            return None
+
         self.certificate_store = CommitCertificateStore(
             self.certificate_db, engine, self.registry,
-            command_handler=(self.decision_ledger.apply_consensus_command
-                             if self.decision_ledger is not None else None))
+            command_handler=apply_synced_application_command)
         previous_commit_handler = engine.commit_handler
 
         def apply_finalized_command(height, value, digest):
@@ -856,6 +875,10 @@ class P2PNode:
                 if self.decision_ledger is None:
                     raise P2PError("governance decision ledger is not configured")
                 self.decision_ledger.apply_consensus_command(engine.members.epoch, height, value, digest)
+            elif value.get("operation") == "governance.ruleset.activate":
+                if self.rules_engine is None:
+                    raise P2PError("Constitutional Rules Engine is not configured")
+                self.rules_engine.apply_consensus_command(engine.members.epoch, height, value)
             elif value.get("operation") != "validator.epoch_transition":
                 self.registry.apply_consensus_command(engine.members.epoch, height, value, digest)
             if previous_commit_handler is not None:
