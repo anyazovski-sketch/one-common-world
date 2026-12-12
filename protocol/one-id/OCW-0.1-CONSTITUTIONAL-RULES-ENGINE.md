@@ -134,3 +134,16 @@ quorum, it fails closed and does not complete bootstrap. This is a quorum
 agreement on the head, not a proof against a Byzantine quorum: the protocol
 retains the standard BFT assumption that fewer than one third of validators
 are Byzantine.
+
+
+### Governance readiness gate
+
+Ruleset bootstrap completion is a persistent state, not an operator convention.
+A newly constructed Rules Engine clears its previous readiness assertion.
+GovernanceStore MUST refuse to start voting, accept ballots, or close voting
+until the active revision/hash has been confirmed against the active validator
+quorum. New Census votes and BFT governance/ruleset proposals are gated too.
+Successful quorum bootstrap marks only the exact agreed head as ready. A
+finalized activation advances readiness only when the prior head was already
+verified. After process restart, the node must re-confirm the current head
+before participating in constitutional governance.
