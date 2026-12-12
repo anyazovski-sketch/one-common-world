@@ -305,6 +305,35 @@ class GovernanceStore:
             db.commit()
         return decision
 
+    def create_validator_transition(self, proposal_id: str, from_set,
+                                    old_private_keys: Mapping[str, Ed25519PrivateKey],
+                                    new_private_keys: Mapping[str, Ed25519PrivateKey]) -> dict[str, Any]:
+        """Build the cryptographic epoch certificate for an already ratified candidate set."""
+        from .epoch_transition import build_transition, approve_transition
+        bundle = self.get_proposal(proposal_id)
+        if bundle is None or bundle["state"] != "accepted" or "decision" not in bundle:
+            raise GovernanceError("validator-set proposal must be accepted before transition creation")
+        proposal = bundle["proposal"]
+        if proposal["kind"] != "validator_set":
+            raise GovernanceError("proposal is not a validator-set change")
+        payload = proposal["payload"]
+        nominated = {item["validator_id"]: item for item in payload["new_validators"]}
+        if set(nominated) != set(new_private_keys):
+            raise GovernanceError("new validator private keys do not match the ratified candidate IDs")
+        new_public = {}
+        for validator_id, private_key in new_private_keys.items():
+            item = nominated[validator_id]
+            public_key = _public_key_from_text(item["public_key"])
+            if raw_public_key_bytes(public_key) != raw_public_key_bytes(private_key.public_key()):
+                raise GovernanceError("new validator private key does not match the ratified candidate")
+            new_public[validator_id] = public_key
+        transition = build_transition(from_set, new_public, payload["fault_tolerance"],
+                                      payload["activation_height"])
+        self.verify_governed_validator_transition(bundle, transition)
+        certificate = approve_transition(transition, old_private_keys, new_private_keys)
+        return {"governance_bundle": bundle, "transition": transition,
+                "transition_certificate": certificate}
+
     def verify_governed_validator_transition(self, bundle: Mapping[str, Any],
                                              transition: Mapping[str, Any]) -> bool:
         """Verify that an accepted constitutional vote authorizes this exact validator set."""
