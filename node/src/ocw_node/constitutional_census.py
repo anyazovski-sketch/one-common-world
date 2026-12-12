@@ -159,6 +159,8 @@ class ConstitutionalIdentityCensus:
                 PRIMARY KEY(epoch,height,ruleset_hash))""")
 
     def build_vote(self,checkpoint_certificate,snapshot,ruleset_hash=None):
+        if self.rules_engine is not None:
+            self.rules_engine.require_bootstrap_verified()
         manager=self.checkpoint_manager; manager.verify_certificate(checkpoint_certificate)
         if self.rules_engine is not None:
             try:
