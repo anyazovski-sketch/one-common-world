@@ -2,7 +2,7 @@ from collections import deque
 
 import pytest
 
-from ocw_node.bft import BFTError, BFTStateMachine, value_digest
+from ocw_node.bft import BFTError, BFTObserverContext, BFTStateMachine, value_digest
 from ocw_node.consensus import ValidatorSet
 from ocw_node.crypto import generate_keypair
 from ocw_node.treasury_ledger import TreasuryLedger
