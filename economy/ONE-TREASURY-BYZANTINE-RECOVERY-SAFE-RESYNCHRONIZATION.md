@@ -127,3 +127,43 @@ epoch. This version does not yet support snapshot-only/compacted-history
 transfer, automatic discovery of peers, a real anchor service, or authenticated
 automatic acquisition of historical epoch-chain material from arbitrary
 peers. Validator epoch history must already be locally trusted and verified.
+
+
+## Snapshot-Based Fast Recovery
+
+The implementation now provides
+`ocw_node.treasury_fast_recovery.recover_treasury_from_snapshot(...)`.
+Instead of replaying BFT history from genesis, it restores a snapshot whose
+state and snapshot hashes are valid and whose embedded BFT certificate commits
+to the exact Ledger ID, sequence, last event hash, state hash and snapshot hash.
+It then verifies every subsequent BFT certificate from the checkpoint through
+the externally anchored latest tip and replays only Treasury Ledger events.
+
+The local JSONL file is compacted to the certified suffix after the snapshot.
+Its first event must have sequence `snapshot.sequence + 1` and previous hash
+equal to the snapshot's last event hash. The snapshot restores balances,
+reservations, payment states, idempotency fingerprints, event IDs and Treasury
+consensus positions. A compacted journal without its snapshot is rejected;
+legacy full journals remain supported.
+
+P2P adds bounded chunked snapshot transfer with
+`treasury.snapshot.get` and the explicit operator-invoked method
+`P2PNode.recover_treasury_from_snapshot_network(...)`. At least two distinct
+pinned peers must provide the same snapshot and same complete certified BFT
+suffix. Every certificate is independently verified against the requester's
+trusted historical ValidatorSets. Peer agreement is not a replacement for
+BFT quorum proof. The final BFT tip must pass the external rollback anchor,
+and the node's continuous integrity monitor must pass a fresh quorum audit
+before quarantine can clear.
+
+Snapshots are accepted as compacted recovery bases only because the BFT
+checkpoint certificate attests that validators accepted the exact snapshot
+commitment. Production validators must independently recompute/validate the
+snapshot against the journal prefix before signing that checkpoint. The
+requesting node does not download or replay that prefix.
+
+The snapshot and compacted journal are published using separate atomic
+renames; there is no cross-file atomic transaction. Evidence copies are
+preserved, and interrupted or inconsistent publication must remain quarantined.
+The implementation is a reference layer, not a production object-store,
+HSM/KMS, rollback-anchor service, multi-process lock or automatic scheduler.
