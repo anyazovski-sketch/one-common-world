@@ -82,7 +82,7 @@ class ExternalEd25519Signer:
             return signature
         except TreasurySecurityError:
             raise
-        except (InvalidSignature, Exception) as exc:
+        except Exception as exc:
             raise TreasurySecurityError("EXTERNAL_SIGNER_FAILED") from exc
 
 
@@ -251,6 +251,7 @@ def create_journal_backup(journal_path: str | os.PathLike[str],
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp",
                                      dir=str(target.parent))
+    published = False
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as stream:
@@ -259,6 +260,7 @@ def create_journal_backup(journal_path: str | os.PathLike[str],
             os.fsync(stream.fileno())
         # Hard-link publishes the completed file atomically and refuses overwrite.
         os.link(temporary, target)
+        published = True
         os.unlink(temporary)
         dir_fd = os.open(target.parent, getattr(os, "O_DIRECTORY", 0) | os.O_RDONLY)
         try:
@@ -274,11 +276,11 @@ def create_journal_backup(journal_path: str | os.PathLike[str],
             os.unlink(temporary)
         except OSError:
             pass
-        try:
-            if target.exists() and target.stat().st_size != len(data):
+        if published:
+            try:
                 target.unlink()
-        except OSError:
-            pass
+            except OSError:
+                pass
         raise TreasurySecurityError("BACKUP_WRITE_FAILED") from exc
     return manifest
 
