@@ -308,9 +308,10 @@ class P2PNode:
                     raise P2PError("validator epoch transition store is not configured")
                 target = self.epoch_store.latest_set.epoch + 1
                 chain = self.epoch_store.export_chain()
-                if target < 1 or target > len(chain):
+                index = target - self.epoch_store.genesis_set.epoch - 1
+                if index < 0 or index >= len(chain):
                     raise P2PError("transition certificate must be stored before its BFT anchor")
-                transition = chain[target - 1]["transition"]
+                transition = chain[index]["transition"]
                 if height != transition["activation_height"] - 1 or value.get("transition_hash") != transition_hash(transition):
                     raise P2PError("BFT anchor must commit the exact transition hash at activation_height - 1")
             if self.consensus_engine.validator_id != self.consensus_engine.leader(self.consensus_engine._state(height)["view"]):
@@ -452,9 +453,10 @@ class P2PNode:
             raise P2PError("validator epoch transition store is not configured")
         target_epoch = self.consensus_engine.members.epoch + 1
         chain = self.epoch_store.export_chain()
-        if target_epoch > len(chain):
+        index = target_epoch - self.epoch_store.genesis_set.epoch - 1
+        if index < 0 or index >= len(chain):
             raise P2PError("next validator epoch transition is not available")
-        transition = chain[target_epoch - 1]["transition"]
+        transition = chain[index]["transition"]
         if next_height < transition["activation_height"]:
             raise P2PError("activation height has not been reached")
         anchor = self.epoch_store.get_commit_anchor(target_epoch)
