@@ -10,6 +10,7 @@ import rfc8785
 from pathlib import Path
 
 from ocw_node.treasury_persistence import PersistenceError, TreasuryJournalStore
+from ocw_node.treasury_snapshot import SnapshotError, read_snapshot, verify_snapshot_certificate, verify_journal_prefix, restore_snapshot_state
 
 class LedgerError(ValueError):
     """Deterministic ledger validation failure."""
@@ -72,7 +73,7 @@ def _synchronized(method):
 
 class TreasuryLedger:
     """Append-only double-entry ledger with atomic reservations and replay guards."""
-    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None):
+    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None, snapshot_path: str | Path | None = None, snapshot_verifier=None):
         self.ledger_id = ledger_id
         self._lock = threading.RLock()
         self._balances = {k: 0 for k in ACCOUNTS}
@@ -80,11 +81,15 @@ class TreasuryLedger:
         self._idempotency: dict[tuple[str,str], str] = {}
         self._reservations: dict[str, dict[str, Any]] = {}
         self._payments: dict[str, dict[str, Any]] = {}
-        self._last_hash = "sha256:" + "0"*64
+        self._sequence_base = 0
+        self._base_hash = "sha256:" + "0"*64
+        self._last_hash = self._base_hash
         self._store = TreasuryJournalStore(storage_path) if storage_path is not None else None
         self._loading = False
         if self._store is not None:
-            self._recover_from_store()
+            self._recover_from_store(snapshot_path=snapshot_path, snapshot_verifier=snapshot_verifier)
+        elif snapshot_path is not None:
+            raise PersistenceError("SNAPSHOT_REQUIRES_JOURNAL_STORAGE")
 
     @property
     def journal(self): return tuple(self._journal)
@@ -125,12 +130,12 @@ class TreasuryLedger:
         if any(projected[k] < 0 for k in ASSETS):
             raise LedgerError("INSUFFICIENT_AVAILABLE_BALANCE")
         if any(v < 0 for v in projected.values()): raise LedgerError("STATE_CONFLICT")
-        body = {"ledger_id":self.ledger_id,"sequence":len(self._journal)+1,
+        body = {"ledger_id":self.ledger_id,"sequence":self._sequence_base+len(self._journal)+1,
                 "event_id":event_id,"event_type":event_type,"source":source,
                 "idempotency_key":idempotency_key,"payload":payload,
                 "postings":[p.__dict__ for p in postings],"previous_hash":self._last_hash}
         digest = "sha256:" + sha256(canonical_bytes(body)).hexdigest()
-        entry = JournalEntry(len(self._journal)+1,event_id,event_type,source,
+        entry = JournalEntry(self._sequence_base+len(self._journal)+1,event_id,event_type,source,
                              idempotency_key,tuple(postings),self._last_hash,digest,dict(payload))
         if self._store is not None and not self._loading:
             self._store.append({
@@ -148,12 +153,47 @@ class TreasuryLedger:
         return True
 
 
-    def _recover_from_store(self):
-        """Rebuild derived state from the durable journal; fail closed on any defect."""
+    def export_snapshot_state(self):
+        """Return deterministic, JSON-safe state for a signed checkpoint."""
+        return {
+            "balances": {key: str(value) for key, value in sorted(self._balances.items())},
+            "reservations": {
+                key: {"payload": value["payload"], "event_id": value["event_id"],
+                      "original": str(value["original"]), "settled": str(value["settled"]),
+                      "released": str(value["released"])}
+                for key, value in sorted(self._reservations.items())
+            },
+            "payments": {
+                key: {name: (str(value) if name == "amount" else value)
+                      for name, value in sorted(item.items())}
+                for key, item in sorted(self._payments.items())
+            },
+            "idempotency": [
+                {"source": source, "idempotency_key": key, "fingerprint": fingerprint}
+                for (source, key), fingerprint in sorted(self._idempotency.items())
+            ],
+        }
+
+    def create_snapshot(self, snapshot_path, certificate):
+        from ocw_node.treasury_snapshot import write_snapshot
+        with self._lock:
+            if not self.verify_hash_chain():
+                raise SnapshotError("SNAPSHOT_SOURCE_LEDGER_INVALID")
+            return write_snapshot(snapshot_path, self, certificate)
+
+    def _recover_from_store(self, snapshot_path=None, snapshot_verifier=None):
+        """Rebuild state from a verified snapshot and journal suffix, or full journal."""
         try:
             records = self._store.read_all()
+            start_sequence = 0
+            if snapshot_path is not None and Path(snapshot_path).exists():
+                document = read_snapshot(snapshot_path)
+                verify_snapshot_certificate(document, snapshot_verifier)
+                verify_journal_prefix(records, document, self.ledger_id)
+                restore_snapshot_state(self, document)
+                start_sequence = document["sequence"]
             self._loading = True
-            for index, record in enumerate(records, start=1):
+            for index, record in enumerate(records[start_sequence:], start=start_sequence + 1):
                 required = {"ledger_id", "sequence", "event_id", "event_type", "source",
                             "idempotency_key", "payload", "postings", "previous_hash", "event_hash"}
                 if set(record) != required or record.get("ledger_id") != self.ledger_id:
@@ -169,13 +209,15 @@ class TreasuryLedger:
                     raise PersistenceError("JOURNAL_POSTINGS_INVALID") from exc
                 before_hash = self._last_hash
                 try:
-                    self._commit(
+                    appended = self._commit(
                         event_id=record["event_id"], event_type=record["event_type"],
                         source=record["source"], idempotency_key=record["idempotency_key"],
                         payload=record["payload"], postings=postings,
                     )
                 except LedgerError as exc:
                     raise PersistenceError("JOURNAL_FINANCIAL_INVARIANT_FAILED") from exc
+                if not appended:
+                    raise PersistenceError("JOURNAL_DUPLICATE_EVENT")
                 entry = self._journal[-1]
                 if (entry.previous_hash != record["previous_hash"]
                         or entry.event_hash != record["event_hash"]
@@ -234,7 +276,7 @@ class TreasuryLedger:
     @_synchronized
     def fund_genesis(self, amount_atomic, event_id, idempotency_key="genesis:opening"):
         parse_atomic(amount_atomic, True)
-        if self._journal and ("genesis", idempotency_key) not in self._idempotency:
+        if self._sequence_base + len(self._journal) > 0 and ("genesis", idempotency_key) not in self._idempotency:
             raise LedgerError("STATE_CONFLICT")
         return self._commit(event_id,"treasury.genesis.funded.v1","genesis",idempotency_key,
             {"amount_atomic":amount_atomic},[
@@ -334,9 +376,9 @@ class TreasuryLedger:
         raise LedgerError("SCHEMA_VERSION_UNSUPPORTED")
 
     def verify_hash_chain(self):
-        previous = "sha256:" + "0"*64
-        for e in self._journal:
-            body = {"ledger_id":self.ledger_id,"sequence":e.sequence,"event_id":e.event_id,
+        previous = self._base_hash
+        for offset, e in enumerate(self._journal, start=1):
+            body = {"ledger_id":self.ledger_id,"sequence":self._sequence_base+offset,"event_id":e.event_id,
                     "event_type":e.event_type,"source":e.source,
                     "idempotency_key":e.idempotency_key,"payload":e.payload,
                     "postings":[p.__dict__ for p in e.postings],"previous_hash":previous}
