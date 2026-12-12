@@ -70,3 +70,29 @@ Consensus command format:
 The Registry stores an applied-command ledger keyed by (epoch, height). It atomically applies the identity change and ledger entry in one SQLite transaction, returns an idempotent no-op for the exact same command, and rejects a different command at an already occupied consensus height. The applier rechecks command digest, genesis/transition signatures, adjacent revision, prior-document link, and recovery request replay rules.
 
 This remains a reference implementation, not a production-ready public-chain consensus service. The Registry applier is deterministic and idempotent for a fixed committed command, but consensus certificate archival, rollback-resistant storage, automatic view timeouts, retransmission, anti-entropy, checkpoint/snapshot transfer, multi-process partition testing, and production key custody remain outstanding. It still needs independent protocol review, crash/rollback hardening, timeout scheduling, retransmission and anti-entropy, checkpoint/snapshot transfer, multi-process partition testing, and production key custody. Membership remains permissioned per epoch and is not Sybil-resistant open validator admission. See `../protocol/one-id/OCW-0.1-DISTRIBUTED-CONSENSUS.md`.
+
+
+## Commit certificate storage and anti-entropy
+
+`src/ocw_node/commit_sync.py` provides a durable SQLite archive of verified
+PREPARE+COMMIT quorum certificates. Every certificate binds epoch, height, view,
+full command, and canonical command hash; both QCs require 2f+1 distinct validator
+signatures from the locally pinned epoch membership.
+
+A BFT-enabled `P2PNode` archives the certificate before applying local finality.
+It serves bounded `consensus.sync.request` ranges and exposes:
+
+```python
+applied = await node.synchronize_from_peer(peer_id, host, port)
+```
+
+The caller must use an explicitly pinned peer and the same configured validator
+epoch. Imported records are verified before Registry application, exact repeats are
+idempotent, gaps are rejected, and conflicting certified values are quarantined.
+Historical recovery approvals are rechecked cryptographically without reapplying
+their original short freshness window.
+
+This is a prototype anti-entropy mechanism, not a complete trustless bootstrap:
+trusted genesis/checkpoint selection, validator-set epoch transitions, state-root
+proofs, automatic periodic sync, snapshot transfer, and production rollback
+protection remain future work.
