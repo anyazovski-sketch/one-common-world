@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 DOC_DOMAIN = b"OCW-ONE-ID-DOC-V1\n"
 RECOVERY_DOMAIN = b"OCW-ONE-ID-RECOVERY-V1\n"
+TRANSITION_DOMAIN = b"OCW-ONE-ID-TRANSITION-V1\n"
 
 
 class OneIDError(ValueError):
