@@ -260,16 +260,12 @@ ruleset hash, total entry count, and Merkle root. The persistent local vote lock
 prevents one validator from signing conflicting census roots for the same
 epoch/height/ruleset. Inclusion proofs are independently verifiable.
 
-**Integration status:** this is the census engine and certificate format; it is
-not yet wired into GovernanceStore ballot admission or P2P census synchronization.
-The legacy `start_voting(..., electorate_snapshot)` API remains available and
-must not be treated as globally complete. The next integration step must make
-governance proposals reference a certified census and reject ballots without
-its membership proof. See
+**Integration status:** Census is wired into GovernanceStore ballot admission, signed ballot proofs, decision verification and P2P governance bundle synchronization. The ruleset binding is enforced when the production Rules Engine is configured.
+The caller-supplied electorate path is disabled by default; it is retained only for explicit migration/test compatibility. Production deployments must also configure the Constitutional Rules Engine as described below. See
 `../protocol/one-id/OCW-0.1-CONSTITUTIONAL-IDENTITY-CENSUS.md`.
 
 
-## Governance voting with mandatory Constitutional Identity Census
+## Governance voting with mandatory Constitutional Identity Census and Rules Engine
 
 Production voting is census-gated by default. Configure every GovernanceStore with
 a local `ConstitutionalIdentityCensus` instance backed by that node's verified
@@ -314,3 +310,79 @@ The old caller-supplied `start_voting(proposal_id, electorate_snapshot)` path
 is disabled by default. It is available only when an application explicitly
 sets `allow_legacy_electorate=True`; this is for compatibility tests and
 migration only, and MUST NOT be enabled on production governance nodes.
+
+
+## Constitutional Rules Engine (CRE) — integrated production configuration
+
+The reference engine lives in `src/ocw_node/constitutional_rules.py`. It stores an
+append-only, hash-linked sequence of deterministic rulesets. Each validator must
+be initialized with the same trusted revision-1 genesis ruleset. The current
+`default_ruleset()` is a provisional engineering baseline, not a claim that the
+Constitution has already ratified those values.
+
+Production wiring MUST use one shared Rules Engine instance for Census,
+Governance and P2P/BFT:
+
+```python
+from ocw_node.constitutional_rules import ConstitutionalRulesEngine, default_ruleset
+from ocw_node.constitutional_census import ConstitutionalIdentityCensus
+from ocw_node.governance import GovernanceStore
+from ocw_node.decision_ledger import ConstitutionalDecisionLedger
+
+verification = {}
+rules = ConstitutionalRulesEngine(
+    "constitutional-rules.sqlite3",
+    default_ruleset(),
+    lambda bundle: verification["ledger"].verify_command({
+        "operation": "governance.decision",
+        "proposal_bundle": bundle,
+    }),
+)
+census = ConstitutionalIdentityCensus(
+    "census.sqlite3", checkpoint_manager, rules_engine=rules
+)
+active = rules.active()["rules"]["governance"]
+governance = GovernanceStore(
+    "governance.sqlite3", registry,
+    quorum_numerator=active["quorum"]["numerator"],
+    quorum_denominator=active["quorum"]["denominator"],
+    approval_numerator=active["approval"]["numerator"],
+    approval_denominator=active["approval"]["denominator"],
+    census_manager=census, rules_engine=rules,
+)
+ledger = ConstitutionalDecisionLedger("decision-ledger.sqlite3", governance)
+verification["ledger"] = ledger
+```
+
+Pass the same `rules` instance and `governance` store to the production
+`P2PNode(..., governance_store=governance, rules_engine=rules)`. BFT governance
+nodes reject startup without the Rules Engine unless the explicit
+`allow_legacy_rules=True` migration/test escape hatch is enabled. Governance
+with a Census manager also requires the Rules Engine by default.
+
+When a validator builds a Census vote, it obtains the ruleset hash from the
+Rules Engine at the certified checkpoint height. A caller-supplied hash that
+differs from that historical active hash is rejected. The Census certificate
+is bound to the ruleset hash, and Governance rejects a stale census for starting
+a new vote. Tally verification loads the exact ruleset pinned by the census;
+constitutional amendments use the amendment supermajority and configured
+voting duration. Every node validates a ruleset activation command before BFT
+PREPARE. Activation is applied only through finalized BFT commands, and
+certificate synchronization/restart recovery replays the ruleset history.
+
+The legacy `allow_legacy_rules=True` and `allow_legacy_electorate=True` flags
+are for tests/migration only and MUST NOT be enabled on production nodes.
+
+A ruleset change requires an accepted `constitution_amendment` proposal with
+an allow-listed machine-readable `payload.rules_patch`. Build the activation
+command with `rules.activation_command(accepted_bundle)`, then submit that
+command to the BFT leader. The engine rejects unknown rule paths, unratified
+bundles, stale parent hashes, skipped revisions and conflicting activations.
+
+**Remaining limitations:** the genesis ruleset is still an operator-pinned
+provisional trust anchor; executable rule paths are a closed OCW 0.1 allow-list;
+the application still needs an agreed constitutional genesis ratification.
+Census roster transfer is not privacy-preserving, storage is split across
+SQLite databases, and checkpoint bootstrap must include the same ruleset
+activation history. Independent multi-node adversarial testing and security
+review are required before production.
