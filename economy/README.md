@@ -28,6 +28,7 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 - [ONE Autonomous Allocation Algorithm](ONE-AUTONOMOUS-ALLOCATION-ALGORITHM.md)
 - [ONE Treasury Ledger Specification](ONE-TREASURY-LEDGER-SPEC.md)
 - [ONE Treasury Snapshot & Disaster Recovery Protocol](ONE-TREASURY-SNAPSHOT-DISASTER-RECOVERY.md)
+- [ONE Reward Engine & Reward Reserve Distribution](ONE-REWARD-ENGINE-AND-DISTRIBUTION.md)
 - [ONE Treasury Distributed Replication & Consensus Protocol](ONE-TREASURY-DISTRIBUTED-REPLICATION-CONSENSUS.md)
 - [OCW 0.1 Technical Specification](../docs/OCW-0.1-TECHNICAL-SPECIFICATION.md)
 
@@ -37,9 +38,15 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 - 100 ONE for an accepted initiative, paid to its originally registered author; co-authors are eligible only if registered at submission.
 - The creator reward and its exact trigger must be specified in a separate genesis/reward decision record before implementation.
 
+## Reward Engine reference implementation
+
+The repository now includes `node/src/ocw_node/reward_engine.py` and Ledger support for BFT-finalized, proof-gated rewards paid directly from `REWARD_RESERVE_AVAILABLE`. The reference engine enforces 1 ONE per confirmed vote per ONE ID per referendum and 100 ONE per accepted initiative to its original registered author. Claim IDs and claim-scope fingerprints prevent duplicate payouts and survive snapshots/recovery. Governance and ONE ID proof verification remain required deployment callbacks; this is not a production rewards service.
+
+Registered initiative co-authors are not silently ignored or paid using an invented split: claims with registered co-authors are blocked until a deterministic allocation rule is adopted.
+
 ## Not yet implemented / decisions still required
 
-This directory defines policy and specifications. The repository now includes a Python reference implementation of the Treasury Ledger, durable journal persistence, verified snapshot creation and snapshot-based recovery, plus a reference ONE wallet transfer engine with atomic fee routing and a proof-gated autonomous allocation gateway. These components are not a production wallet service, production identity registry, live settlement/deposit bridge, or complete reward engine.
+This directory defines policy and specifications. The repository now includes a Python reference implementation of the Treasury Ledger, durable journal persistence, verified snapshot creation and snapshot-based recovery, plus a reference ONE wallet transfer engine with atomic fee routing and a proof-gated autonomous allocation gateway. These components are not a production wallet service, production identity registry, live settlement/deposit bridge, or production reward service with live governance/identity proof providers.
 
 Before production activation, the project must approve genesis allocation and custody, creator reward trigger, reward payout ledger, wallet key custody/recovery, a wallet funding/deposit settlement mechanism, validator-wide identity/signature verifier configuration, treasury operational parameters, and end-to-end multi-node transaction settlement. The accepted operating direction is a fully algorithmic Autonomous Treasury: routine allocations and payments are executed by deterministic, public protocol rules without manual user votes or discretionary treasury officers. The allocation formula and eligibility/scoring architecture are specified in ONE Autonomous Allocation Algorithm. Treasury accounting, reservations, immutable journal entries, reconciliation, and payment posting are specified in ONE Treasury Ledger Specification; the event/data contracts are documented in ONE Treasury Ledger Data Model and machine-readable JSON Schema. Its numerical weights, threshold, caps, allocation epoch, reserve target, evidence standards, custody thresholds, emergency controls, and other activation parameters still require adoption. The Autonomous Treasury Protocol and allocation gateway define the autonomous policy boundary; the gateway verifies externally produced OAAA authorization proofs but does not calculate unapproved scoring weights or allocation thresholds. No production Treasury has been deployed.
 
