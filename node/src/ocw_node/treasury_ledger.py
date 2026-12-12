@@ -20,7 +20,7 @@ ACCOUNTS = {
     "TREASURY_DISBURSEMENT_CLEARING":"DEBIT", "TREASURY_REFUND_CLEARING":"DEBIT",
     "TREASURY_FEE_CLEARING":"DEBIT", "TREASURY_OPENING_EQUITY":"CREDIT",
     "TREASURY_FEE_INCOME":"CREDIT", "TREASURY_SETTLEMENT_OUTFLOW":"DEBIT",
-    "REWARD_RESERVE_AVAILABLE":"DEBIT",
+    "REWARD_RESERVE_AVAILABLE":"DEBIT", "NETWORK_SETTLEMENT_CLEARING":"CREDIT",
     "TREASURY_RECOVERY_INCOME":"CREDIT", "TREASURY_CORRECTION_EQUITY":"CREDIT",
 }
 ASSETS = {"TREASURY_AVAILABLE","TREASURY_RESERVED","TREASURY_DISBURSEMENT_CLEARING",
@@ -85,9 +85,10 @@ def _synchronized(method):
 
 class TreasuryLedger:
     """Append-only double-entry ledger with atomic reservations and replay guards."""
-    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None, snapshot_path: str | Path | None = None, snapshot_verifier=None, wallet_transfer_validator=None):
+    def __init__(self, ledger_id: str = "ocw:treasury:one", storage_path: str | Path | None = None, snapshot_path: str | Path | None = None, snapshot_verifier=None, wallet_transfer_validator=None, wallet_deposit_validator=None):
         self.ledger_id = ledger_id
         self.wallet_transfer_validator = wallet_transfer_validator
+        self.wallet_deposit_validator = wallet_deposit_validator
         self._lock = threading.RLock()
         self._balances = {k: 0 for k in ACCOUNTS}
         self._journal: list[JournalEntry] = []
@@ -432,6 +433,31 @@ class TreasuryLedger:
             self._payments[payment_id] = expected
 
     @_synchronized
+    def _settle_wallet_deposit(self, payload, event_id, idempotency_key):
+        required = {"deposit_id", "wallet_id", "one_id", "amount_atomic",
+                    "settlement_reference", "proof_digest"}
+        if not isinstance(payload, dict) or set(payload) != required:
+            raise LedgerError("WALLET_DEPOSIT_SCHEMA_INVALID")
+        if not all(isinstance(payload[k], str) and payload[k] for k in required):
+            raise LedgerError("WALLET_DEPOSIT_SCHEMA_INVALID")
+        parse_atomic(payload["amount_atomic"], True)
+        if event_id != "wallet-deposit:" + payload["deposit_id"] or idempotency_key != payload["deposit_id"]:
+            raise LedgerError("WALLET_DEPOSIT_EVENT_BINDING_INVALID")
+        if self.wallet_deposit_validator is None:
+            raise LedgerError("WALLET_DEPOSIT_VERIFIER_REQUIRED")
+        try:
+            accepted = self.wallet_deposit_validator(dict(payload))
+        except Exception as exc:
+            raise LedgerError("WALLET_DEPOSIT_PROOF_INVALID") from exc
+        if accepted is not True:
+            raise LedgerError("WALLET_DEPOSIT_PROOF_INVALID")
+        return self._commit(event_id, "economy.wallet.deposit.settled.v1", "wallet-deposit",
+                            idempotency_key, payload, [
+            Posting(wallet_account_id(payload["wallet_id"]), "DEBIT", payload["amount_atomic"]),
+            Posting("NETWORK_SETTLEMENT_CLEARING", "CREDIT", payload["amount_atomic"]),
+        ])
+
+    @_synchronized
     def _settle_wallet_transfer(self, payload, event_id, idempotency_key):
         required = {"transaction_id", "sender_wallet", "recipient_wallet",
                     "sender_one_id", "recipient_one_id", "amount_atomic",
@@ -619,7 +645,7 @@ class TreasuryLedger:
     @_synchronized
     def validate_consensus_command(self, epoch, height, value, digest):
         event = self._consensus_event(epoch, height, value, digest)
-        shadow = TreasuryLedger(self.ledger_id, wallet_transfer_validator=self.wallet_transfer_validator)
+        shadow = TreasuryLedger(self.ledger_id, wallet_transfer_validator=self.wallet_transfer_validator, wallet_deposit_validator=self.wallet_deposit_validator)
         shadow._balances = dict(self._balances)
         shadow._journal = list(self._journal)
         shadow._idempotency = dict(self._idempotency)
@@ -693,6 +719,8 @@ class TreasuryLedger:
             return self.settle_payment(**p,event_id=eid,idempotency_key=key)
         if kind == "economy.wallet.transfer.settled.v1":
             return self._settle_wallet_transfer(p, eid, key)
+        if kind == "economy.wallet.deposit.settled.v1":
+            return self._settle_wallet_deposit(p, eid, key)
         raise LedgerError("SCHEMA_VERSION_UNSUPPORTED")
 
     def verify_hash_chain(self):
