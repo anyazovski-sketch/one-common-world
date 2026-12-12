@@ -106,6 +106,7 @@ class UnifiedNodeBootstrap:
             checkpoint_epoch=checkpoint_epoch, checkpoint_height=checkpoint_height,
         )
         self._governance_bundles: list[dict[str, Any]] = []
+        self._governance_state_hash: str | None = None
 
     def _stage(self, stage: str) -> None:
         self.node.bootstrap_stage = stage
@@ -185,6 +186,7 @@ class UnifiedNodeBootstrap:
             offset += len(page)
             if not page:
                 break
+        self._governance_state_hash = state_hash
         return bundles
 
     async def _sync_post_checkpoint_certificates(self) -> int:
@@ -346,6 +348,9 @@ class UnifiedNodeBootstrap:
             self._stage("governance")
             for bundle in self._governance_bundles:
                 node.governance_store.import_proposal_bundle(bundle)
+            if (self._governance_state_hash is None
+                    or node.governance_store.state_hash() != self._governance_state_hash):
+                raise BootstrapError("imported Governance state does not match the peer's committed state hash")
             self.report.governance_proposals = len(self._governance_bundles)
             # Every transition must have a ratified Governance authorization under
             # the now-complete historical Rules Engine and Census.
