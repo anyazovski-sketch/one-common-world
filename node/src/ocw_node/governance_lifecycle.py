@@ -5,6 +5,8 @@ import asyncio
 import time
 from typing import Any, Mapping
 
+from .bft import value_digest
+
 
 class GovernanceLifecycleError(ValueError):
     """Invalid or unavailable governance lifecycle configuration."""
@@ -65,6 +67,130 @@ class GovernanceLifecycleScheduler:
         rules = self.node.rules_engine.get_by_hash(rules_hash)["rules"]["governance"]
         return self._positive_duration(rules.get("vote_duration_seconds"), "vote_duration_seconds")
 
+    def _transition_command(self, bundle: Mapping[str, Any], current: int) -> dict[str, Any] | None:
+        proposal = bundle["proposal"]
+        proposal_id = proposal["proposal_id"]
+        state = bundle["state"]
+        if state == "discussion":
+            policy = dict(self._policy(proposal))
+            scheduled_at = proposal["created_at"] + policy["discussion_duration_seconds"]
+            if current < scheduled_at:
+                return None
+            return {
+                "operation": "governance.lifecycle.transition",
+                "transition": "discussion_to_voting",
+                "proposal_id": proposal_id,
+                "proposal_hash": value_digest(dict(proposal)),
+                "scheduled_at": scheduled_at,
+                "policy": policy,
+            }
+        if state == "voting":
+            duration = self._voting_duration(proposal_id)
+            with self.governance_store._connect() as db:
+                row = db.execute(
+                    "SELECT voting_started_at FROM governance_proposals WHERE proposal_id=?",
+                    (proposal_id,)).fetchone()
+            if row is None or row["voting_started_at"] is None:
+                raise GovernanceLifecycleError("voting start timestamp is missing")
+            deadline = row["voting_started_at"] + duration
+            if current < deadline:
+                return None
+            return {
+                "operation": "governance.lifecycle.transition",
+                "transition": "voting_to_closed",
+                "proposal_id": proposal_id,
+                "proposal_hash": value_digest(dict(proposal)),
+                "scheduled_at": deadline,
+                "ballots_hash": value_digest(bundle["ballots"]),
+            }
+        return None
+
+    def validate_command(self, command: Mapping[str, Any]) -> bool:
+        if self.node is None or not isinstance(command, Mapping):
+            raise GovernanceLifecycleError("lifecycle scheduler is not bound or command is malformed")
+        common = {"operation", "transition", "proposal_id", "proposal_hash", "scheduled_at"}
+        transition = command.get("transition")
+        required = common | ({"policy"} if transition == "discussion_to_voting"
+                             else {"ballots_hash"} if transition == "voting_to_closed" else set())
+        if set(command) != required or command.get("operation") != "governance.lifecycle.transition":
+            raise GovernanceLifecycleError("malformed lifecycle transition command")
+        proposal_id = command.get("proposal_id")
+        if not isinstance(proposal_id, str) or not proposal_id:
+            raise GovernanceLifecycleError("invalid proposal id in lifecycle command")
+        scheduled_at = command.get("scheduled_at")
+        if isinstance(scheduled_at, bool) or not isinstance(scheduled_at, int) or scheduled_at < 0:
+            raise GovernanceLifecycleError("invalid scheduled lifecycle timestamp")
+        bundle = self.governance_store.get_proposal(proposal_id)
+        if bundle is None:
+            raise GovernanceLifecycleError("lifecycle command references an unknown proposal")
+        if value_digest(bundle["proposal"]) != command["proposal_hash"]:
+            raise GovernanceLifecycleError("lifecycle command proposal hash mismatch")
+        if transition == "discussion_to_voting":
+            if bundle["state"] != "discussion":
+                if bundle["state"] == "voting":
+                    with self.governance_store._connect() as db:
+                        row = db.execute("SELECT voting_started_at FROM governance_proposals WHERE proposal_id=?",
+                                         (proposal_id,)).fetchone()
+                    if row and row["voting_started_at"] == scheduled_at:
+                        return True
+                raise GovernanceLifecycleError("proposal is not in the expected discussion state")
+            policy = command["policy"]
+            if not isinstance(policy, Mapping):
+                raise GovernanceLifecycleError("lifecycle policy must be an object")
+            discussion_duration = self._positive_duration(
+                policy.get("discussion_duration_seconds"), "discussion_duration_seconds")
+            if scheduled_at != bundle["proposal"]["created_at"] + discussion_duration:
+                raise GovernanceLifecycleError("discussion transition deadline is not deterministic")
+            if self.policy_verifier(dict(bundle["proposal"]), dict(policy)) is not True:
+                raise GovernanceLifecycleError("discussion policy proof is not approved/valid")
+            if self.governance_store.census_manager is not None:
+                self.governance_store.census_manager.verify_certificate(
+                    policy.get("census_certificate"), policy.get("checkpoint_certificate"))
+            elif not self.governance_store.allow_legacy_electorate:
+                raise GovernanceLifecycleError("certified Census is required for governance transition")
+            return True
+        if transition == "voting_to_closed":
+            if bundle["state"] in {"accepted", "rejected"}:
+                decision = bundle.get("decision", {})
+                if decision.get("closed_at") == scheduled_at:
+                    return True
+                raise GovernanceLifecycleError("proposal already closed at a different timestamp")
+            if bundle["state"] != "voting":
+                raise GovernanceLifecycleError("proposal is not in the expected voting state")
+            duration = self._voting_duration(proposal_id)
+            with self.governance_store._connect() as db:
+                row = db.execute("SELECT voting_started_at FROM governance_proposals WHERE proposal_id=?",
+                                 (proposal_id,)).fetchone()
+            if row is None or row["voting_started_at"] is None:
+                raise GovernanceLifecycleError("voting start timestamp is missing")
+            if scheduled_at != row["voting_started_at"] + duration:
+                raise GovernanceLifecycleError("voting transition deadline is not deterministic")
+            if value_digest(bundle["ballots"]) != command["ballots_hash"]:
+                raise GovernanceLifecycleError("validator ballot sets differ from lifecycle command")
+            return True
+        raise GovernanceLifecycleError("unsupported governance lifecycle transition")
+
+    def apply_command(self, epoch: int, height: int, command: Mapping[str, Any], digest: str) -> bool:
+        if value_digest(dict(command)) != digest:
+            raise GovernanceLifecycleError("lifecycle command digest mismatch")
+        self.validate_command(command)
+        proposal_id = command["proposal_id"]
+        bundle = self.governance_store.get_proposal(proposal_id)
+        if command["transition"] == "discussion_to_voting":
+            if bundle["state"] == "voting":
+                return False
+            policy = command["policy"]
+            self.governance_store.start_voting(
+                proposal_id, now=command["scheduled_at"],
+                census_certificate=policy.get("census_certificate"),
+                checkpoint_certificate=policy.get("checkpoint_certificate"),
+                electorate_snapshot=policy.get("electorate_snapshot"))
+            return True
+        if bundle["state"] in {"accepted", "rejected"}:
+            return False
+        self.governance_store.close_voting(proposal_id, now=command["scheduled_at"])
+        return True
+
     async def run_once(self, now: int | None = None) -> int:
         if self.node is None:
             raise GovernanceLifecycleError("scheduler is not bound to a P2P node")
@@ -72,6 +198,8 @@ class GovernanceLifecycleScheduler:
         if (not getattr(engine, "is_validator", True) or self.node.validator_retired
                 or not self.node.bootstrap_ready):
             return 0
+        if self.node.certificate_store is None:
+            raise GovernanceLifecycleError("BFT commit certificate archive is required")
         current = int(time.time()) if now is None else now
         if isinstance(current, bool) or not isinstance(current, int) or current < 0:
             raise GovernanceLifecycleError("scheduler time must be a non-negative integer")
@@ -85,39 +213,16 @@ class GovernanceLifecycleScheduler:
             for bundle in page:
                 if not bundle:
                     continue
-                proposal = bundle["proposal"]
-                proposal_id = proposal["proposal_id"]
-                state = bundle["state"]
+                proposal_id = bundle["proposal"]["proposal_id"]
                 try:
-                    if state == "discussion":
-                        policy = self._policy(proposal)
-                        start_at = proposal["created_at"] + policy["discussion_duration_seconds"]
-                        if current < start_at:
-                            continue
-                        kwargs = {
-                            "now": start_at,
-                            "census_certificate": policy.get("census_certificate"),
-                            "checkpoint_certificate": policy.get("checkpoint_certificate"),
-                        }
-                        if "electorate_snapshot" in policy:
-                            kwargs["electorate_snapshot"] = policy["electorate_snapshot"]
-                        self.governance_store.start_voting(proposal_id, **kwargs)
-                        changed += 1
-                        state = "voting"
-                    if state == "voting":
-                        duration = self._voting_duration(proposal_id)
-                        with self.governance_store._connect() as db:
-                            row = db.execute(
-                                "SELECT voting_started_at FROM governance_proposals WHERE proposal_id=?",
-                                (proposal_id,)).fetchone()
-                        if row is None or row["voting_started_at"] is None:
-                            raise GovernanceLifecycleError("voting start timestamp is missing")
-                        deadline = row["voting_started_at"] + duration
-                        if current < deadline:
-                            continue
-                        self.governance_store.close_voting(proposal_id, now=deadline)
-                        changed += 1
-                    self.last_errors.pop(proposal_id, None)
+                    command = self._transition_command(bundle, current)
+                    if command is None:
+                        self.last_errors.pop(proposal_id, None)
+                        continue
+                    height = self.node.certificate_store.next_missing_height()
+                    await self.node.submit_governance_lifecycle_transition(command, height)
+                    changed += 1
+                    return changed
                 except Exception as exc:
                     self.last_errors[proposal_id] = str(exc)[:500]
             if len(page) < 100:
