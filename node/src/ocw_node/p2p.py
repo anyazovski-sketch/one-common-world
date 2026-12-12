@@ -38,7 +38,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get"}
 
 
 class P2PError(ValueError):
@@ -176,6 +176,7 @@ class P2PNode:
         self.treasury_replica_attestation_provider = treasury_replica_attestation_provider
         self.treasury_integrity_monitor = None
         self._treasury_integrity_task = None
+        self._treasury_recovery_lock = asyncio.Lock()
         if treasury_replica_attestation_provider is not None and treasury_ledger is not None:
             try:
                 self.treasury_integrity_monitor = TreasuryIntegrityMonitor(
@@ -558,6 +559,26 @@ class P2PNode:
             if not isinstance(result, Mapping):
                 raise P2PError("state attestation provider returned a non-object")
             return {"attestation": dict(result)}
+        if message_type == "treasury.recovery.history.get":
+            self._require_bootstrap_ready()
+            if self.certificate_store is None or self.consensus_engine is None:
+                raise P2PError("BFT certificate archive is not configured")
+            epoch, start, limit = payload.get("epoch"), payload.get("start_height"), payload.get("limit", 100)
+            if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0
+                    or isinstance(start, bool) or not isinstance(start, int) or start < 0
+                    or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100):
+                raise P2PError("invalid Treasury recovery history range")
+            try:
+                members = (self.consensus_engine.members if self.epoch_store is None
+                           and epoch == self.consensus_engine.members.epoch
+                           else self._verified_validator_set_for_epoch(epoch))
+                tip = self.certificate_store.epoch_tip_height(epoch)
+                certificates = self.certificate_store.export_epoch_range(
+                    epoch, start, limit, members)
+            except Exception as exc:
+                raise P2PError("historical BFT certificate export rejected: " + str(exc)) from exc
+            return {"epoch": epoch, "start_height": start, "tip_height": tip,
+                    "certificates": certificates}
         if message_type == "treasury.replica.attestation.get":
             self._require_bootstrap_ready()
             if self.treasury_ledger is None or self.consensus_engine is None:
@@ -1480,6 +1501,164 @@ class P2PNode:
         if not isinstance(package, Mapping):
             raise P2PError("peer returned no checkpoint package")
         return self.import_checkpoint_package(package)
+
+    async def recover_treasury_from_network(
+        self, *, rollback_anchor_verifier, recovery_id: str,
+        min_sources: int = 2, limit: int = 100,
+    ) -> dict[str, Any]:
+        """Recover the Treasury journal from matching, independently sourced BFT histories.
+
+        Peer copies are transport sources only. Each certificate is verified
+        locally against the trusted historical ValidatorSet; a minimum number
+        of distinct pinned peers must report the same complete (epoch,height,
+        value_hash) sequence. The external monotonic anchor remains mandatory.
+        """
+        if self.treasury_ledger is None or self.certificate_store is None:
+            raise P2PError("Treasury Ledger and BFT certificate archive are required")
+        if self.treasury_integrity_monitor is None:
+            raise P2PError("continuous Treasury integrity monitor is required for safe recovery")
+        if getattr(self.treasury_ledger, "_store", None) is None:
+            raise P2PError("durable Treasury journal storage is required")
+        if not callable(rollback_anchor_verifier):
+            raise P2PError("external rollback-anchor verifier is required")
+        if (isinstance(min_sources, bool) or not isinstance(min_sources, int)
+                or min_sources < 2 or isinstance(limit, bool)
+                or not isinstance(limit, int) or not 1 <= limit <= 100):
+            raise P2PError("recovery requires at least two sources and a page limit from 1 to 100")
+        if self.consensus_engine is None:
+            raise P2PError("BFT consensus engine is required")
+        if self.treasury_integrity_monitor.healthy:
+            raise P2PError("Treasury recovery is only permitted while the Ledger is quarantined")
+        async with self._treasury_recovery_lock:
+            self.treasury_integrity_monitor.invalidate("TREASURY_NETWORK_RECOVERY_IN_PROGRESS")
+            genesis_epoch = (self.epoch_store.genesis_set.epoch
+                             if self.epoch_store is not None
+                             else self.consensus_engine.members.epoch)
+            active_epoch = self.consensus_engine.members.epoch
+            if active_epoch < genesis_epoch:
+                raise P2PError("active validator epoch precedes trusted genesis epoch")
+            epochs = list(range(genesis_epoch, active_epoch + 1))
+            peer_sources = []
+            for validator_id, address in self.consensus_peers.items():
+                if not isinstance(address, (tuple, list)) or len(address) != 2:
+                    continue
+                public_key = (self.consensus_engine.members.validators.get(validator_id)
+                              if self.consensus_engine.members.epoch == active_epoch else None)
+                if public_key is None and self.epoch_store is not None:
+                    try:
+                        public_key = self._verified_validator_set_for_epoch(active_epoch).validators.get(validator_id)
+                    except Exception:
+                        public_key = None
+                if public_key is None:
+                    continue
+                peer_id = node_id_for_key(public_key)
+                if peer_id == self.node_id or peer_id not in self.trusted_peers:
+                    continue
+                if raw_public_key_bytes(self.trusted_peers[peer_id]) != raw_public_key_bytes(public_key):
+                    continue
+                peer_sources.append((peer_id, address[0], address[1]))
+            if len({item[0] for item in peer_sources}) < min_sources:
+                raise P2PError("insufficient distinct pinned peers for Treasury recovery")
+
+            candidates = []
+            source_errors = {}
+            for peer_id, host, port in peer_sources:
+                history = []
+                try:
+                    for epoch in epochs:
+                        members = (self.consensus_engine.members if self.epoch_store is None
+                                   and epoch == active_epoch
+                                   else self._verified_validator_set_for_epoch(epoch))
+                        start = 0
+                        tip_height = None
+                        while True:
+                            response = await self.request(
+                                peer_id, host, port, "treasury.recovery.history.get",
+                                {"epoch": epoch, "start_height": start, "limit": limit},
+                                timeout=20,
+                            )
+                            if (not isinstance(response, Mapping)
+                                    or response.get("epoch") != epoch
+                                    or response.get("start_height") != start
+                                    or isinstance(response.get("tip_height"), bool)
+                                    or not isinstance(response.get("tip_height"), int)
+                                    or response.get("tip_height") < -1):
+                                raise P2PError("peer returned malformed recovery history metadata")
+                            if tip_height is None:
+                                tip_height = response["tip_height"]
+                            elif tip_height != response["tip_height"]:
+                                raise P2PError("peer changed its advertised epoch tip during recovery")
+                            batch = response.get("certificates")
+                            if not isinstance(batch, list) or len(batch) > limit:
+                                raise P2PError("peer returned an invalid certificate page")
+                            if not batch:
+                                if start <= tip_height:
+                                    raise P2PError("peer history is incomplete before its advertised tip")
+                                break
+                            expected = start
+                            for certificate in batch:
+                                if (not isinstance(certificate, Mapping)
+                                        or certificate.get("epoch") != epoch
+                                        or certificate.get("height") != expected):
+                                    raise P2PError("peer history contains a gap or reordered certificate")
+                                verify_commit_certificate_for_members(certificate, members)
+                                history.append(dict(certificate))
+                                expected += 1
+                            start = expected
+                            if start > tip_height:
+                                break
+                            if len(batch) < limit:
+                                raise P2PError("peer stopped before its advertised epoch tip")
+                    coordinates = [(item["epoch"], item["height"], item["value_hash"])
+                                   for item in history]
+                    if not coordinates:
+                        raise P2PError("peer supplied no certified BFT history")
+                    candidates.append((peer_id, coordinates, history))
+                except Exception as exc:
+                    source_errors[peer_id] = type(exc).__name__ + ": " + str(exc)[:200]
+
+            groups = {}
+            for peer_id, coordinates, history in candidates:
+                key = tuple(coordinates)
+                groups.setdefault(key, []).append((peer_id, history))
+            matching = max(groups.values(), key=len, default=[])
+            if len(matching) < min_sources:
+                raise P2PError(
+                    "no complete matching certified history from enough independent peers; "
+                    + str({"valid_sources": len(candidates), "errors": source_errors})
+                )
+            certificates = matching[0][1]
+            from .treasury_recovery import recover_treasury_journal, TreasuryRecoveryError
+            from .treasury_ledger import TreasuryLedger
+            journal_path = self.treasury_ledger._store.path
+            ledger_id = self.treasury_ledger.ledger_id
+            try:
+                result = recover_treasury_journal(
+                    journal_path, ledger_id=ledger_id, certificates=certificates,
+                    validator_sets={
+                        epoch: (self.consensus_engine.members if self.epoch_store is None
+                                and epoch == active_epoch
+                                else self._verified_validator_set_for_epoch(epoch))
+                        for epoch in epochs
+                    },
+                    rollback_anchor_verifier=rollback_anchor_verifier,
+                    recovery_id=recovery_id,
+                )
+                rebuilt = TreasuryLedger(ledger_id=ledger_id, storage_path=journal_path)
+                self.treasury_ledger = rebuilt
+                self.treasury_integrity_monitor.ledger = rebuilt
+                report = await self.treasury_integrity_monitor.run_once()
+                result["post_recovery_audit"] = report
+                result["matching_sources"] = sorted(item[0] for item in matching)
+                result["rejected_sources"] = source_errors
+                result["quarantine_cleared"] = self.treasury_integrity_monitor.healthy
+                return result
+            except Exception as exc:
+                self.treasury_integrity_monitor.invalidate(
+                    "TREASURY_NETWORK_RECOVERY_FAILED: " + str(exc))
+                if isinstance(exc, TreasuryRecoveryError):
+                    raise P2PError("certified Treasury recovery failed: " + str(exc)) from exc
+                raise P2PError("Treasury recovery or post-recovery audit failed: " + str(exc)) from exc
 
     async def synchronize_from_peer(self, peer_id: str, host: str, port: int,
                                      start_height: int | None = None, limit: int = 100) -> int:
