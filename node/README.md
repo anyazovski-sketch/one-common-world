@@ -386,3 +386,44 @@ Census roster transfer is not privacy-preserving, storage is split across
 SQLite databases, and checkpoint bootstrap must include the same ruleset
 activation history. Independent multi-node adversarial testing and security
 review are required before production.
+
+
+### Ruleset History Bootstrap & Verification
+
+A joining node must not accept a peer's current ruleset as a trust anchor. Its
+operator first pins the same revision-1 constitutional genesis ruleset and
+synchronizes the validator epoch chain, including old-set BFT commit anchors and
+the required constitutional validator-set authorizations. It must also restore
+the ONE ID checkpoint/registry and the governance/Census evidence needed to
+verify historical amendment bundles.
+
+Then call:
+
+```python
+imported = await node.synchronize_ruleset_history_from_peer(
+    trusted_peer_id, peer_host, peer_port
+)
+```
+
+The peer serves bounded pages through `ruleset.history.get`. Each activation
+entry includes the original BFT commit certificate, not merely a ruleset hash.
+The receiving node checks:
+- exact local genesis hash and contiguous revision numbers;
+- strictly increasing activation epoch/height and previous-ruleset hash;
+- historical validator set for the certificate epoch, including the old-set
+  BFT anchor for every validator-set transition;
+- the PREPARE and COMMIT quorum signatures over the exact activation command;
+- the accepted constitutional amendment bundle under the preceding ruleset;
+- deterministic reconstruction of the new ruleset and its hash.
+
+Pages are imported in order and repeated synchronization is idempotent. Unknown
+validator epochs, missing certificates, missing governance authorizations,
+unavailable amendment/Census evidence, wrong genesis, gaps, reordered revisions,
+and conflicting local history fail closed. The node must not enable governance
+voting or validator duties until synchronization completes successfully.
+
+The history endpoint is limited to 25 activations per page and one signed P2P
+frame per response. This avoids oversized transfers; the client loops through
+pages. The implementation still relies on the operator-pinned genesis validator
+set and genesis ruleset, and it does not provide a succinct cryptographic proof
+of the entire history. Every historical BFT certificate is verified directly.
