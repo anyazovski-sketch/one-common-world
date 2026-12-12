@@ -229,7 +229,8 @@ class SQLiteRegistry:
 
     def apply_consensus_command(self, epoch: int, height: int,
                                 command: Mapping[str, Any], value_hash: str,
-                                now: datetime | None = None) -> bool:
+                                now: datetime | None = None,
+                                historical_replay: bool = False) -> bool:
         """Atomically apply one finalized BFT command; exact replays are idempotent.
 
         Returns True when applied now and False when the same epoch/height/hash
@@ -301,10 +302,13 @@ class SQLiteRegistry:
                 if transition.get("type") == "threshold_recovery":
                     issued = _parse_utc(transition.get("issued_at"))
                     current_time = now or datetime.now(timezone.utc)
-                    if issued.timestamp() > current_time.timestamp() + MAX_CLOCK_SKEW_SECONDS:
-                        raise DistributedOneIDError("recovery approvals are issued in the future")
-                    if current_time.timestamp() > issued.timestamp() + MAX_REQUEST_LIFETIME_SECONDS:
-                        raise DistributedOneIDError("recovery approvals have expired")
+                    # Freshness is enforced when the request is submitted for consensus.
+                    # Historical replay must remain deterministic and cannot expire later.
+                    if not historical_replay:
+                        if issued.timestamp() > current_time.timestamp() + MAX_CLOCK_SKEW_SECONDS:
+                            raise DistributedOneIDError("recovery approvals are issued in the future")
+                        if current_time.timestamp() > issued.timestamp() + MAX_REQUEST_LIFETIME_SECONDS:
+                            raise DistributedOneIDError("recovery approvals have expired")
                     if not isinstance(request_id, str) or not 22 <= len(request_id) <= 128 or not request_id.isascii() or not all(ch.isalnum() or ch in "-_" for ch in request_id):
                         raise DistributedOneIDError("invalid recovery request_id")
                     if transition.get("nonce") != request_id:
