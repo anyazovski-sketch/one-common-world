@@ -156,7 +156,8 @@ class P2PNode:
                  guardian=None, server_ssl_context=None, client_ssl_context=None,
                  consensus_engine=None, consensus_peers: Mapping[str, tuple[str, int]] | None = None,
                  epoch_store=None, governance_store: GovernanceStore | None = None,
-                 rules_engine=None, allow_legacy_rules: bool = False):
+                 rules_engine=None, allow_legacy_rules: bool = False,
+                 require_bootstrap: bool = False):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -202,9 +203,11 @@ class P2PNode:
                     self.rules_engine.verify_command(value)
             self.consensus_engine.value_validator = validate_application_value
         self.validator_retired = False
-        self.bootstrap_required = False
-        self.bootstrap_ready = True
-        self.bootstrap_stage = "not_required"
+        if not isinstance(require_bootstrap, bool):
+            raise P2PError("require_bootstrap must be boolean")
+        self.bootstrap_required = require_bootstrap
+        self.bootstrap_ready = not require_bootstrap
+        self.bootstrap_stage = "quarantined" if require_bootstrap else "not_required"
         self._bootstrap_in_progress = False
         self.certificate_db = str(state_db) + ".certificates.sqlite3"
         self.checkpoint_db = str(state_db) + ".checkpoints.sqlite3"
