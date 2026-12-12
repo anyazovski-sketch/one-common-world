@@ -29,6 +29,7 @@ from .governance import GovernanceStore, GovernanceError
 from .decision_ledger import ConstitutionalDecisionLedger, DecisionLedgerError
 from .bft import value_digest
 from .constitutional_rules import ACTIVATION_OPERATION, RulesEngineError
+from .validator_attestation import ValidatorStateAttestationService, ValidatorAttestationError
 
 PROTOCOL = "ocw-p2p"
 PROTOCOL_VERSION = "0.1.0"
@@ -267,6 +268,28 @@ class P2PNode:
             self.checkpoint_manager.admission_gate = self._require_bootstrap_ready
         else:
             self.checkpoint_manager = None
+        self.state_attestation_service = None
+        self._attestation_task = None
+        if (state_attestation_provider is None and self.consensus_engine is not None
+                and getattr(self.consensus_engine, "is_validator", True)
+                and self.checkpoint_manager is not None and self.epoch_store is not None
+                and self.governance_store is not None and self.rules_engine is not None
+                and self.governance_store.census_manager is not None):
+            try:
+                self.state_attestation_service = ValidatorStateAttestationService(
+                    str(state_db) + ".validator-attestations.sqlite3",
+                    private_key=self.private_key,
+                    validator_id=self.consensus_engine.validator_id,
+                    checkpoint_manager=self.checkpoint_manager,
+                    registry=self.registry,
+                    rules_engine=self.rules_engine,
+                    epoch_store=self.epoch_store,
+                    census_manager=self.governance_store.census_manager,
+                    governance_store=self.governance_store,
+                )
+                self.state_attestation_provider = self.state_attestation_service.attest
+            except ValidatorAttestationError as exc:
+                raise P2PError("automatic validator attestation setup failed: " + str(exc)) from exc
         self.state_db = str(state_db)
         self.server = None
         self._seen_lock = asyncio.Lock()
@@ -278,9 +301,20 @@ class P2PNode:
     async def start(self, host: str = "127.0.0.1", port: int = 0):
         self.server = await asyncio.start_server(
             self._handle_connection, host, port, ssl=self.server_ssl_context, limit=MAX_FRAME_BYTES + 4)
+        if self.state_attestation_service is not None and self._attestation_task is None:
+            self._attestation_task = asyncio.create_task(
+                self.state_attestation_service.run_forever(
+                    lambda: self.consensus_engine.members.epoch))
         return self.server.sockets[0].getsockname()
 
     async def close(self):
+        if self._attestation_task is not None:
+            self._attestation_task.cancel()
+            try:
+                await self._attestation_task
+            except asyncio.CancelledError:
+                pass
+            self._attestation_task = None
         if self.server is not None:
             self.server.close()
             await self.server.wait_closed()
@@ -371,6 +405,7 @@ class P2PNode:
         if message_type == "ping":
             return {"node_id": self.node_id, "protocol_version": PROTOCOL_VERSION}
         if message_type == "state.attestation.get":
+            self._require_bootstrap_ready()
             if self.state_attestation_provider is None:
                 raise P2PError("multi-source state attestation provider is not configured")
             epoch, height = payload.get("epoch"), payload.get("height")
