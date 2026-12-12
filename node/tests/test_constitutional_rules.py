@@ -116,7 +116,8 @@ def test_certified_ruleset_history_bootstraps_from_trusted_genesis_and_is_idempo
     package = {
         "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
         "genesis_hash": source.history()[0]["ruleset_hash"],
-        "start_revision": 1, "has_more": False,
+        "start_revision": 1, "head_revision": 2, "head_hash": command["ruleset_hash"],
+        "has_more": False,
         "activations": [{"epoch": 0, "height": 17, "commit_certificate": certificate}],
     }
     target = ConstitutionalRulesEngine(tmp_path / "target.sqlite3", default_ruleset(), lambda bundle: True)
@@ -129,14 +130,16 @@ def test_certified_ruleset_history_rejects_wrong_genesis_and_missing_certificate
     target = ConstitutionalRulesEngine(tmp_path / "target.sqlite3", default_ruleset(), lambda bundle: True)
     wrong = {
         "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
-        "genesis_hash": "0" * 64, "start_revision": 1, "has_more": False, "activations": [],
+        "genesis_hash": "0" * 64, "start_revision": 1, "head_revision": 1,
+        "head_hash": "1" * 64, "has_more": False, "activations": [],
     }
     with pytest.raises(RulesEngineError, match="genesis anchor"):
         target.import_certified_history(wrong, lambda cert: True)
     empty = {
         "protocol": "ocw-ruleset-history", "protocol_version": "0.1.0",
         "genesis_hash": target.history()[0]["ruleset_hash"],
-        "start_revision": 1, "has_more": False,
+        "start_revision": 1, "head_revision": 1, "head_hash": target.active_hash,
+        "has_more": False,
         "activations": [{"epoch": 0, "height": 1, "commit_certificate": None}],
     }
     with pytest.raises(RulesEngineError, match="valid historical BFT"):
