@@ -21,6 +21,7 @@ from .one_id import _document_hash, verify_one_id, verify_one_id_transition
 from .commit_sync import CommitCertificateError, CommitCertificateStore
 
 CHECKPOINT_DOMAIN = b"OCW-STATE-CHECKPOINT-V1\n"
+MAX_CHECKPOINT_PACKAGE_BYTES = 900_000
 TABLES = {
     "identities": ("one_id",),
     "transitions": ("one_id", "revision"),
