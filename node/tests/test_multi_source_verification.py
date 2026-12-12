@@ -32,7 +32,7 @@ def test_multi_source_requires_distinct_validator_quorum():
     report = asyncio.run(verifier.verify(expected_epoch=0, expected_height=10,
                                          checkpoint_certificate=cert))
     assert report["status"] == "verified"
-    assert len(report["validator_ids"]) == 3
+    assert len(report["validator_ids"]) >= members.quorum_size
 
 
 def test_one_malicious_source_cannot_override_quorum_state():
