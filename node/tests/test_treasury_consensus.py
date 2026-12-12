@@ -204,6 +204,25 @@ def test_p2p_treasury_submission_finalizes_and_replicates_across_nodes(tmp_path)
         assert len({ledger.last_hash for ledger in ledgers.values()}) == 1
         assert all(ledger.verify_hash_chain() for ledger in ledgers.values())
 
+        # The BFT quorum certifies the exact snapshot commitment at the current Ledger state.
+        snapshot_path = tmp_path / "treasury.snapshot.json"
+        snapshot_report = ledgers[leader_id].create_snapshot(
+            snapshot_path, {"pending": "certificate-not-yet-issued"}
+        )
+        snapshot_certificate = await nodes[leader_id].submit_treasury_snapshot_checkpoint(
+            snapshot_report, 2
+        )
+        final_report = ledgers[leader_id].create_snapshot(snapshot_path, snapshot_certificate)
+        assert final_report["snapshot_hash"] == snapshot_report["snapshot_hash"]
+        recovered = TreasuryLedger(
+            storage_path=tmp_path / f"{leader_id}-ledger.jsonl",
+            snapshot_path=snapshot_path,
+            snapshot_verifier=nodes[leader_id].verify_treasury_snapshot_certificate,
+        )
+        assert recovered.available_atomic == 60000
+        assert recovered.reserved_atomic == 30000
+        assert recovered.last_hash == ledgers[leader_id].last_hash
+
         # A non-validator catches up from quorum-certified commit records only.
         observer_ledger = TreasuryLedger(storage_path=tmp_path / "observer-ledger.jsonl")
         observer_engine = BFTObserverContext(members, tmp_path / "observer-bft.sqlite")
