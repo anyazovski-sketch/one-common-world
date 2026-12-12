@@ -11,16 +11,18 @@ class GovernanceLifecycleError(ValueError):
 
 
 class GovernanceLifecycleScheduler:
-    """Advance discussion/voting from explicit policy and certified rules.
+    """Advance discussion/voting from verified policy and certified rules.
 
-    The policy provider supplies the approved discussion duration and certified
-    electorate evidence. Vote duration is pinned to the census ruleset. Scheduled
-    timestamps derive from proposal creation, not local polling jitter.
+    Policy supplies an approved discussion duration and certified electorate
+    evidence. Vote duration is pinned to the census ruleset. Scheduled timestamps
+    derive from proposal creation, not local polling jitter.
     """
-    def __init__(self, governance_store, policy_provider, policy_verifier, interval_seconds: float = 2.0):
+    def __init__(self, governance_store, policy_provider, policy_verifier,
+                 interval_seconds: float = 2.0):
         if (governance_store is None or not callable(policy_provider)
                 or not callable(policy_verifier)):
-            raise GovernanceLifecycleError("Governance Store, policy provider and policy verifier are required")
+            raise GovernanceLifecycleError(
+                "Governance Store, policy provider and policy verifier are required")
         if (isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float))
                 or interval_seconds <= 0):
             raise GovernanceLifecycleError("interval_seconds must be positive")
@@ -84,38 +86,38 @@ class GovernanceLifecycleScheduler:
                 if not bundle:
                     continue
                 proposal = bundle["proposal"]
-            proposal_id = proposal["proposal_id"]
-            state = bundle["state"]
-            try:
-                if state == "discussion":
-                    policy = self._policy(proposal)
-                    start_at = proposal["created_at"] + policy["discussion_duration_seconds"]
-                    if current < start_at:
-                        continue
-                    kwargs = {
-                        "now": start_at,
-                        "census_certificate": policy.get("census_certificate"),
-                        "checkpoint_certificate": policy.get("checkpoint_certificate"),
-                    }
-                    if "electorate_snapshot" in policy:
-                        kwargs["electorate_snapshot"] = policy["electorate_snapshot"]
-                    self.governance_store.start_voting(proposal_id, **kwargs)
-                    changed += 1
-                    state = "voting"
-                if state == "voting":
-                    duration = self._voting_duration(proposal_id)
-                    with self.governance_store._connect() as db:
-                        row = db.execute(
-                            "SELECT voting_started_at FROM governance_proposals WHERE proposal_id=?",
-                            (proposal_id,)).fetchone()
-                    if row is None or row["voting_started_at"] is None:
-                        raise GovernanceLifecycleError("voting start timestamp is missing")
-                    deadline = row["voting_started_at"] + duration
-                    if current < deadline:
-                        continue
-                    self.governance_store.close_voting(proposal_id, now=deadline)
-                    changed += 1
-                self.last_errors.pop(proposal_id, None)
+                proposal_id = proposal["proposal_id"]
+                state = bundle["state"]
+                try:
+                    if state == "discussion":
+                        policy = self._policy(proposal)
+                        start_at = proposal["created_at"] + policy["discussion_duration_seconds"]
+                        if current < start_at:
+                            continue
+                        kwargs = {
+                            "now": start_at,
+                            "census_certificate": policy.get("census_certificate"),
+                            "checkpoint_certificate": policy.get("checkpoint_certificate"),
+                        }
+                        if "electorate_snapshot" in policy:
+                            kwargs["electorate_snapshot"] = policy["electorate_snapshot"]
+                        self.governance_store.start_voting(proposal_id, **kwargs)
+                        changed += 1
+                        state = "voting"
+                    if state == "voting":
+                        duration = self._voting_duration(proposal_id)
+                        with self.governance_store._connect() as db:
+                            row = db.execute(
+                                "SELECT voting_started_at FROM governance_proposals WHERE proposal_id=?",
+                                (proposal_id,)).fetchone()
+                        if row is None or row["voting_started_at"] is None:
+                            raise GovernanceLifecycleError("voting start timestamp is missing")
+                        deadline = row["voting_started_at"] + duration
+                        if current < deadline:
+                            continue
+                        self.governance_store.close_voting(proposal_id, now=deadline)
+                        changed += 1
+                    self.last_errors.pop(proposal_id, None)
                 except Exception as exc:
                     self.last_errors[proposal_id] = str(exc)[:500]
             if len(page) < 100:
