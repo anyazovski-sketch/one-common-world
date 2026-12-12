@@ -76,7 +76,9 @@ class GovernanceRewardBridge:
         self.decision_ledger = decision_ledger
         self.certificate_store = node.certificate_store
         if self.validator_set_resolver is None:
-            self.validator_set_resolver = node._verified_validator_set_for_epoch
+            resolver = getattr(node, "_verified_validator_set_for_epoch", None)
+            if callable(resolver):
+                self.validator_set_resolver = resolver
         self.governance_store = governance_store
         self.treasury_ledger = treasury_ledger
         self.reward_engine = ONERewardEngine(
