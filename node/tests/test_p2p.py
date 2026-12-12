@@ -303,6 +303,7 @@ def test_treasury_replica_attestation_endpoint_is_nonce_and_validator_bound(tmp_
     node.consensus_engine = SimpleNamespace(
         members=members, validator_id="v0", last_committed_height=12)
     node.validator_retired = False
+    node.certificate_store = SimpleNamespace(next_missing_height=lambda: 13)
     result = asyncio.run(node._dispatch("treasury.replica.attestation.get", {
         "epoch": 0, "height": 12, "nonce": "nonce-for-treasury-audit-0001",
     }))
