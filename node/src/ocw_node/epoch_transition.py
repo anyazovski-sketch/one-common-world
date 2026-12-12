@@ -296,6 +296,20 @@ class EpochTransitionStore:
             current = self._set_from_transition(transition)
         return current
 
+    def validator_set_for_epoch(self, epoch: int) -> ValidatorSet:
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < self.genesis_set.epoch:
+            raise EpochTransitionError("unknown validator epoch")
+        if epoch == self.genesis_set.epoch:
+            return self.genesis_set
+        chain = self._load_chain()
+        index = epoch - self.genesis_set.epoch - 1
+        if index < 0 or index >= len(chain):
+            raise EpochTransitionError("validator epoch history is incomplete")
+        transition = chain[index]["transition"]
+        if transition["to_epoch"] != epoch:
+            raise EpochTransitionError("validator epoch history is not contiguous")
+        return self._set_from_transition(transition)
+
     @property
     def latest_set(self) -> ValidatorSet:
         chain = self._load_chain()
