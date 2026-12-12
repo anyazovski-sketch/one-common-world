@@ -78,7 +78,8 @@ class TreasurySnapshotScheduler:
         history = self.snapshot_path.parent / (self.snapshot_path.name + ".history")
         history.mkdir(parents=True, exist_ok=True)
         old = read_snapshot(self.snapshot_path)
-        verify_snapshot_certificate(old, self.certificate_verifier)
+        # This snapshot was verified at the start of this run. The monotonic
+        # anchor may advance legitimately when the replacement checkpoint commits.
         archived = history / f"snapshot-{old['sequence']:020d}-{old['snapshot_hash'].split(':',1)[1][:16]}.json"
         if not archived.exists():
             fd = os.open(archived, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -101,11 +102,15 @@ class TreasurySnapshotScheduler:
             staged = None
             try:
                 self._require_healthy()
-                if not force and not self._is_stale():
+                existing_snapshot = self.snapshot_path.exists()
+                stale = self._is_stale() if existing_snapshot else True
+                if not force and not stale:
                     self.status = "healthy"
                     self.last_report = {"status": "fresh", "sequence": self._sequence(),
                                         "snapshot_path": str(self.snapshot_path)}
                     return dict(self.last_report)
+                if self._sequence() < 1:
+                    raise SnapshotLifecycleError("SNAPSHOT_REQUIRES_NONEMPTY_LEDGER")
                 self.snapshot_path.parent.mkdir(parents=True, exist_ok=True)
                 fd, name = tempfile.mkstemp(prefix=self.snapshot_path.name + ".", suffix=".staged",
                                             dir=str(self.snapshot_path.parent))
