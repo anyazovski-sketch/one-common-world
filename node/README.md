@@ -509,10 +509,12 @@ certificates and may forward Governance decisions to the active leader without
 holding a validator signing key. An already elected validator may provide an
 `engine_factory` to join with validator privileges.
 
-Governance synchronization uses offset pagination with stable total-count and
-full-state-hash checks. This detects page-to-page changes but is not a
-quorum-certified global index of unfinalized discussion proposals; only
-BFT-finalized decisions are network-finalized. Historical checkpoint and Census certificates are verified against the
+Governance synchronization uses offset pagination with stable total-count
+and full-state-hash checks. The joining node recomputes the imported local
+Governance state hash and requires an exact match with the peer commitment.
+This detects page-to-page changes and altered/incomplete imported bundles, but
+is not a quorum-certified global index of unfinalized discussion proposals;
+only BFT-finalized decisions are network-finalized. Historical checkpoint and Census certificates are verified against the
 ValidatorSet for their own anchored epoch, not blindly against today's set.
 Closed historical Governance decisions are restored only with their matching
 BFT commit certificate. Validator-set transition authorizations are checked
