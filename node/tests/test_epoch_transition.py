@@ -86,8 +86,8 @@ def test_activation_height_cannot_go_backwards_or_skip_epoch(tmp_path):
     old, new = keys("old"), keys("new")
     store = EpochTransitionStore(tmp_path / "epochs.db", validator_set(0, old))
     bad = build_transition(validator_set(0, old), {n:k.public_key() for n,k in new.items()}, 1, 100)
-    bad["to_epoch"] = 2
     cert = approve_transition(bad, old, new)
+    cert["transition"]["to_epoch"] = 2
     with pytest.raises(EpochTransitionError):
         store.add(cert)
 
