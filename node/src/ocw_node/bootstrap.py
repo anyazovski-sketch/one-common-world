@@ -29,6 +29,7 @@ STAGES = (
     "census",
     "governance",
     "finality",
+    "multi_source_verification",
     "admitted",
 )
 
@@ -54,6 +55,8 @@ class BootstrapReport:
     finalized_decisions: int = 0
     node_role: str | None = None
     error: str | None = None
+    multi_source_validator_ids: list[str] = field(default_factory=list)
+    multi_source_state_commitment: str | None = None
 
 
 class UnifiedNodeBootstrap:
@@ -88,6 +91,7 @@ class UnifiedNodeBootstrap:
         require_tls: bool = True,
         governance_page_size: int = 50,
         certificate_batch_size: int = 100,
+        multi_source_verifier=None,
     ):
         self.node = node
         self.peer_id = peer_id
@@ -101,6 +105,7 @@ class UnifiedNodeBootstrap:
         self.require_tls = require_tls
         self.governance_page_size = governance_page_size
         self.certificate_batch_size = certificate_batch_size
+        self.multi_source_verifier = multi_source_verifier
         self.report = BootstrapReport(
             BOOTSTRAP_PROTOCOL, BOOTSTRAP_VERSION, "quarantined",
             checkpoint_epoch=checkpoint_epoch, checkpoint_height=checkpoint_height,
@@ -147,6 +152,8 @@ class UnifiedNodeBootstrap:
             node.client_ssl_context is None or node.server_ssl_context is None
         ):
             raise BootstrapError("production bootstrap requires both P2P client and server TLS contexts")
+        if self.multi_source_verifier is None or not callable(getattr(self.multi_source_verifier, "verify", None)):
+            raise BootstrapError("a configured MultiSourceStateVerifier is mandatory for bootstrap admission")
         if self.engine_factory is not None and not callable(self.engine_factory):
             raise BootstrapError("engine_factory must be callable when supplied")
         if not 1 <= self.governance_page_size <= 100 or not 1 <= self.certificate_batch_size <= 100:
@@ -370,6 +377,42 @@ class UnifiedNodeBootstrap:
                 if node.decision_ledger.get(proposal_id) is None:
                     raise BootstrapError("validator-set authorization is not BFT-finalized in the decision ledger")
             self._complete("finality")
+
+            self._stage("multi_source_verification")
+            checkpoint_package = node.checkpoint_manager.get_package(
+                self.checkpoint_epoch, self.checkpoint_height,
+            )
+            checkpoint_certificate = checkpoint_package.get("certificate")
+            if not isinstance(checkpoint_certificate, Mapping):
+                raise BootstrapError("locally imported checkpoint certificate is unavailable")
+            verification = await self.multi_source_verifier.verify(
+                expected_epoch=self.checkpoint_epoch,
+                expected_height=self.checkpoint_height,
+                checkpoint_certificate=checkpoint_certificate,
+                evidence={
+                    "checkpoint_package": checkpoint_package,
+                    "registry_state_root": self.report.registry_state_root,
+                    "ruleset_revision": self.report.ruleset_revision,
+                    "ruleset_hash": self.report.ruleset_hash,
+                    "validator_epoch": self.report.validator_epoch,
+                    "governance_state_hash": node.governance_store.state_hash(),
+                    "governance_proposal_count": self.report.governance_proposals,
+                    "census_certificate_count": self.report.census_certificates,
+                    "finalized_decisions": self.report.finalized_decisions,
+                },
+            )
+            if (not isinstance(verification, Mapping)
+                    or verification.get("status") != "verified"
+                    or verification.get("epoch") != self.checkpoint_epoch
+                    or verification.get("height") != self.checkpoint_height
+                    or not isinstance(verification.get("validator_ids"), list)
+                    or len(set(verification["validator_ids"])) < getattr(
+                        self.multi_source_verifier.validator_set, "quorum_size", 1
+                    )):
+                raise BootstrapError("multi-source verification did not return a valid distinct-validator quorum")
+            self.report.multi_source_validator_ids = sorted(set(verification["validator_ids"]))
+            self.report.multi_source_state_commitment = verification.get("state_commitment")
+            self._complete("multi_source_verification")
 
             self._stage("admitted")
             # Re-resolve every validator epoch with constitutional authorizations enabled.
