@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 import re
+import threading
 from typing import Any
+import rfc8785
 
 class LedgerError(ValueError):
     """Deterministic ledger validation failure."""
@@ -36,7 +38,7 @@ def canonical_bytes(value: Any) -> bytes:
         elif isinstance(v, (list, tuple)):
             for x in v: check(x)
     check(value)
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return rfc8785.dumps(value)
 
 @dataclass(frozen=True)
 class Posting:
@@ -56,10 +58,20 @@ class JournalEntry:
     event_hash: str
     payload: dict[str, Any]
 
+def _synchronized(method):
+    """Serialize each state transition; RLock permits nested event dispatch."""
+    from functools import wraps
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
 class TreasuryLedger:
     """Append-only double-entry ledger with atomic reservations and replay guards."""
     def __init__(self, ledger_id: str = "ocw:treasury:one"):
         self.ledger_id = ledger_id
+        self._lock = threading.RLock()
         self._balances = {k: 0 for k in ACCOUNTS}
         self._journal: list[JournalEntry] = []
         self._idempotency: dict[tuple[str,str], str] = {}
@@ -119,6 +131,7 @@ class TreasuryLedger:
         self._last_hash = digest
         return True
 
+    @_synchronized
     def fund_genesis(self, amount_atomic, event_id, idempotency_key="genesis:opening"):
         parse_atomic(amount_atomic, True)
         if self._journal: raise LedgerError("STATE_CONFLICT")
@@ -127,6 +140,7 @@ class TreasuryLedger:
             Posting("TREASURY_AVAILABLE","DEBIT",amount_atomic),
             Posting("TREASURY_OPENING_EQUITY","CREDIT",amount_atomic)])
 
+    @_synchronized
     def reserve(self, reservation_id, award_id, beneficiary_one_id, destination_wallet,
                 amount_atomic, event_id, idempotency_key):
         amount = parse_atomic(amount_atomic, True)
@@ -147,6 +161,7 @@ class TreasuryLedger:
             "payload":payload,"event_id":event_id,"original":amount,"settled":0,"released":0}
         return ok
 
+    @_synchronized
     def release(self, reservation_id, amount_atomic, reason, event_id, idempotency_key):
         amount = parse_atomic(amount_atomic, True)
         r = self._reservations.get(reservation_id)
@@ -161,6 +176,7 @@ class TreasuryLedger:
         if ok: r["released"] += amount
         return ok
 
+    @_synchronized
     def authorize_payment(self, payment_id, reservation_id, amount_atomic,
                           destination_wallet, authorization_digest):
         amount = parse_atomic(amount_atomic, True)
@@ -177,6 +193,7 @@ class TreasuryLedger:
             return
         self._payments[payment_id] = {**binding,"status":"AUTHORIZED"}
 
+    @_synchronized
     def settle_payment(self, payment_id, amount_atomic, destination_wallet, event_id,
                        idempotency_key, settlement_tx_id):
         amount = parse_atomic(amount_atomic, True)
@@ -197,6 +214,7 @@ class TreasuryLedger:
         if ok: r["settled"] += amount; p["status"] = "SETTLED"
         return ok
 
+    @_synchronized
     def process_event(self, event):
         if not isinstance(event,dict) or not isinstance(event.get("payload"),dict):
             raise LedgerError("SCHEMA_INVALID")
