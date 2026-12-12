@@ -276,3 +276,36 @@ def test_validator_independence_evidence_p2p_endpoint(tmp_path):
                 "epoch": 2, "height": 90, "validator_ids": ["v1"],
             })
     asyncio.run(scenario())
+
+
+def test_treasury_replica_attestation_endpoint_is_nonce_and_validator_bound(tmp_path):
+    from types import SimpleNamespace
+    from ocw_node.treasury_security import ExternalEd25519Signer, create_replica_attestation
+    key, _ = generate_keypair()
+    members = ValidatorSet(0, {"v0": key.public_key()}, 0)
+    class Ledger:
+        ledger_id = "ocw:treasury:one"
+        _sequence_base = 0
+        journal = []
+        last_hash = "sha256:" + "0" * 64
+        def export_snapshot_state(self):
+            return {"balances": {}, "reservations": {}, "payments": {}}
+    ledger = Ledger()
+    signer = ExternalEd25519Signer(key.public_key(), key.sign)
+    provider = lambda epoch, height, nonce: create_replica_attestation(ledger, "v0", epoch, height, nonce, signer)
+    node = P2PNode(key, {}, SQLiteRegistry(tmp_path / "registry.sqlite"),
+                   tmp_path / "p2p.sqlite", consensus_engine=SimpleNamespace(
+                       members=members, validator_id="v0", last_committed_height=12),
+                   treasury_ledger=ledger, treasury_replica_attestation_provider=provider)
+    result = asyncio.run(node._dispatch("treasury.replica.attestation.get", {
+        "epoch": 0, "height": 12, "nonce": "nonce-for-treasury-audit-0001",
+    }))
+    assert result["attestation"]["validator_id"] == "v0"
+    assert result["attestation"]["nonce"] == "nonce-for-treasury-audit-0001"
+    node.treasury_replica_attestation_provider = lambda epoch, height, nonce: {
+        **provider(epoch, height, nonce), "validator_id": "v1"
+    }
+    with pytest.raises(P2PError, match="another validator or scope"):
+        asyncio.run(node._dispatch("treasury.replica.attestation.get", {
+            "epoch": 0, "height": 12, "nonce": "nonce-for-treasury-audit-0002",
+        }))
