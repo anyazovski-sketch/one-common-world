@@ -317,9 +317,12 @@ class GovernanceStore:
         if choice not in {"yes", "no", "abstain"}:
             raise GovernanceError("vote must be yes, no, or abstain")
         with self._connect() as db:
-            row = db.execute("SELECT state FROM governance_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+            row = db.execute("SELECT state,voting_started_at FROM governance_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
             if row is None or row["state"] != "voting":
                 raise GovernanceError("proposal is not accepting votes")
+            binding = db.execute(
+                "SELECT census_certificate_json FROM governance_census_bindings WHERE proposal_id=?",
+                (proposal_id,)).fetchone()
             eligible = db.execute("SELECT 1 FROM governance_electorate WHERE proposal_id=? AND one_id=?",
                                   (proposal_id, one_id)).fetchone()
             if eligible is None:
@@ -328,6 +331,12 @@ class GovernanceStore:
                 "SELECT census_certificate_json,checkpoint_certificate_json FROM governance_census_bindings WHERE proposal_id=?",
                 (proposal_id,)).fetchone()
         created = int(time.time()) if now is None else now
+        if binding is not None and self.rules_engine is not None:
+            statement = json.loads(binding["census_certificate_json"])["statement"]
+            duration = self.rules_engine.get_by_hash(statement["ruleset_hash"])["rules"]["governance"]["vote_duration_seconds"]
+            started = row["voting_started_at"]
+            if started is None or created < started or created > started + duration:
+                raise GovernanceError("vote is outside the constitutional voting window")
         body = {"protocol": "ocw-governance-ballot", "protocol_version": "0.1.0",
                 "proposal_id": proposal_id, "choice": choice, "cast_at": created}
         if census_row is not None:
