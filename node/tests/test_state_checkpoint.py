@@ -118,3 +118,12 @@ def test_checkpoint_vote_lock_prevents_signing_conflicting_root(tmp_path):
                    ("one:forged", 1, "0" * 64, "{}", "active"))
     with pytest.raises(CheckpointError, match="persistent checkpoint lock"):
         manager.create_vote(0)
+
+
+def test_checkpoint_vote_refuses_registry_ledger_hash_mismatch(tmp_path):
+    keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+    with registries["v0"]._connect() as db:
+        db.execute("UPDATE consensus_applied SET value_hash=? WHERE epoch=? AND height=?",
+                   ("0" * 64, members.epoch, 0))
+    with pytest.raises(CheckpointError, match="ledger hash differs"):
+        nodes["v0"].create_checkpoint_vote(0)
