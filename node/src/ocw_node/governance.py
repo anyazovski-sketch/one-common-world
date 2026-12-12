@@ -380,9 +380,19 @@ class GovernanceStore:
             no = sum(x["choice"] == "no" for x in ballots)
             abstain = sum(x["choice"] == "abstain" for x in ballots)
             cast = len(ballots)
-            quorum_met = cast * self.quorum_denominator >= electorate_size * self.quorum_numerator
+            quorum_numerator, quorum_denominator = self.quorum_numerator, self.quorum_denominator
+            approval_numerator, approval_denominator = self.approval_numerator, self.approval_denominator
+            proposal = json.loads(row["proposal_json"])
+            if census_binding is not None and self.rules_engine is not None:
+                pinned = self.rules_engine.get_by_hash(census_statement["ruleset_hash"])["rules"]["governance"]
+                quorum_numerator, quorum_denominator = pinned["quorum"]["numerator"], pinned["quorum"]["denominator"]
+                if proposal["kind"] == "constitution_amendment":
+                    approval_numerator, approval_denominator = pinned["amendment_approval"]["numerator"], pinned["amendment_approval"]["denominator"]
+                else:
+                    approval_numerator, approval_denominator = pinned["approval"]["numerator"], pinned["approval"]["denominator"]
+            quorum_met = cast * quorum_denominator >= electorate_size * quorum_numerator
             approval_met = (yes + no > 0 and
-                            yes * self.approval_denominator > (yes + no) * self.approval_numerator)
+                            yes * approval_denominator > (yes + no) * approval_numerator)
             state = "accepted" if quorum_met and approval_met else "rejected"
             decision = {"protocol": "ocw-governance-decision", "protocol_version": "0.1.0",
                         "proposal_id": proposal_id, "proposal_hash": _digest(json.loads(row["proposal_json"])),
@@ -390,8 +400,8 @@ class GovernanceStore:
                         "ballots_cast": cast,
                         "yes": yes, "no": no, "abstain": abstain,
                         "quorum_met": quorum_met, "approval_met": approval_met,
-                        "quorum_ratio": [self.quorum_numerator, self.quorum_denominator],
-                        "approval_ratio": [self.approval_numerator, self.approval_denominator],
+                        "quorum_ratio": [quorum_numerator, quorum_denominator],
+                        "approval_ratio": [approval_numerator, approval_denominator],
                         "state": state, "closed_at": closed}
             if census_binding is not None:
                 decision.update({"census_id": census_statement["census_id"],
