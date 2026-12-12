@@ -78,8 +78,7 @@ def test_sequential_epochs_and_replay_protection(tmp_path):
     assert store.add(c2)
     assert store.validator_set_for(199).epoch == 1
     assert store.validator_set_for(200).epoch == 2
-    with pytest.raises(EpochTransitionError):
-        store.add(c1)
+    assert store.add(c1) is False
 
 
 def test_activation_height_cannot_go_backwards_or_skip_epoch(tmp_path):
