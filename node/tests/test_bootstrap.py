@@ -75,13 +75,20 @@ class FakeDecisionLedger:
         return None
 
 
+class FakeIndependenceAssessor:
+    async def assess(self, *, epoch, height, validator_ids):
+        return {"status": "independent", "validator_ids": validator_ids}
+
+
 class FakeMultiSourceVerifier:
     validator_set = SimpleNamespace(quorum_size=1)
     verify_evidence = staticmethod(lambda evidence: True)
+    independence_assessor = FakeIndependenceAssessor()
 
     async def verify(self, *, expected_epoch, expected_height, checkpoint_certificate, evidence):
         return {"status": "verified", "epoch": expected_epoch, "height": expected_height,
-                "validator_ids": ["v0"], "state_commitment": "c" * 64}
+                "validator_ids": ["v0"], "state_commitment": "c" * 64,
+                "independence": {"status": "independent", "validator_ids": ["v0"]}}
 
 
 class FakeNode:
@@ -168,6 +175,7 @@ def test_unified_bootstrap_runs_stages_in_order_and_admits_only_at_end(tmp_path,
     assert report.status == "admitted"
     assert report.multi_source_validator_ids == ["v0"]
     assert report.multi_source_state_commitment == "c" * 64
+    assert report.validator_independence["status"] == "independent"
     assert report.completed_stages == [
         "trust_anchor", "validator_epochs", "checkpoint", "registry",
         "ruleset_history", "census", "governance", "finality",
