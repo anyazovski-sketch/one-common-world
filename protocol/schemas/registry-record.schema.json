@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://onecommonworld.org/protocol/schemas/registry-record.schema.json",
+  "title": "OCW ONE ID Registry Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["one_id", "current_revision", "current_document_hash", "current_document", "updated_at", "status"],
+  "properties": {
+    "one_id": {"type": "string", "pattern": "^one:[a-z2-7]{52}$"},
+    "current_revision": {"type": "integer", "minimum": 1},
+    "current_document_hash": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+    "current_document": {"type": "object"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "status": {"type": "string", "enum": ["active", "recovery_pending", "fork_quarantined", "suspended"]}
+  }
+}
