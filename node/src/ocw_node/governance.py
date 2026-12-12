@@ -23,7 +23,7 @@ from .crypto import raw_public_key_bytes
 from .one_id import verify_one_id, _public_key_from_text
 
 ACTION_DOMAIN = b"OCW-GOVERNANCE-ACTION-V1\n"
-PROPOSAL_KINDS = {"validator_set", "constitution_amendment", "general"}
+PROPOSAL_KINDS = {"validator_set", "constitution_amendment", "general", "referendum", "initiative"}
 STATES = {"discussion", "voting", "accepted", "rejected", "expired"}
 
 
@@ -211,6 +211,25 @@ class GovernanceStore:
                 raise GovernanceError("constitution amendment requires article_id, current_text_hash and proposed_text")
             if not all(isinstance(payload[k], str) and payload[k] for k in payload):
                 raise GovernanceError("constitution amendment fields must be non-empty strings")
+        elif kind == "initiative":
+            normalized_payload = dict(payload)
+            coauthors = normalized_payload.get("registered_coauthor_one_ids", [])
+            if (not isinstance(coauthors, list)
+                    or any(not isinstance(item, str) or not item for item in coauthors)
+                    or len(coauthors) != len(set(coauthors))
+                    or coauthors != sorted(coauthors)
+                    or one_id in coauthors):
+                raise GovernanceError("initiative co-authors must be unique, sorted ONE IDs distinct from the original author")
+            for coauthor_one_id in coauthors:
+                identity = self.registry.get_current(coauthor_one_id)
+                if not isinstance(identity, Mapping):
+                    raise GovernanceError("initiative co-author ONE ID is not registered at submission")
+                try:
+                    verify_one_id(identity, expected_one_id=coauthor_one_id)
+                except Exception as exc:
+                    raise GovernanceError("initiative co-author identity is invalid: " + str(exc)) from exc
+            normalized_payload["registered_coauthor_one_ids"] = coauthors
+            payload = normalized_payload
         created = int(time.time()) if now is None else now
         if isinstance(created, bool) or not isinstance(created, int) or created < 0:
             raise GovernanceError("invalid proposal timestamp")
@@ -580,6 +599,26 @@ class GovernanceStore:
         self._verify_action(proposal)
         if proposal.get("kind") not in PROPOSAL_KINDS:
             raise GovernanceError("unknown proposal kind")
+        if proposal.get("kind") == "initiative":
+            initiative_payload = proposal.get("payload")
+            if not isinstance(initiative_payload, Mapping):
+                raise GovernanceError("initiative payload must be an object")
+            coauthors = initiative_payload.get("registered_coauthor_one_ids")
+            author_one_id = proposal.get("signer_one_id")
+            if (not isinstance(coauthors, list)
+                    or any(not isinstance(item, str) or not item for item in coauthors)
+                    or len(coauthors) != len(set(coauthors))
+                    or coauthors != sorted(coauthors)
+                    or author_one_id in coauthors):
+                raise GovernanceError("initiative submission-time co-author record is invalid")
+            for coauthor_one_id in coauthors:
+                identity = self.registry.get_current(coauthor_one_id)
+                if not isinstance(identity, Mapping):
+                    raise GovernanceError("initiative co-author ONE ID is not registered")
+                try:
+                    verify_one_id(identity, expected_one_id=coauthor_one_id)
+                except Exception as exc:
+                    raise GovernanceError("initiative co-author identity is invalid: " + str(exc)) from exc
         pid = proposal.get("proposal_id")
         if not isinstance(pid, str):
             raise GovernanceError("invalid proposal ID")
