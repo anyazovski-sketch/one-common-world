@@ -414,7 +414,18 @@ class P2PNode:
             proposal_id = payload.get("proposal_id")
             if not isinstance(proposal_id, str):
                 raise P2PError("governance.finalized.get requires proposal_id")
-            return {"finalized": self.decision_ledger.get(proposal_id)}
+            finalized = self.decision_ledger.get(proposal_id)
+            if finalized is None:
+                return {"finalized": None, "commit_certificate": None}
+            if self.certificate_store is None:
+                raise P2PError("BFT commit certificate archive is not configured")
+            certificates = self.certificate_store.export_range(finalized["height"], 1)
+            certificate = next((item for item in certificates
+                                if item["epoch"] == finalized["epoch"]
+                                and item["height"] == finalized["height"]), None)
+            if certificate is None:
+                raise P2PError("finalized decision has no archived commit certificate")
+            return {"finalized": finalized, "commit_certificate": certificate}
         if message_type == "governance.sync":
             if self.governance_store is None:
                 raise P2PError("this node has no governance store configured")
@@ -489,6 +500,28 @@ class P2PNode:
         result = await self.request(leader_id, host, port, "consensus.propose",
                                     {"height": height, "value": command})
         return {"submitted": True, "leader": leader_id, "result": result}
+
+    async def fetch_finalized_decision_from_peer(self, peer_id: str, host: str, port: int,
+                                                  proposal_id: str) -> dict[str, Any]:
+        if self.decision_ledger is None or self.certificate_store is None:
+            raise P2PError("BFT and Constitutional Decision Ledger must both be configured")
+        response = await self.request(peer_id, host, port, "governance.finalized.get",
+                                      {"proposal_id": proposal_id})
+        finalized, certificate = response.get("finalized"), response.get("commit_certificate")
+        if finalized is None or not isinstance(certificate, Mapping):
+            raise P2PError("peer has no BFT-finalized decision for this proposal")
+        try:
+            self.certificate_store.verify(certificate)
+            expected = self.decision_ledger.command_for(finalized["bundle"])
+            if (certificate["epoch"] != finalized["epoch"]
+                    or certificate["height"] != finalized["height"]
+                    or certificate["value_hash"] != finalized["command_hash"]
+                    or certificate["value"] != expected):
+                raise DecisionLedgerError("commit certificate does not bind the requested decision")
+            self.certificate_store.import_and_apply(certificate)
+        except (CommitCertificateError, DecisionLedgerError) as exc:
+            raise P2PError("peer supplied an invalid finalized decision proof: " + str(exc)) from exc
+        return self.decision_ledger.get(proposal_id)
 
     async def synchronize_decision_ledger_from_peer(self, peer_id: str, host: str, port: int,
                                                       start_height: int | None = None,
