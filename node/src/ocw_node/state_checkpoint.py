@@ -401,6 +401,11 @@ class StateCheckpointManager:
         self.certificate_store.verify(last)
         if last["height"] != certificate["height"] or last["epoch"] != certificate["epoch"]:
             raise CheckpointError("last commit certificate does not anchor this checkpoint")
+        with sqlite3.connect(self.engine.database) as bft_db:
+            occupied_bft = sum(bft_db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                               for table in ("bft_state", "bft_messages", "bft_locks", "consensus_votes"))
+        if occupied_bft:
+            raise CheckpointError("snapshot bootstrap requires a fresh BFT engine with no prior votes or state")
         ledger_row = next((row for row in snapshot["tables"]["consensus_applied"]
                            if row[0] == certificate["epoch"] and row[1] == certificate["height"]), None)
         if ledger_row is None or ledger_row[2] != last["value_hash"]:
