@@ -134,3 +134,30 @@ identity heads, recovery-request bindings, and the contiguous consensus ledger
 before installation. Node-local audit timestamps are normalized and are not treated
 as consensus state. The current unchunked P2P checkpoint package is capped at
 900,000 canonical JSON bytes; larger registries require chunked/resumable transfer.
+
+
+## Validator epoch transitions and governance boundary
+
+`src/ocw_node/epoch_transition.py` stores a sequential validator-set history rooted in a locally trusted genesis set. Each transition requires a 2f+1 approval quorum from the previous set and proof-of-possession signatures from every new validator key.
+
+Epoch changes are integrated with BFT and P2P:
+- The old epoch must commit `{"operation":"validator.epoch_transition","transition_hash":"..."}` at `activation_height - 1`.
+- Its PREPARE+COMMIT certificate is archived and independently verified against the old validator set.
+- `consensus.epoch.get` and `consensus.epoch.publish` exchange transition certificates and BFT anchors between explicitly pinned peers.
+- `await node.synchronize_epoch_from_peer(peer_id, host, port)` imports the next anchored transition and its old-epoch commit proof.
+- `node.activate_validator_epoch(activation_height)` switches the local BFT engine only at the exact boundary, only when the old BFT log contains the matching committed anchor, and only when the new set hash matches the authorized transition.
+
+Example initialization:
+
+```python
+from ocw_node.epoch_transition import EpochTransitionStore
+
+epoch_store = EpochTransitionStore("epochs.sqlite3", trusted_genesis_validator_set)
+node = P2PNode(
+    private_key, trusted_peer_keys, registry, "node.sqlite3",
+    consensus_engine=bft_engine, consensus_peers=validator_peer_addresses,
+    epoch_store=epoch_store,
+)
+```
+
+Validator-set quorum authorization is not a democratic selection process. The genesis set is a local trust anchor, peer keys must be pinned, and constitutional participant governance/open validator admission remain separate work. See `../protocol/one-id/OCW-0.1-VALIDATOR-EPOCH-TRANSITIONS.md`.
