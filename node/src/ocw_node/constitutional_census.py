@@ -100,6 +100,25 @@ def derive_eligible_entries(snapshot):
         raise CensusError("duplicate ONE ID")
     return entries
 
+def _validate_entry(entry):
+    if not isinstance(entry, Mapping) or set(entry) != {
+        "one_id", "revision", "document_hash", "eligibility"
+    }:
+        raise CensusError("malformed census entry")
+    if (not isinstance(entry["one_id"], str) or not entry["one_id"].startswith("one:")
+            or isinstance(entry["revision"], bool) or not isinstance(entry["revision"], int)
+            or entry["revision"] < 1 or entry["eligibility"] != "eligible"):
+        raise CensusError("invalid census entry identity/revision/eligibility")
+    digest = entry["document_hash"]
+    try:
+        raw = bytes.fromhex(digest)
+    except (ValueError, TypeError) as exc:
+        raise CensusError("invalid census document hash") from exc
+    if len(raw) != 32 or digest != digest.lower():
+        raise CensusError("invalid census document hash")
+    return dict(entry)
+
+
 def _statement(value):
     fields={"protocol","protocol_version","census_id","epoch","height","state_root",
             "validator_set_hash","ruleset_hash","entry_count","census_root"}
@@ -117,6 +136,12 @@ def _statement(value):
         if len(raw)!=32 or x!=x.lower(): raise CensusError("invalid "+key)
     if not isinstance(value["census_id"],str) or not value["census_id"]:
         raise CensusError("invalid census_id")
+    expected_id = hashlib.sha256(b"OCW-CENSUS-ID-V1\\n" + rfc8785.dumps({
+        "epoch": value["epoch"], "height": value["height"],
+        "state_root": value["state_root"], "ruleset_hash": value["ruleset_hash"],
+    })).hexdigest()
+    if value["census_id"] != expected_id:
+        raise CensusError("census_id does not match its checkpoint/ruleset binding")
     return dict(value)
 
 class ConstitutionalIdentityCensus:
@@ -200,8 +225,10 @@ class ConstitutionalIdentityCensus:
 
     def store(self,certificate,entries,checkpoint_certificate):
         self.verify_certificate(certificate,checkpoint_certificate)
-        statement=certificate["statement"]; entries=[dict(x) for x in entries]
+        statement=certificate["statement"]
+        entries=[_validate_entry(x) for x in entries]
         if entries!=sorted(entries,key=lambda x:x["one_id"]): raise CensusError("entries not sorted")
+        if len({x["one_id"] for x in entries}) != len(entries): raise CensusError("duplicate ONE ID in census roster")
         if len(entries)!=statement["entry_count"] or census_root(entries)!=statement["census_root"]:
             raise CensusError("entries do not match certified census root")
         encoded=rfc8785.dumps(certificate)
@@ -231,8 +258,7 @@ class ConstitutionalIdentityCensus:
     def verify_member(self,entry,proof,certificate,checkpoint_certificate):
         self.verify_certificate(certificate,checkpoint_certificate)
         statement=certificate["statement"]
-        if entry.get("eligibility")!="eligible" or not isinstance(entry.get("one_id"),str):
-            raise CensusError("invalid eligible census entry")
+        entry = _validate_entry(entry)
         verify_inclusion_proof(entry,proof,statement["census_root"])
         if proof["count"]!=statement["entry_count"]: raise CensusError("proof count mismatch")
         return True
