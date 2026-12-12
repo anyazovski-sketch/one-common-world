@@ -569,7 +569,7 @@ verifier = MultiSourceStateVerifier(
     verify_checkpoint_certificate=checkpoint_manager.verify_certificate,
     # Optional: independently verify downloaded evidence with the existing
     # epoch, Ruleset, Census, Governance and snapshot subsystems.
-    verify_evidence=verify_recovery_evidence,
+    verify_evidence=verify_recovery_evidence,  # mandatory; must return exactly True
 )
 report = await verifier.verify(
     expected_epoch=checkpoint_epoch,
@@ -587,7 +587,10 @@ It requires the ValidatorSet's distinct-signer quorum and fails closed if
 there is no unique matching state. A single neighbor can relay bulk data, but
 cannot establish the authoritative state alone.
 
-This reference module is not yet wired into `UnifiedNodeBootstrap.run()` or
-`NetworkRecoveryCoordinator`; deployments MUST call it before accepting
-checkpoint material. See
+This reference module is mandatory in `UnifiedNodeBootstrap.run()` before
+admission and therefore also gates `NetworkRecoveryCoordinator`. Its local
+evidence verifier is mandatory and must compare the complete imported state to
+the signed commitments. P2P validators may expose `state.attestation.get` via
+`P2PNode(state_attestation_provider=...)`; the provider must derive claims from
+local verified stores. See
 `../protocol/one-id/OCW-0.1-MULTI-SOURCE-STATE-VERIFICATION.md`.
