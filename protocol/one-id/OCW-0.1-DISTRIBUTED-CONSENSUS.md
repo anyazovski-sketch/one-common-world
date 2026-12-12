@@ -137,3 +137,38 @@ The implementation is a reference engine with a deterministic Registry adapter; 
 ## 13. Non-goals and explicit limitations
 
 This baseline does not claim permissionless validator membership, global consensus, censorship resistance, production availability, or resistance to compromise of more than f validators. It does not change ONE ID lifecycle rules or the ONE token economy. Basic social participation remains independent of token balances and transaction fees.
+
+
+## 14. Commit certificate archive and anti-entropy synchronization
+
+The reference implementation now adds `node/src/ocw_node/commit_sync.py`.
+
+A commit certificate contains the validator epoch, log height, view, complete command,
+canonical command hash, PREPARE QC, and COMMIT QC. Each QC is independently checked
+against the locally configured validator set and must contain at least 2f+1 distinct
+valid Ed25519 votes for the exact same epoch/height/view/phase/hash tuple.
+
+Every BFT-enabled P2P node creates a durable SQLite certificate archive. On local
+finality it constructs and verifies the certificate, archives it, and then applies
+the command to its Registry. Imported certificates are verified and archived before
+Registry application. Replays are idempotent; a different certified value at an
+occupied (epoch,height) is recorded in a quarantine table and rejected.
+
+P2P anti-entropy uses the authenticated `consensus.sync.request` message. A node
+requests a bounded range (maximum 100 certificates), then verifies and applies every
+certificate in ascending contiguous-height order. It never accepts a peer's claimed
+head hash as proof. Call `await node.synchronize_from_peer(peer_id, host, port)`
+to pull from a configured/pinned peer. A node can also serve certificates it imported
+from another peer.
+
+Historical recovery approvals are revalidated cryptographically during replay, but
+their submission-time freshness window is not re-applied: otherwise a valid finalized
+transition would become unreplayable merely because it is old. Freshness remains a
+submission-time validation rule.
+
+Important limits: the initial sync anchor/checkpoint must be trusted or obtained from
+a separately verified genesis history; the current protocol does not yet provide
+validator-set transition certificates, snapshot proofs, automatic peer scheduling,
+or cryptographic state roots. Validator membership remains permissioned per epoch.
+A node must not infer that a later isolated certificate proves all earlier history.
+Conflicting certificates are quarantined; there is no automatic fork winner.
