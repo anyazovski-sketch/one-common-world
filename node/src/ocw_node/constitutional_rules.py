@@ -258,7 +258,7 @@ class ConstitutionalRulesEngine:
                                  verify_certificate: Callable[[Mapping[str, Any]], bool]) -> int:
         """Import sequential ruleset activations only after caller verifies each historical BFT certificate."""
         if not isinstance(package, Mapping) or set(package) != {
-            "protocol", "protocol_version", "genesis_hash", "activations"
+            "protocol", "protocol_version", "genesis_hash", "start_revision", "has_more", "activations"
         }:
             raise RulesEngineError("malformed ruleset history package")
         if package["protocol"] != "ocw-ruleset-history" or package["protocol_version"] != "0.1.0":
@@ -266,11 +266,21 @@ class ConstitutionalRulesEngine:
         genesis_hash = self.history()[0]["ruleset_hash"]
         if package["genesis_hash"] != genesis_hash:
             raise RulesEngineError("ruleset history does not match the locally trusted genesis anchor")
+        start_revision = package["start_revision"]
+        if isinstance(start_revision, bool) or not isinstance(start_revision, int) or start_revision < 1:
+            raise RulesEngineError("invalid ruleset history page start revision")
+        if not isinstance(package["has_more"], bool):
+            raise RulesEngineError("ruleset history has_more flag must be boolean")
+        if self.active_revision < start_revision:
+            raise RulesEngineError("ruleset history page starts after the locally verified revision")
         activations = package["activations"]
-        if not isinstance(activations, list) or len(activations) > 10000:
-            raise RulesEngineError("invalid or excessive ruleset activation history")
+        if not isinstance(activations, list) or len(activations) > 25:
+            raise RulesEngineError("invalid or excessive ruleset history page")
+        if package["has_more"] and not activations:
+            raise RulesEngineError("empty ruleset history page cannot claim more records")
         imported = 0
-        for item in activations:
+        for index, item in enumerate(activations):
+            expected_page_revision = start_revision + index + 1
             if not isinstance(item, Mapping) or set(item) != {"epoch", "height", "commit_certificate"}:
                 raise RulesEngineError("malformed certified ruleset activation entry")
             certificate = item["commit_certificate"]
@@ -284,6 +294,8 @@ class ConstitutionalRulesEngine:
             current_history = self.history()
             next_revision = current_history[-1]["revision"] + 1
             revision = command.get("ruleset", {}).get("revision")
+            if revision != expected_page_revision:
+                raise RulesEngineError("ruleset history page is not contiguous or ordered")
             if revision < next_revision:
                 existing = current_history[revision - 1]
                 proposal_id = command.get("proposal_bundle", {}).get("proposal", {}).get("proposal_id")
