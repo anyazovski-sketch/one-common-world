@@ -238,6 +238,10 @@ class ConstitutionalRulesEngine:
                     raise RulesEngineError("invalid constitutional genesis history record")
             elif parent != previous:
                 raise RulesEngineError("ruleset activation history has a broken parent hash")
+            if revision > 1:
+                prior = result[-1]
+                if (epoch, height) <= (prior["activation_epoch"], prior["activation_height"]):
+                    raise RulesEngineError("ruleset activation positions are not strictly increasing")
             result.append({
                 "revision": revision, "ruleset_hash": digest, "previous_ruleset_hash": parent,
                 "activation_epoch": epoch, "activation_height": height,
@@ -282,9 +286,14 @@ class ConstitutionalRulesEngine:
             revision = command.get("ruleset", {}).get("revision")
             if revision < next_revision:
                 existing = current_history[revision - 1]
+                proposal_id = command.get("proposal_bundle", {}).get("proposal", {}).get("proposal_id")
                 if (existing["ruleset_hash"] != command.get("ruleset_hash")
+                        or existing["previous_ruleset_hash"] != command.get("previous_ruleset_hash")
                         or existing["activation_epoch"] != item["epoch"]
-                        or existing["activation_height"] != item["height"]):
+                        or existing["activation_height"] != item["height"]
+                        or existing["proposal_id"] != proposal_id
+                        or (existing["activation_command"] is not None
+                            and existing["activation_command"] != command)):
                     raise RulesEngineError("certified history conflicts with an already trusted local revision")
                 continue
             if revision != next_revision:
@@ -338,17 +347,24 @@ class ConstitutionalRulesEngine:
         proposal_id = command.get("proposal_bundle", {}).get("proposal", {}).get("proposal_id")
         with sqlite3.connect(self.database) as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT ruleset_hash,previous_hash FROM constitutional_rulesets WHERE revision=?",
+            row = db.execute("SELECT ruleset_hash,previous_hash,activation_epoch,activation_height,activation_command_json "
+                             "FROM constitutional_rulesets WHERE revision=?",
                              (rules["revision"],)).fetchone()
             if row:
-                if row[0] == digest and row[1] == previous:
+                stored_command = None if row[4] is None else json.loads(row[4])
+                if (row[0] == digest and row[1] == previous
+                        and row[2] == epoch and row[3] == height
+                        and (stored_command is None or stored_command == dict(command))):
                     db.commit()
                     return False
                 raise RulesEngineError("conflicting ruleset at an already activated revision")
             self.verify_command(command)
-            current = db.execute("SELECT revision,ruleset_hash FROM constitutional_rulesets ORDER BY revision DESC LIMIT 1").fetchone()
+            current = db.execute("SELECT revision,ruleset_hash,activation_epoch,activation_height "
+                                 "FROM constitutional_rulesets ORDER BY revision DESC LIMIT 1").fetchone()
             if current[0] + 1 != rules["revision"] or current[1] != previous:
                 raise RulesEngineError("ruleset history is not contiguous")
+            if (epoch, height) <= (current[2], current[3]):
+                raise RulesEngineError("ruleset activation must occur after the previous activation")
             db.execute("""INSERT INTO constitutional_rulesets
                 (revision,ruleset_hash,previous_hash,activation_epoch,activation_height,
                  ruleset_json,proposal_id,activation_command_json)
