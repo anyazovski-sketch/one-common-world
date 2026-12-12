@@ -254,7 +254,13 @@ This specification deliberately does not invent:
 
 These must be selected, documented, adopted, and tested before production activation.
 
-## 15. Related specifications
+## 15. Data model and machine-readable schema
+
+The first wire-level data contract is defined in [ONE Treasury Ledger Data Model & Event Schema](ONE-TREASURY-LEDGER-DATA-MODEL.md). The structural JSON Schema is published at [treasury-ledger-v0.1.schema.json](schemas/treasury-ledger-v0.1.schema.json). The data model fixes UTF-8 JSON, UUIDv7 event identifiers, integer atomic amounts encoded as decimal strings, consensus-position ordering, SHA-256 event hashes, event types, validation order, and stable reason codes.
+
+The first chart of accounts also defines explicit counterpart accounts for fee income, settlement outflow, and recoveries. These are required for balanced double-entry postings; the correction account is not a routine balancing account. Structural JSON Schema validation does not replace cryptographic, authorization, consensus-finality, or balance validation.
+
+## 16. Related specifications
 
 - [ONE Transaction Fee Specification](ONE-TRANSACTION-FEE-SPEC.md) defines fee calculation and routing.
 - [ONE Autonomous Treasury Protocol](ONE-AUTONOMOUS-TREASURY-PROTOCOL.md) defines autonomous operation, validation, custody, and audit.
