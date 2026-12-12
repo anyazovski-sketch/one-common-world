@@ -236,3 +236,14 @@ class ConstitutionalIdentityCensus:
         verify_inclusion_proof(entry,proof,statement["census_root"])
         if proof["count"]!=statement["entry_count"]: raise CensusError("proof count mismatch")
         return True
+
+
+    def entries_for(self, census_id: str) -> list[dict[str, Any]]:
+        """Return the locally verified roster committed by a stored census certificate."""
+        with sqlite3.connect(self.database) as db:
+            row = db.execute(
+                "SELECT entries_json FROM census_certificates WHERE census_id=?",
+                (census_id,)).fetchone()
+        if row is None:
+            raise CensusError("unknown census")
+        return json.loads(row[0])
