@@ -194,7 +194,12 @@ class P2PNode:
             def apply_finalized_command(height, value, digest):
                 certificate = self.certificate_store.build_local(height)
                 self.certificate_store.store(certificate)
-                if value.get("operation") != "validator.epoch_transition":
+                if value.get("operation") == "governance.decision":
+                    if self.decision_ledger is None:
+                        raise P2PError("governance decision ledger is not configured")
+                    self.decision_ledger.apply_consensus_command(
+                        self.consensus_engine.members.epoch, height, value, digest)
+                elif value.get("operation") != "validator.epoch_transition":
                     self.registry.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest
                     )
