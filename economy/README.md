@@ -29,6 +29,7 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 - [ONE Treasury Ledger Specification](ONE-TREASURY-LEDGER-SPEC.md)
 - [ONE Treasury Snapshot & Disaster Recovery Protocol](ONE-TREASURY-SNAPSHOT-DISASTER-RECOVERY.md)
 - [ONE Reward Engine & Reward Reserve Distribution](ONE-REWARD-ENGINE-AND-DISTRIBUTION.md)
+- [ONE Governance-to-Reward Integration](ONE-GOVERNANCE-TO-REWARD-INTEGRATION.md)
 - [ONE Treasury Distributed Replication & Consensus Protocol](ONE-TREASURY-DISTRIBUTED-REPLICATION-CONSENSUS.md)
 - [OCW 0.1 Technical Specification](../docs/OCW-0.1-TECHNICAL-SPECIFICATION.md)
 
@@ -62,3 +63,20 @@ No implementation may invent local network-wide economic parameters or claim pro
 - `node/tests/test_one_wallet.py` and `node/tests/test_treasury_allocation_gateway.py`: fee, signature, nonce, conservation, deposit proof, recovery, BFT validation and allocation authorization tests.
 
 The Reward Reserve is a distinct restricted control account in the shared append-only event journal so fee routing is atomic. Reward award issuance and payouts remain a separate engine. External deposit verification is a mandatory callback boundary; test callbacks are not production proof services. Genesis wallet distribution, real ONE ID registry, external key custody/recovery, and full multi-validator configuration remain outstanding.
+
+
+## Governance-to-Reward automation
+
+The reference integration is in `node/src/ocw_node/governance_reward_bridge.py`.
+The P2P background worker detects closed governance decisions, submits them
+through the existing BFT Decision Ledger, and then automatically queues
+proof-verified referendum/initiative rewards after BFT finality. It is
+leader-coordinated, persistent, and idempotent. Explicit `referendum` and
+`initiative` proposal kinds are supported. General proposals do not create
+vote rewards. A co-authored initiative remains blocked until its deterministic
+reward split is adopted.
+
+Production activation requires the same trusted ONE ID wallet-binding provider
+and verifier on every validator, plus the prebound Decision Ledger and BFT
+certificate archive described in
+[ONE Governance-to-Reward Integration](ONE-GOVERNANCE-TO-REWARD-INTEGRATION.md).
