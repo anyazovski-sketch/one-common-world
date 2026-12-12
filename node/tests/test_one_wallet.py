@@ -202,3 +202,21 @@ def test_wallet_transfer_is_validated_and_applied_as_bft_command():
     assert ledger.apply_consensus_command(3, 12, command, digest)
     assert engine.balance_atomic("wallet-sender") == 89949
     assert ledger._consensus_positions["3"] == 12
+
+def test_transaction_retry_remains_idempotent_after_snapshot_restore(tmp_path):
+    from ocw_node.treasury_snapshot import restore_snapshot_state, read_snapshot
+    ledger, engine, key, _ = setup_wallets(tmp_path)
+    event = signed_transfer(engine, key)
+    engine.apply_bft_committed_transfer(event, 0, 2)
+    snapshot_path = tmp_path / "wallet-state.snapshot.json"
+    ledger.create_snapshot(snapshot_path, {"test": "certificate"})
+    document = read_snapshot(snapshot_path)
+    restored = TreasuryLedger(
+        wallet_transfer_validator=engine.authorization_policy.verify_payload,
+        wallet_deposit_validator=lambda payload: payload.get("proof_digest") == "sha256:" + "d" * 64)
+    restore_snapshot_state(restored, document)
+    restored_engine = ONEWalletEngine(restored, engine.authorization_policy)
+    before = restored.balances()
+    assert restored_engine.apply_bft_committed_transfer(event, 0, 3) is False
+    assert restored.balances() == before
+    assert restored._wallet_transactions["tx-1"]
