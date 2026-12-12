@@ -319,6 +319,21 @@ class P2PNode:
             except Exception:
                 pass
 
+    def _verified_validator_set_for_epoch(self, epoch: int):
+        if self.epoch_store is None:
+            raise P2PError("validator epoch history is not configured")
+        members = self.epoch_store.validator_set_for_epoch(epoch)
+        if self.governance_store is not None:
+            for certificate in self.epoch_store.export_chain():
+                transition = certificate["transition"]
+                if transition["to_epoch"] > epoch:
+                    break
+                bundle = self.epoch_store.get_governance_authorization(transition["to_epoch"])
+                if not isinstance(bundle, Mapping):
+                    raise P2PError("historical validator epoch is missing its constitutional governance authorization")
+                self.governance_store.verify_governed_validator_transition(bundle, transition)
+        return members
+
     async def _dispatch(self, message_type: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         if message_type == "ping":
             return {"node_id": self.node_id, "protocol_version": PROTOCOL_VERSION}
@@ -474,7 +489,7 @@ class P2PNode:
                         if row is None:
                             raise P2PError("missing BFT commit certificate for ruleset revision " + str(record["revision"]))
                         certificate = json.loads(row[0])
-                        members = self.epoch_store.validator_set_for_epoch(record["activation_epoch"])
+                        members = self._verified_validator_set_for_epoch(record["activation_epoch"])
                         verify_commit_certificate_for_members(certificate, members)
                         command = certificate.get("value")
                         if (certificate["epoch"] != record["activation_epoch"]
@@ -641,7 +656,7 @@ class P2PNode:
                     {"after_revision": after_revision, "limit": 20})
                 def verify_historical_certificate(certificate):
                     epoch = certificate.get("epoch")
-                    members = self.epoch_store.validator_set_for_epoch(epoch)
+                    members = self._verified_validator_set_for_epoch(epoch)
                     return verify_commit_certificate_for_members(certificate, members)
                 imported += self.rules_engine.import_certified_history(
                     response, verify_historical_certificate)
