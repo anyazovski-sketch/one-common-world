@@ -830,3 +830,22 @@ fails closed. A valid old BFT certificate alone does not prevent rollback.
 
 See `../economy/ONE-TREASURY-DISTRIBUTED-REPLICATION-CONSENSUS.md\` for the
 protocol, recovery rules, trust assumptions and production limitations.
+
+
+## ONE Treasury Multi-Node Fault Injection & Recovery Harness
+
+`tests/test_treasury_fault_injection.py` adds deterministic fault simulations
+for the Treasury consensus boundary:
+
+- a 2-of-4 network partition cannot commit without the configured 3-of-4 quorum;
+- forged validator signatures are rejected before Treasury state changes;
+- duplicate and reverse-ordered finalized messages do not double-apply events;
+- a quorum certificate archived immediately before an application crash is
+  replayed after restart, exactly once;
+- a torn JSONL journal causes fail-closed recovery.
+
+Run with `python -m pytest -q` from this directory. The scenarios are
+in-process reference tests, not physical network or production chaos tests.
+The separate certificate archive and Treasury journal are not one atomic
+cross-database transaction. See
+`../economy/ONE-TREASURY-FAULT-INJECTION-RECOVERY.md` for scope and limits.
