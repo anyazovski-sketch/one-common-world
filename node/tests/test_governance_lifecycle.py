@@ -3,6 +3,7 @@ import json
 import sqlite3
 
 from ocw_node.governance_lifecycle import GovernanceLifecycleScheduler
+from ocw_node.bft import value_digest
 
 
 class FakeRules:
@@ -26,6 +27,8 @@ class FakeGovernance:
             "census": {"certificate": {"statement": {"ruleset_hash": "rules-hash"}}},
         }
         self.transitions = []
+        self.census_manager = None
+        self.allow_legacy_electorate = True
 
     def export_proposals(self, limit=100, offset=0):
         return [self.bundle] if offset == 0 else []
@@ -48,6 +51,7 @@ class FakeGovernance:
     def close_voting(self, proposal_id, now):
         self.transitions.append(("close", now))
         self.bundle["state"] = "accepted"
+        self.bundle["decision"] = {"closed_at": now, "state": "accepted"}
 
 
 class FakeNode:
@@ -59,19 +63,25 @@ class FakeNode:
         self.bootstrap_ready = True
 
 
-def test_lifecycle_uses_deterministic_deadlines_and_advances_full_cycle(tmp_path):
+def test_lifecycle_submits_deterministic_transitions_for_bft_finality(tmp_path):
     governance = FakeGovernance(tmp_path)
+    node = FakeNode(governance)
     scheduler = GovernanceLifecycleScheduler(
         governance, lambda proposal: {
             "discussion_duration_seconds": 5,
             "electorate_snapshot": ["oneid-a"],
         }, lambda proposal, policy: True)
-    scheduler.bind(FakeNode(governance))
+    scheduler.bind(node)
 
     assert asyncio.run(scheduler.run_once(now=104)) == 0
     assert governance.bundle["state"] == "discussion"
 
     assert asyncio.run(scheduler.run_once(now=105)) == 1
+    assert governance.bundle["state"] == "discussion"
+    start_command, start_height = node.submitted[-1]
+    assert start_height == 7
+    assert start_command["transition"] == "discussion_to_voting"
+    assert scheduler.apply_command(0, start_height, start_command, value_digest(start_command)) is True
     assert governance.bundle["state"] == "voting"
     assert governance.transitions == [("start", 105)]
 
@@ -79,9 +89,13 @@ def test_lifecycle_uses_deterministic_deadlines_and_advances_full_cycle(tmp_path
     assert governance.bundle["state"] == "voting"
 
     assert asyncio.run(scheduler.run_once(now=115)) == 1
+    close_command, close_height = node.submitted[-1]
+    assert close_height == 7
+    assert close_command["transition"] == "voting_to_closed"
+    assert governance.bundle["state"] == "voting"
+    assert scheduler.apply_command(0, close_height, close_command, value_digest(close_command)) is True
     assert governance.bundle["state"] == "accepted"
     assert governance.transitions == [("start", 105), ("close", 115)]
-
 
 def test_missing_discussion_duration_fails_closed_without_transition(tmp_path):
     governance = FakeGovernance(tmp_path)
