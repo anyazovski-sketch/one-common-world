@@ -355,7 +355,7 @@ class GovernanceStore:
         return [self.get_proposal(pid) for pid in ids]
 
     def import_proposal_bundle(self, bundle: Mapping[str, Any]) -> bool:
-        if not isinstance(bundle, Mapping) or set(bundle) - {"proposal", "state", "comments", "ballots", "decision"}:
+        if not isinstance(bundle, Mapping) or set(bundle) - {"proposal", "state", "comments", "ballots", "decision", "electorate_snapshot"}:
             raise GovernanceError("malformed governance bundle")
         proposal = bundle.get("proposal")
         if not isinstance(proposal, Mapping) or proposal.get("protocol") != "ocw-governance-proposal":
