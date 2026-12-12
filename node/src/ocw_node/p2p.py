@@ -38,7 +38,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get"}
 
 
 class P2PError(ValueError):
@@ -162,12 +162,13 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
         self.registry = registry
         self.treasury_ledger = treasury_ledger
+        self.treasury_snapshot_path = Path(treasury_snapshot_path) if treasury_snapshot_path is not None else None
         if treasury_snapshot_anchor_verifier is not None and not callable(treasury_snapshot_anchor_verifier):
             raise P2PError("treasury_snapshot_anchor_verifier must be callable")
         self.treasury_snapshot_anchor_verifier = treasury_snapshot_anchor_verifier
@@ -559,6 +560,26 @@ class P2PNode:
             if not isinstance(result, Mapping):
                 raise P2PError("state attestation provider returned a non-object")
             return {"attestation": dict(result)}
+        if message_type == "treasury.snapshot.get":
+            self._require_bootstrap_ready()
+            if self.treasury_snapshot_path is None or not self.treasury_snapshot_path.is_file():
+                raise P2PError("this peer has no published Treasury snapshot")
+            offset, chunk_size = payload.get("offset", 0), payload.get("chunk_size", 512 * 1024)
+            if (isinstance(offset, bool) or not isinstance(offset, int) or offset < 0
+                    or isinstance(chunk_size, bool) or not isinstance(chunk_size, int)
+                    or not 1 <= chunk_size <= 512 * 1024):
+                raise P2PError("invalid Treasury snapshot chunk request")
+            try:
+                raw = self.treasury_snapshot_path.read_bytes()
+            except OSError as exc:
+                raise P2PError("Treasury snapshot is unavailable") from exc
+            if len(raw) > 256 * 1024 * 1024 or offset > len(raw):
+                raise P2PError("Treasury snapshot exceeds transfer policy or offset is invalid")
+            chunk = raw[offset:offset + chunk_size]
+            return {"offset": offset, "total_size": len(raw),
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "data": base64.urlsafe_b64encode(chunk).rstrip(b"=").decode("ascii"),
+                    "eof": offset + len(chunk) >= len(raw)}
         if message_type == "treasury.recovery.history.get":
             self._require_bootstrap_ready()
             if self.certificate_store is None or self.consensus_engine is None:
