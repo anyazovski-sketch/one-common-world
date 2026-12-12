@@ -69,7 +69,7 @@ class GovernanceStore:
     def __init__(self, database: str | Path, registry,
                  quorum_numerator: int = 1, quorum_denominator: int = 2,
                  approval_numerator: int = 2, approval_denominator: int = 3,
-                 census_manager=None):
+                 census_manager=None, allow_legacy_electorate: bool = False):
         for n, d, label in ((quorum_numerator, quorum_denominator, "quorum"),
                             (approval_numerator, approval_denominator, "approval")):
             if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, d)) or d <= 0 or n < 0 or n > d:
@@ -81,6 +81,9 @@ class GovernanceStore:
         self.quorum_numerator, self.quorum_denominator = quorum_numerator, quorum_denominator
         self.approval_numerator, self.approval_denominator = approval_numerator, approval_denominator
         self.census_manager = census_manager
+        if not isinstance(allow_legacy_electorate, bool):
+            raise GovernanceError("allow_legacy_electorate must be boolean")
+        self.allow_legacy_electorate = allow_legacy_electorate
         with sqlite3.connect(self.database) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS governance_proposals (
                 proposal_id TEXT PRIMARY KEY, proposal_json BLOB NOT NULL,
@@ -241,6 +244,8 @@ class GovernanceStore:
             except Exception as exc:
                 raise GovernanceError("Constitutional Identity Census verification failed: " + str(exc)) from exc
         else:
+            if not self.allow_legacy_electorate:
+                raise GovernanceError("a quorum-certified Constitutional Identity Census is required; legacy electorate mode is disabled")
             if not isinstance(electorate_snapshot, list) or not electorate_snapshot:
                 raise GovernanceError("a non-empty verified electorate snapshot is required")
             if len(set(electorate_snapshot)) != len(electorate_snapshot):
@@ -498,7 +503,7 @@ class GovernanceStore:
                     raise ValueError("census roster does not match the proposal electorate")
             except Exception as exc:
                 raise GovernanceError("proposal census certificate/roster rejected: " + str(exc)) from exc
-        elif self.census_manager is not None and bundle_state != "discussion":
+        elif bundle_state != "discussion" and not self.allow_legacy_electorate:
             raise GovernanceError("certified census attachment is required for voting-stage bundles")
         if not electorate and (bundle_state != "discussion" or bundle.get("ballots") or bundle.get("decision")):
             raise GovernanceError("only a discussion-stage proposal may have an empty electorate")
