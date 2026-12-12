@@ -96,7 +96,7 @@ def test_duplicate_validator_sources_rejected():
     pairs, members, peers, commitments, cert, verifier = setup_sources()
     with pytest.raises(MultiSourceVerificationError, match="duplicate"):
         MultiSourceStateVerifier(members, {"peer0": "v0", "peer1": "v0"},
-                                 verifier.fetch_attestation, lambda cert: True)
+                                 verifier.fetch_attestation, lambda cert: True, lambda evidence: True)
 
 
 
