@@ -94,3 +94,36 @@ external anchor requirement, tampered certificate rejection, missing/reordered
 history and evidence-file collision. The tests use in-process BFT validators
 and mock the external rollback anchor; they do not prove production anchor
 security or physical crash behavior.
+
+
+## P2P recovery history exchange
+
+The P2P layer now exposes `treasury.recovery.history.get`. A requester asks a
+pinned peer for a bounded page in a specific epoch. The serving node resolves
+the requested historical ValidatorSet from its locally verified epoch chain,
+checks every archived certificate against that set, and returns the epoch tip
+alongside the page. A missing certificate inside the advertised range is an
+error, not an empty success.
+
+`P2PNode.recover_treasury_from_network(...)` is an explicit recovery operation.
+It requires a durable local journal, an active continuous integrity monitor,
+a real rollback-anchor callback and at least two distinct pinned peer sources.
+It downloads each epoch's full history, checks page continuity and epoch tips,
+verifies every BFT certificate against locally trusted historical ValidatorSets,
+and compares the complete ordered (epoch, height, value hash) sequence from
+the sources. Only matching complete histories are passed to the recovery
+primitive. Peer count is a source-consistency check, not a substitute for BFT
+quorum signatures: every command still needs its own valid BFT certificate.
+
+After atomic journal publication, the in-memory Ledger is reopened from disk
+and the existing continuous monitor performs a fresh independent replica
+audit. Quarantine is cleared only if that audit reports quorum consistency and
+an exact local-state match. Any download, verification, anchor, recovery or
+post-recovery audit failure leaves the monitor quarantined.
+
+The current network exchange is bounded to 100 certificates per page and
+requires all peers to provide a complete history from the trusted genesis
+epoch. This version does not yet support snapshot-only/compacted-history
+transfer, automatic discovery of peers, a real anchor service, or authenticated
+automatic acquisition of historical epoch-chain material from arbitrary
+peers. Validator epoch history must already be locally trusted and verified.
