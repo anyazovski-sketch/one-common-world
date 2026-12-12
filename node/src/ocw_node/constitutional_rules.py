@@ -35,19 +35,21 @@ def default_ruleset() -> dict[str, Any]:
         "protocol": RULESET_PROTOCOL,
         "protocol_version": RULESET_VERSION,
         "revision": 1,
-        "governance": {
-            "quorum": {"numerator": 1, "denominator": 2},
-            "approval": {"numerator": 2, "denominator": 3},
-            "amendment_approval": {"numerator": 3, "denominator": 4},
-            "vote_duration_seconds": 604800,
-        },
-        "census": {"eligible_statuses": ["active"], "one_vote_per_one_id": True},
-        "validators": {
-            "minimum_count": 4,
-            "require_one_id_control": True,
-            "require_new_key_proof": True,
-            "epoch_step": 1,
-            "transition_quorum": "2f+1",
+        "rules": {
+            "governance": {
+                "quorum": {"numerator": 1, "denominator": 2},
+                "approval": {"numerator": 2, "denominator": 3},
+                "amendment_approval": {"numerator": 3, "denominator": 4},
+                "vote_duration_seconds": 604800,
+            },
+            "census": {"eligible_statuses": ["active"], "one_vote_per_one_id": True},
+            "validators": {
+                "minimum_count": 4,
+                "require_one_id_control": True,
+                "require_new_key_proof": True,
+                "epoch_step": 1,
+                "transition_quorum": "2f+1",
+            },
         },
     }
 
@@ -181,6 +183,37 @@ class ConstitutionalRulesEngine:
     @property
     def active_revision(self) -> int:
         return self.active()["revision"]
+
+    def get_by_hash(self, digest: str) -> dict[str, Any]:
+        with sqlite3.connect(self.database) as db:
+            row = db.execute(
+                "SELECT ruleset_json FROM constitutional_rulesets WHERE ruleset_hash=?",
+                (digest,)).fetchone()
+        if row is None:
+            raise RulesEngineError("unknown or unratified ruleset hash")
+        rules = json.loads(row[0])
+        if ruleset_hash(rules) != digest:
+            raise RulesEngineError("persisted ruleset hash verification failed")
+        return rules
+
+    def hash_at(self, epoch: int, height: int) -> str:
+        if any(isinstance(x, bool) or not isinstance(x, int) or x < 0 for x in (epoch, height)):
+            raise RulesEngineError("checkpoint epoch/height must be non-negative integers")
+        with sqlite3.connect(self.database) as db:
+            row = db.execute(
+                "SELECT ruleset_hash FROM constitutional_rulesets "
+                "WHERE activation_epoch < ? OR (activation_epoch = ? AND activation_height <= ?) "
+                "ORDER BY activation_epoch DESC, activation_height DESC, revision DESC LIMIT 1",
+                (epoch, epoch, height)).fetchone()
+        if row is None:
+            raise RulesEngineError("no constitutional ruleset is active at this checkpoint")
+        return row[0]
+
+    def verify_checkpoint_ruleset(self, epoch: int, height: int, digest: str) -> bool:
+        if self.hash_at(epoch, height) != digest:
+            raise RulesEngineError("checkpoint references a stale or non-active ruleset")
+        self.get_by_hash(digest)
+        return True
 
     def activation_command(self, accepted_bundle: Mapping[str, Any]) -> dict[str, Any]:
         self.verify_bundle(accepted_bundle)
