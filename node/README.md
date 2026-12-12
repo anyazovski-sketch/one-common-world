@@ -862,7 +862,18 @@ cross-database transaction. See
 - backup verification against a trusted signer and a mandatory external
   rollback-anchor callback.
 
+P2P exposes `treasury.replica.attestation.get` for fresh nonce-bound signed
+validator reports. Unified Node Bootstrap collects reports from the active
+validator set, verifies distinct signatures and a matching quorum, and compares
+the local Ledger commitment with the quorum commitment before admission.
+Insufficient quorum, valid divergence, unavailable local Treasury state, or a
+local/quorum mismatch keeps the node quarantined. Observer nodes do not need a
+validator signing key; they collect reports from configured, pinned validator
+peers. Validator deployments must configure
+`treasury_replica_attestation_provider(epoch, height, nonce)` using an
+external signer.
+
 These are integration primitives, not an HSM, off-site backup service, or
-rollback-resistant anchor. They are not yet scheduled or wired into P2P
-bootstrap. See
+rollback-resistant anchor. The audit is an admission-time check, not continuous
+monitoring. See
 `../economy/ONE-TREASURY-PRODUCTION-READINESS-SECURITY.md`.
