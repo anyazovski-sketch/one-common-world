@@ -41,3 +41,25 @@ privacy proofs are not implemented. GovernanceStore still has a legacy
 caller-supplied electorate API; governance enforcement must be migrated to CIC
 before claiming all voting is census-enforced. Cross-database atomicity,
 permissionless validator admission, and Sybil resistance remain unresolved.
+
+
+## Governance Layer binding (OCW 0.1 integration)
+
+When a GovernanceStore is configured with a ConstitutionalIdentityCensus
+verifier, its legacy caller-supplied electorate API is disabled by default.
+Voting can begin only with a valid census certificate and the matching
+quorum-certified checkpoint. The node freezes the complete locally stored
+census roster and stores the census certificate/checkpoint attachment against
+the proposal.
+
+Every signed ballot includes the census ID, root, and a Merkle membership proof.
+A ballot is rejected unless the ONE ID is in the frozen roster and the proof
+validates against the certificate. Governance bundle import re-verifies the
+census attachment, roster root, every ballot proof, and the census fields in
+the final decision. Governance P2P synchronization carries the attachment as
+part of the proposal bundle; BFT decision verification uses the same verifier.
+
+The compatibility switch `allow_legacy_electorate=True` explicitly enables
+the pre-CIC caller-supplied electorate API. It is intended only for migration
+and tests and MUST NOT be set on production nodes. Production deployments must
+configure a Census verifier on every governance node and keep the switch false.
