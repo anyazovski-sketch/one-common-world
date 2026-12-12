@@ -585,7 +585,8 @@ class P2PNode:
                 raise P2PError("invalid governance pagination request")
             return {"proposals": self.governance_store.export_proposals(limit, offset),
                     "offset": offset, "limit": limit,
-                    "total_count": self.governance_store.proposal_count()}
+                    "total_count": self.governance_store.proposal_count(),
+                    "state_hash": self.governance_store.state_hash()}
         if message_type == "governance.proposal.publish":
             self._require_bootstrap_ready()
             if self.governance_store is None:
