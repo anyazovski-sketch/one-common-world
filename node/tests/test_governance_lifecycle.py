@@ -24,6 +24,7 @@ class FakeGovernance:
         self.bundle = {
             "proposal": {"proposal_id": "p1", "created_at": 100, "kind": "referendum"},
             "state": "discussion",
+            "ballots": [],
             "census": {"certificate": {"statement": {"ruleset_hash": "rules-hash"}}},
         }
         self.transitions = []
