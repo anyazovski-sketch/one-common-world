@@ -124,9 +124,13 @@ def test_removed_validator_keeps_epoch_verification_context_but_cannot_vote(tmp_
     transition = build_transition(old, {name: key.public_key() for name, key in new_keys.items()}, 1, 41)
     digest = transition_hash(transition)
     command = {"operation": "validator.epoch_transition", "transition_hash": digest}
-    outbound = node.propose(40, command)
-    assert node._state(40)["committed_hash"] is None
-    # The activation API refuses without a quorum-committed anchor.
-    with pytest.raises(BFTError, match="has not committed"):
-        node.activate_validator_set(new, 41, digest, transition["new_set_hash"])
+    # Simulate the durable result of a previously verified 2f+1 commit certificate.
+    node._save_state(40, prepared_view=0, prepared_hash=value_digest(command),
+                     prepared_value=command, committed_hash=value_digest(command),
+                     committed_value=command)
+    assert node.activate_validator_set(new, 41, digest, transition["new_set_hash"]) is False
+    assert node.members.epoch == 31
+    assert node.active is False
+    with pytest.raises(BFTError, match="not an active validator"):
+        node.propose(41, {"x": "must not be voted"})
  
