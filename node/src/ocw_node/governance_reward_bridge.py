@@ -26,7 +26,9 @@ class GovernanceRewardBridgeError(ValueError):
 
 class GovernanceRewardBridge:
     def __init__(self, database: str | Path, wallet_binding_provider,
-                 wallet_binding_verifier, interval_seconds: float = 2.0):
+                 wallet_binding_verifier, interval_seconds: float = 2.0,
+                 decision_ledger=None, certificate_store=None,
+                 validator_set_resolver=None):
         if not callable(wallet_binding_provider) or not callable(wallet_binding_verifier):
             raise ValueError("trusted wallet binding provider and verifier are required")
         if (isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float))
@@ -36,7 +38,9 @@ class GovernanceRewardBridge:
         self.wallet_binding_provider = wallet_binding_provider
         self.wallet_binding_verifier = wallet_binding_verifier
         self.interval_seconds = float(interval_seconds)
-        self.decision_ledger = None
+        self.decision_ledger = decision_ledger
+        self.certificate_store = certificate_store
+        self.validator_set_resolver = validator_set_resolver
         self.governance_store = None
         self.treasury_ledger = None
         self.node = None
@@ -64,29 +68,36 @@ class GovernanceRewardBridge:
         configured = getattr(treasury_ledger, "reward_eligibility_validator", None)
         if getattr(configured, "__self__", None) is not self:
             raise ValueError("TreasuryLedger must be constructed with bridge.verify_payload before journal recovery")
+        if self.decision_ledger is not None and self.decision_ledger is not decision_ledger:
+            raise ValueError("bridge is bound to another Constitutional Decision Ledger")
+        if self.certificate_store is not None and self.certificate_store is not node.certificate_store:
+            raise ValueError("bridge is bound to another BFT certificate archive")
         self.node = node
         self.decision_ledger = decision_ledger
+        self.certificate_store = node.certificate_store
         self.governance_store = governance_store
         self.treasury_ledger = treasury_ledger
         self.reward_engine = ONERewardEngine(
             treasury_ledger, RewardEligibilityPolicy(self.verify_payload))
 
     def _certificate_for(self, finalized: Mapping[str, Any]) -> Mapping[str, Any] | None:
-        node = self.node
-        if node is None or node.certificate_store is None:
+        store = self.certificate_store
+        if store is None:
             return None
         epoch, height = finalized["epoch"], finalized["height"]
         try:
-            if epoch == node.consensus_engine.members.epoch:
-                certificates = node.certificate_store.export_range(height, 1)
+            if epoch == store.engine.members.epoch:
+                certificates = store.export_range(height, 1)
                 if len(certificates) != 1:
                     return None
                 certificate = certificates[0]
-                if not node.certificate_store.verify(certificate):
+                if not store.verify(certificate):
                     return None
             else:
-                members = node._verified_validator_set_for_epoch(epoch)
-                certificates = node.certificate_store.export_epoch_range(epoch, height, 1, members)
+                if not callable(self.validator_set_resolver):
+                    return None
+                members = self.validator_set_resolver(epoch)
+                certificates = store.export_epoch_range(epoch, height, 1, members)
                 if len(certificates) != 1:
                     return None
                 from .commit_sync import verify_commit_certificate_for_members
@@ -162,11 +173,6 @@ class GovernanceRewardBridge:
             }
             if not all(isinstance(binding[key], str) and binding[key] for key in binding):
                 return False
-            identity = self.node.registry.get_current(beneficiary) if self.node is not None else None
-            if not isinstance(identity, Mapping):
-                return False
-            from .one_id import verify_one_id
-            verify_one_id(identity, expected_one_id=beneficiary)
             return self.wallet_binding_verifier(binding) is True
         except Exception:
             return False
