@@ -108,3 +108,35 @@ def test_governance_proposal_replicates_over_pinned_p2p(tmp_path):
         finally:
             await source.close()
     asyncio.run(scenario())
+
+
+def test_accepted_validator_proposal_builds_epoch_transition_certificate(tmp_path):
+    from ocw_node.consensus import ValidatorSet
+
+    registry = SQLiteRegistry(tmp_path / "registry.sqlite")
+    candidate_doc, candidate_key = participant(registry, "ai_agent")
+    old_key, _ = generate_keypair()
+    old_set = ValidatorSet(0, {"old-validator": old_key.public_key()}, 0)
+    governance = GovernanceStore(tmp_path / "governance.sqlite", registry)
+    proposal = governance.create_proposal(
+        candidate_doc["one_id"], candidate_key, "validator_set",
+        "Admit candidate", "The candidate volunteers to operate a validator.",
+        {"new_validators": [{
+            "validator_id": "candidate-validator",
+            "public_key": candidate_doc["controller"]["public_key"],
+            "candidate_one_id": candidate_doc["one_id"],
+        }], "fault_tolerance": 0, "activation_height": 20}, now=1)
+    governance.start_voting(proposal["proposal_id"], [candidate_doc["one_id"]], now=2)
+    governance.cast_vote(proposal["proposal_id"], candidate_doc["one_id"], candidate_key, "yes", now=3)
+    governance.close_voting(proposal["proposal_id"], now=4)
+    package = governance.create_validator_transition(
+        proposal["proposal_id"], old_set, {"old-validator": old_key},
+        {"candidate-validator": candidate_key})
+    assert package["transition"]["to_epoch"] == 1
+    assert package["governance_bundle"]["state"] == "accepted"
+    assert governance.verify_governed_validator_transition(
+        package["governance_bundle"], package["transition"])
+    tampered = dict(package["transition"])
+    tampered["activation_height"] = 21
+    with pytest.raises(GovernanceError, match="does not exactly match"):
+        governance.verify_governed_validator_transition(package["governance_bundle"], tampered)
