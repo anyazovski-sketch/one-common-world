@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://onecommonworld.org/protocol/schemas/guardian-node.schema.json",
+  "title": "OCW Guardian Node Descriptor",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "protocol_version", "guardian_id", "signing_key", "endpoints", "capabilities", "created_at", "signature"],
+  "properties": {
+    "protocol": {"const": "ocw"},
+    "protocol_version": {"const": "0.1.0"},
+    "guardian_id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"},
+    "signing_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "encoding", "public_key"],
+      "properties": {
+        "algorithm": {"const": "Ed25519"},
+        "encoding": {"const": "base64url-nopad"},
+        "public_key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}
+      }
+    },
+    "endpoints": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "format": "uri"}},
+    "capabilities": {"type": "array", "uniqueItems": true, "items": {"type": "string", "enum": ["one-id-recovery", "guardian-key-rotation", "audit-log"]}},
+    "created_at": {"type": "string", "format": "date-time"},
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "encoding", "value"],
+      "properties": {
+        "algorithm": {"const": "Ed25519"},
+        "encoding": {"const": "base64url-nopad"},
+        "value": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$"}
+      }
+    }
+  }
+}
