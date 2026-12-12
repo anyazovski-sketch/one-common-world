@@ -51,7 +51,7 @@ def test_replica_audit_fails_closed_on_valid_divergent_replica(tmp_path):
     }
     for ledger in ledgers.values():
         ledger.fund_genesis("10000", event_id="genesis")
-    ledgers["v3"].fund_genesis("100", event_id="extra-genesis")
+    ledgers["v3"].fund_genesis("100", event_id="extra-genesis", idempotency_key="genesis:extra")
     attestations = [
         create_replica_attestation(ledgers[name], name, 0, 8, "fresh-audit-nonce-0002", _signer(key))
         for name, key in keys.items()
