@@ -366,6 +366,14 @@ class GovernanceStore:
         pid = proposal.get("proposal_id")
         if not isinstance(pid, str):
             raise GovernanceError("invalid proposal ID")
+        bundle_state = bundle.get("state", "discussion")
+        if bundle_state not in STATES:
+            raise GovernanceError("invalid governance bundle state")
+        electorate = bundle.get("electorate_snapshot", [])
+        if not isinstance(electorate, list) or len(set(electorate)) != len(electorate):
+            raise GovernanceError("bundle must include a unique electorate snapshot")
+        if not electorate and (bundle_state != "discussion" or bundle.get("ballots") or bundle.get("decision")):
+            raise GovernanceError("only a discussion-stage proposal may have an empty electorate")
         with self._connect() as db:
             existing = db.execute("SELECT proposal_json FROM governance_proposals WHERE proposal_id=?", (pid,)).fetchone()
             if existing and json.loads(existing["proposal_json"]) != dict(proposal):
@@ -378,19 +386,15 @@ class GovernanceStore:
                 db.execute("UPDATE governance_proposals SET state='voting' WHERE proposal_id=? AND state='discussion'", (pid,))
         for comment in bundle.get("comments", []):
             self._verify_action(comment)
+            if (comment.get("protocol") != "ocw-governance-comment"
+                    or comment.get("protocol_version") != "0.1.0"
+                    or not isinstance(comment.get("text"), str)):
+                raise GovernanceError("malformed governance comment")
             if comment.get("proposal_id") != pid:
                 raise GovernanceError("comment references another proposal")
             with self._connect() as db:
                 db.execute("INSERT OR IGNORE INTO governance_comments VALUES(?,?,?,?)",
                            (comment["comment_id"], pid, rfc8785.dumps(comment), comment["created_at"]))
-        electorate = bundle.get("electorate_snapshot", [])
-        if not isinstance(electorate, list) or len(set(electorate)) != len(electorate):
-            raise GovernanceError("bundle must include a unique electorate snapshot")
-        bundle_state = bundle.get("state", "discussion")
-        if bundle_state not in STATES:
-            raise GovernanceError("invalid governance bundle state")
-        if not electorate and (bundle_state != "discussion" or bundle.get("ballots") or bundle.get("decision")):
-            raise GovernanceError("only a discussion-stage proposal may have an empty electorate")
         for one_id in electorate:
             document = self.registry.get_current(one_id)
             if not isinstance(document, Mapping):
@@ -401,6 +405,10 @@ class GovernanceStore:
                            [(pid, one_id) for one_id in electorate])
         for ballot in bundle.get("ballots", []):
             self._verify_action(ballot)
+            if (ballot.get("protocol") != "ocw-governance-ballot"
+                    or ballot.get("protocol_version") != "0.1.0"
+                    or ballot.get("choice") not in {"yes", "no", "abstain"}):
+                raise GovernanceError("malformed governance ballot")
             if ballot.get("signer_one_id") not in set(electorate):
                 raise GovernanceError("ballot signer is outside the electorate snapshot")
             if ballot.get("proposal_id") != pid:
