@@ -207,3 +207,93 @@ def test_jcs_hashing_is_deterministic_and_rejects_float_values():
     assert canonical_bytes({"b": 2, "a": 1}) == canonical_bytes({"a": 1, "b": 2})
     with pytest.raises(LedgerError, match="AMOUNT_INVALID"):
         canonical_bytes({"amount": 1.25})
+
+
+def test_persistence_recovers_balances_reservations_and_payment_state(tmp_path):
+    journal_path = tmp_path / "treasury.jsonl"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("10000", event_id="persist-genesis")
+    ledger.reserve(
+        reservation_id="persist-res", award_id="persist-award",
+        beneficiary_one_id="oneid-persist", destination_wallet="wallet-persist",
+        amount_atomic="6000", event_id="persist-reserve",
+        idempotency_key="persist-reserve-key",
+    )
+    ledger.authorize_payment(
+        "persist-pay", "persist-res", "2000", "wallet-persist", "persist-auth"
+    )
+    ledger.settle_payment(
+        "persist-pay", "2000", "wallet-persist", "persist-settle",
+        "persist-settle-key", "persist-chain-tx",
+    )
+
+    recovered = TreasuryLedger(storage_path=journal_path)
+    assert recovered.available_atomic == 4000
+    assert recovered.reserved_atomic == 4000
+    assert recovered.balance("TREASURY_SETTLEMENT_OUTFLOW") == 2000
+    assert recovered.verify_hash_chain()
+
+    # A settled payment remains settled after restart and cannot be paid twice.
+    assert not recovered.settle_payment(
+        "persist-pay", "2000", "wallet-persist", "replay-settle",
+        "replay-settle-key", "persist-chain-tx",
+    )
+    assert recovered.reserved_atomic == 4000
+
+    # Remaining unspent reservation can still be released after recovery.
+    assert recovered.release(
+        "persist-res", "4000", "project-completed", "persist-release",
+        "persist-release-key",
+    )
+    assert recovered.available_atomic == 8000
+    assert recovered.reserved_atomic == 0
+
+
+def test_persistence_rejects_modified_journal_record(tmp_path):
+    from ocw_node.treasury_persistence import PersistenceError
+
+    journal_path = tmp_path / "treasury.jsonl"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("10000", event_id="tamper-genesis")
+    original = journal_path.read_text()
+    journal_path.write_text(original.replace('"10000"', '"90000"', 1))
+
+    with pytest.raises(PersistenceError, match="JOURNAL_HASH_MISMATCH"):
+        TreasuryLedger(storage_path=journal_path)
+
+
+def test_persistence_rejects_truncated_final_record(tmp_path):
+    from ocw_node.treasury_persistence import PersistenceError
+
+    journal_path = tmp_path / "treasury.jsonl"
+    ledger = TreasuryLedger(storage_path=journal_path)
+    ledger.fund_genesis("100", event_id="truncated-genesis")
+    with journal_path.open("ab") as stream:
+        stream.write(b'{"partial":')
+
+    with pytest.raises(PersistenceError, match="JOURNAL_TRUNCATED"):
+        TreasuryLedger(storage_path=journal_path)
+
+
+def test_persistence_rejects_wrong_ledger_identity(tmp_path):
+    from ocw_node.treasury_persistence import PersistenceError
+
+    journal_path = tmp_path / "treasury.jsonl"
+    ledger = TreasuryLedger(ledger_id="ledger-A", storage_path=journal_path)
+    ledger.fund_genesis("100", event_id="identity-genesis")
+
+    with pytest.raises(PersistenceError, match="JOURNAL_RECORD_SCHEMA_INVALID"):
+        TreasuryLedger(ledger_id="ledger-B", storage_path=journal_path)
+
+
+def test_failed_persistence_does_not_mutate_in_memory_balances(tmp_path):
+    from ocw_node.treasury_persistence import TreasuryJournalStore, PersistenceError
+
+    ledger = TreasuryLedger(storage_path=tmp_path / "treasury.jsonl")
+    ledger._store = TreasuryJournalStore(tmp_path / "missing" / "journal.jsonl")
+    # Force a write failure after validation but before the in-memory commit.
+    ledger._store.path = tmp_path / "missing" / "not-created" / "journal.jsonl"
+    with pytest.raises(PersistenceError, match="JOURNAL_WRITE_FAILED"):
+        ledger.fund_genesis("500", event_id="disk-failure")
+    assert ledger.available_atomic == 0
+    assert ledger.journal == ()
