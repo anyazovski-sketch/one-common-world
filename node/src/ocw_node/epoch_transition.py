@@ -305,10 +305,28 @@ class EpochTransitionStore:
         index = epoch - self.genesis_set.epoch - 1
         if index < 0 or index >= len(chain):
             raise EpochTransitionError("validator epoch history is incomplete")
-        transition = chain[index]["transition"]
-        if transition["to_epoch"] != epoch:
+        current = self.genesis_set
+        for certificate in chain[:index + 1]:
+            transition = certificate["transition"]
+            if transition["from_epoch"] != current.epoch:
+                raise EpochTransitionError("validator epoch history is not contiguous")
+            anchor = self.get_commit_anchor(transition["to_epoch"])
+            if anchor is None:
+                raise EpochTransitionError("validator epoch transition is missing its old-set BFT commit anchor")
+            from .commit_sync import verify_commit_certificate_for_members
+            try:
+                verify_commit_certificate_for_members(anchor, current)
+            except Exception as exc:
+                raise EpochTransitionError("invalid historical validator epoch commit anchor: " + str(exc)) from exc
+            if (anchor.get("height") != transition["activation_height"] - 1
+                    or anchor.get("value") != {
+                        "operation": "validator.epoch_transition",
+                        "transition_hash": transition_hash(transition)}):
+                raise EpochTransitionError("historical validator epoch anchor does not bind its transition")
+            current = self._set_from_transition(transition)
+        if current.epoch != epoch:
             raise EpochTransitionError("validator epoch history is not contiguous")
-        return self._set_from_transition(transition)
+        return current
 
     @property
     def latest_set(self) -> ValidatorSet:
