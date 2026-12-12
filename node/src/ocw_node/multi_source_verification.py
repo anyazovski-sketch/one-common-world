@@ -124,8 +124,8 @@ class MultiSourceStateVerifier:
         if len(self.peer_to_validator) < validator_set.quorum_size:
             raise MultiSourceVerificationError("not enough distinct validator sources for quorum")
 
-    async def _call(self, callback, *args):
-        result = callback(*args)
+    async def _call(self, callback, *args, **kwargs):
+        result = callback(*args, **kwargs)
         return await result if inspect.isawaitable(result) else result
 
     async def verify(self, *, expected_epoch: int, expected_height: int,
