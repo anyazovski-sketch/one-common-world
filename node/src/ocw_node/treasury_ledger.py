@@ -849,7 +849,13 @@ class TreasuryLedger:
     @_synchronized
     def validate_consensus_command(self, epoch, height, value, digest):
         event = self._consensus_event(epoch, height, value, digest)
-        shadow = TreasuryLedger(self.ledger_id, wallet_transfer_validator=self.wallet_transfer_validator, wallet_deposit_validator=self.wallet_deposit_validator, allocation_authorization_validator=self.allocation_authorization_validator)
+        shadow = TreasuryLedger(
+            self.ledger_id,
+            wallet_transfer_validator=self.wallet_transfer_validator,
+            wallet_deposit_validator=self.wallet_deposit_validator,
+            allocation_authorization_validator=self.allocation_authorization_validator,
+            reward_eligibility_validator=self.reward_eligibility_validator,
+        )
         shadow._balances = dict(self._balances)
         shadow._journal = list(self._journal)
         shadow._idempotency = dict(self._idempotency)
