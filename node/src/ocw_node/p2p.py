@@ -27,7 +27,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message"}
 
 
 class P2PError(ValueError):
@@ -145,7 +145,8 @@ class P2PNode:
     def __init__(self, private_key: Ed25519PrivateKey,
                  trusted_peers: Mapping[str, Ed25519PublicKey],
                  registry: SQLiteRegistry, state_db: str | Path,
-                 guardian=None, server_ssl_context=None, client_ssl_context=None):
+                 guardian=None, server_ssl_context=None, client_ssl_context=None,
+                 consensus_engine=None, consensus_peers: Mapping[str, tuple[str, int]] | None = None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -153,6 +154,8 @@ class P2PNode:
         self.guardian = guardian
         self.server_ssl_context = server_ssl_context
         self.client_ssl_context = client_ssl_context
+        self.consensus_engine = consensus_engine
+        self.consensus_peers = dict(consensus_peers or {})
         self.state_db = str(state_db)
         self.server = None
         self._seen_lock = asyncio.Lock()
@@ -253,6 +256,20 @@ class P2PNode:
             if not isinstance(approval, Mapping):
                 raise P2PError("recovery.approval requires approval")
             return {"relayed": True, "guardian_id": approval.get("guardian_id")}
+        if message_type == "consensus.message":
+            if self.consensus_engine is None:
+                raise P2PError("this node has no BFT consensus engine configured")
+            message = payload.get("message")
+            if not isinstance(message, Mapping):
+                raise P2PError("consensus.message requires a signed message")
+            outbound = self.consensus_engine.receive(message)
+            if outbound and self.consensus_peers:
+                await self.broadcast(self.consensus_peers, "consensus.message",
+                                     {"message": outbound[0]})
+                for item in outbound[1:]:
+                    await self.broadcast(self.consensus_peers, "consensus.message",
+                                         {"message": item})
+            return {"accepted": True, "outbound_count": len(outbound)}
         raise P2PError("unsupported P2P message")
 
     async def request(self, peer_id: str, host: str, port: int,
