@@ -424,6 +424,8 @@ class TreasuryLedger:
             if rules.get(payload["reward_type"]) != (
                     payload["beneficiary_role"], payload["amount_atomic"]):
                 raise PersistenceError("JOURNAL_REWARD_CLAIM_RULE_INVALID")
+            if payload["reward_type"] == "REFERENDUM_VOTE" and coauthors:
+                raise PersistenceError("JOURNAL_REWARD_CLAIM_SCHEMA_INVALID")
             if payload["reward_type"] == "ACCEPTED_INITIATIVE" and coauthors:
                 raise PersistenceError("JOURNAL_INITIATIVE_COAUTHOR_POLICY_REQUIRED")
             expected_claim_id = "reward:" + sha256(canonical_bytes({
