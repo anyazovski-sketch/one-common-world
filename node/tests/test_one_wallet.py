@@ -23,17 +23,23 @@ def setup_wallets(tmp_path=None):
         },
     }
     policy = WalletAuthorizationPolicy(lambda wallet: records[wallet])
-    ledger = TreasuryLedger(storage_path=(tmp_path / "treasury.jsonl") if tmp_path else None,
-                            wallet_transfer_validator=policy.verify_payload)
+    ledger = TreasuryLedger(
+        storage_path=(tmp_path / "treasury.jsonl") if tmp_path else None,
+        wallet_transfer_validator=policy.verify_payload,
+        wallet_deposit_validator=lambda payload: payload.get("proof_digest") == "sha256:" + "d" * 64)
     engine = ONEWalletEngine(ledger, policy)
-    # Test-only genesis fixture: the opening record seeds an existing wallet balance.
-    ledger._commit("wallet-fixture", "economy.wallet.genesis.fixture.v1", "test",
-                   "wallet-fixture", {"wallet": "wallet-sender"}, [
-        __import__("ocw_node.treasury_ledger", fromlist=["Posting"]).Posting(
-            wallet_account_id("wallet-sender"), "DEBIT", "100000"),
-        __import__("ocw_node.treasury_ledger", fromlist=["Posting"]).Posting(
-            "TREASURY_OPENING_EQUITY", "CREDIT", "100000"),
-    ])
+    deposit = {
+        "event_id": "wallet-deposit:deposit-1",
+        "event_type": "economy.wallet.deposit.settled.v1",
+        "idempotency_key": "deposit-1",
+        "payload": {
+            "deposit_id": "deposit-1", "wallet_id": "wallet-sender",
+            "one_id": "oneid-human", "amount_atomic": "100000",
+            "settlement_reference": "external-settlement-001",
+            "proof_digest": "sha256:" + "d" * 64,
+        },
+    }
+    engine.apply_finalized_deposit(deposit)
     return ledger, engine, sender_key, records
 
 
@@ -69,7 +75,8 @@ def test_wallet_transfer_settles_atomically_and_routes_fee(tmp_path):
     assert engine.balance_atomic("wallet-recipient") == 10000
     assert ledger.balance("TREASURY_AVAILABLE") == 26
     assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 25
-    assert sum(ledger.balances().values()) == 100000
+    assert (engine.balance_atomic("wallet-sender") + engine.balance_atomic("wallet-recipient")
+            + ledger.balance("TREASURY_AVAILABLE") + ledger.balance("REWARD_RESERVE_AVAILABLE")) == 100000
     assert ledger.verify_hash_chain()
 
 
@@ -146,4 +153,36 @@ def test_bft_submission_does_not_mutate_balance_before_finality():
                     "nonce":1,"fee_parameter_version":"ONE-FEE-0.1.2"})))
     result = asyncio.run(run())
     assert result["submitted"] is True and calls[0][3] == 9
+    assert engine.balance_atomic("wallet-sender") == 100000
+
+def test_wallet_transfer_state_recovers_from_durable_journal(tmp_path):
+    ledger, engine, key, records = setup_wallets(tmp_path)
+    event = signed_transfer(engine, key)
+    engine.apply_finalized_transfer(event)
+    recovered = TreasuryLedger(
+        storage_path=tmp_path / "treasury.jsonl",
+        wallet_transfer_validator=engine.authorization_policy.verify_payload,
+        wallet_deposit_validator=lambda payload: payload.get("proof_digest") == "sha256:" + "d" * 64)
+    assert recovered.balance(wallet_account_id("wallet-sender")) == 89949
+    assert recovered.balance(wallet_account_id("wallet-recipient")) == 10000
+    assert recovered.balance("TREASURY_AVAILABLE") == 26
+    assert recovered.balance("REWARD_RESERVE_AVAILABLE") == 25
+    assert recovered._wallet_nonces["wallet-sender"] == 1
+    assert recovered.verify_hash_chain()
+
+
+def test_deposit_requires_external_settlement_proof(tmp_path):
+    ledger, engine, key, _ = setup_wallets(tmp_path)
+    bad = {
+        "event_id": "wallet-deposit:deposit-bad",
+        "event_type": "economy.wallet.deposit.settled.v1",
+        "idempotency_key": "deposit-bad",
+        "payload": {
+            "deposit_id": "deposit-bad", "wallet_id": "wallet-sender",
+            "one_id": "oneid-human", "amount_atomic": "10",
+            "settlement_reference": "not-final", "proof_digest": "sha256:" + "0" * 64,
+        },
+    }
+    with pytest.raises(LedgerError, match="WALLET_DEPOSIT_PROOF_INVALID"):
+        engine.apply_finalized_deposit(bad)
     assert engine.balance_atomic("wallet-sender") == 100000
