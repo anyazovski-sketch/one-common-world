@@ -193,6 +193,8 @@ class EpochTransitionStore:
             db.execute("""CREATE TABLE IF NOT EXISTS epoch_commit_anchors (
                 to_epoch INTEGER PRIMARY KEY, anchor_epoch INTEGER NOT NULL,
                 anchor_height INTEGER NOT NULL, certificate_json BLOB NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS epoch_governance_authorizations (
+                to_epoch INTEGER PRIMARY KEY, bundle_json BLOB NOT NULL)""")
         self._load_chain()
 
     def _connect(self):
@@ -334,6 +336,31 @@ class EpochTransitionStore:
             db.commit()
         return True
 
+    def record_governance_authorization(self, to_epoch: int, bundle: Mapping[str, Any]) -> bool:
+        chain = self._load_chain()
+        index = to_epoch - self.genesis_set.epoch - 1
+        if isinstance(to_epoch, bool) or not isinstance(to_epoch, int) or index < 0 or index >= len(chain):
+            raise EpochTransitionError("unknown target epoch for governance authorization")
+        encoded = rfc8785.dumps(dict(bundle)).decode("utf-8")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT bundle_json FROM epoch_governance_authorizations WHERE to_epoch=?",
+                             (to_epoch,)).fetchone()
+            if row:
+                if json.loads(row["bundle_json"]) != dict(bundle):
+                    raise EpochTransitionError("conflicting governance authorization for epoch")
+                db.commit()
+                return False
+            db.execute("INSERT INTO epoch_governance_authorizations VALUES(?,?)", (to_epoch, encoded))
+            db.commit()
+        return True
+
+    def get_governance_authorization(self, to_epoch: int) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT bundle_json FROM epoch_governance_authorizations WHERE to_epoch=?",
+                             (to_epoch,)).fetchone()
+        return None if row is None else json.loads(row["bundle_json"])
+
     def get_commit_anchor(self, to_epoch: int) -> dict[str, Any] | None:
         with self._connect() as db:
             row = db.execute("SELECT certificate_json FROM epoch_commit_anchors WHERE to_epoch=?",
@@ -345,7 +372,8 @@ class EpochTransitionStore:
         for certificate in self._load_chain():
             epoch = certificate["transition"]["to_epoch"]
             result.append({"transition_certificate": certificate,
-                           "commit_certificate": self.get_commit_anchor(epoch)})
+                           "commit_certificate": self.get_commit_anchor(epoch),
+                           "governance_bundle": self.get_governance_authorization(epoch)})
         return result
 
     def export_chain(self) -> list[dict[str, Any]]:
