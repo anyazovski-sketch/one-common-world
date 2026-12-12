@@ -211,6 +211,13 @@ class SQLiteRegistry:
                     statement_hash TEXT NOT NULL,
                     consumed_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS consensus_applied (
+                    epoch INTEGER NOT NULL,
+                    height INTEGER NOT NULL,
+                    value_hash TEXT NOT NULL,
+                    applied_at TEXT NOT NULL,
+                    PRIMARY KEY(epoch, height)
+                );
             """)
 
     def _connect(self):
@@ -219,6 +226,126 @@ class SQLiteRegistry:
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA journal_mode = WAL")
         return db
+
+    def apply_consensus_command(self, epoch: int, height: int,
+                                command: Mapping[str, Any], value_hash: str,
+                                now: datetime | None = None) -> bool:
+        """Atomically apply one finalized BFT command; exact replays are idempotent.
+
+        Returns True when applied now and False when the same epoch/height/hash
+        was already applied. A conflicting command at an occupied slot is rejected.
+        """
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
+            raise DistributedOneIDError("invalid consensus epoch")
+        if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+            raise DistributedOneIDError("invalid consensus height")
+        if not isinstance(command, Mapping):
+            raise DistributedOneIDError("consensus command must be an object")
+        calculated_hash = hashlib.sha256(rfc8785.dumps(dict(command))).hexdigest()
+        if calculated_hash != value_hash:
+            raise DistributedOneIDError("consensus command hash mismatch")
+        operation = command.get("operation")
+        document = command.get("document")
+        if operation not in {"identity.genesis", "identity.transition"} or not isinstance(document, Mapping):
+            raise DistributedOneIDError("unsupported consensus command")
+        request_id = command.get("request_id")
+        if operation == "identity.genesis" and set(command) != {"operation", "document"}:
+            raise DistributedOneIDError("genesis command has unexpected fields")
+        if operation == "identity.transition" and set(command) - {"operation", "document", "request_id"}:
+            raise DistributedOneIDError("transition command has unexpected fields")
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            applied = db.execute(
+                "SELECT value_hash FROM consensus_applied WHERE epoch=? AND height=?",
+                (epoch, height),
+            ).fetchone()
+            if applied:
+                if applied["value_hash"] != value_hash:
+                    raise DistributedOneIDError("conflicting command already occupies this consensus height")
+                db.commit()
+                return False
+
+            if operation == "identity.genesis":
+                if not verify_one_id(document) or document.get("revision") != 1:
+                    raise DistributedOneIDError("only a valid revision-1 identity can be committed as genesis")
+                one_id = document["one_id"]
+                if db.execute("SELECT 1 FROM identities WHERE one_id=?", (one_id,)).fetchone():
+                    raise DistributedOneIDError("ONE ID is already registered; genesis cannot overwrite it")
+                digest = _document_hash(document)
+                encoded = json.dumps(document, sort_keys=True, separators=(",", ":"))
+                db.execute(
+                    "INSERT INTO identities(one_id,revision,document_hash,document_json) VALUES(?,?,?,?)",
+                    (one_id, 1, digest, encoded),
+                )
+                db.execute(
+                    "INSERT INTO transitions(one_id,revision,document_hash,document_json) VALUES(?,?,?,?)",
+                    (one_id, 1, digest, encoded),
+                )
+            else:
+                one_id = document.get("one_id")
+                if not isinstance(one_id, str):
+                    raise DistributedOneIDError("transition command document has no ONE ID")
+                row = db.execute(
+                    "SELECT revision,document_hash,document_json FROM identities WHERE one_id=?",
+                    (one_id,),
+                ).fetchone()
+                if not row:
+                    raise DistributedOneIDError("ONE ID is not registered")
+                previous = json.loads(row["document_json"])
+                if document.get("revision") != row["revision"] + 1:
+                    raise DistributedOneIDError("candidate is stale or skips a revision")
+                if not verify_one_id_transition(previous, document):
+                    raise DistributedOneIDError("candidate transition proof is invalid")
+                transition = document.get("transition", {})
+                if transition.get("type") == "threshold_recovery":
+                    issued = _parse_utc(transition.get("issued_at"))
+                    current_time = now or datetime.now(timezone.utc)
+                    if issued.timestamp() > current_time.timestamp() + MAX_CLOCK_SKEW_SECONDS:
+                        raise DistributedOneIDError("recovery approvals are issued in the future")
+                    if current_time.timestamp() > issued.timestamp() + MAX_REQUEST_LIFETIME_SECONDS:
+                        raise DistributedOneIDError("recovery approvals have expired")
+                    if not isinstance(request_id, str) or not 22 <= len(request_id) <= 128 or not request_id.isascii() or not all(ch.isalnum() or ch in "-_" for ch in request_id):
+                        raise DistributedOneIDError("invalid recovery request_id")
+                    if transition.get("nonce") != request_id:
+                        raise DistributedOneIDError("recovery request_id does not match signed transition nonce")
+                    if db.execute("SELECT 1 FROM consumed_requests WHERE request_id=?", (request_id,)).fetchone():
+                        raise DistributedOneIDError("recovery request_id has already been consumed")
+                    statement_hash = _document_hash({
+                        "one_id": one_id,
+                        "previous_revision": previous["revision"],
+                        "previous_document_hash": row["document_hash"],
+                        "new_revision": document["revision"],
+                        "new_controller_public_key": document["controller"]["public_key"],
+                        "request_id": request_id,
+                    })
+                    db.execute(
+                        "INSERT INTO consumed_requests(request_id,one_id,statement_hash,consumed_at) VALUES(?,?,?,?)",
+                        (request_id, one_id, statement_hash, (now or datetime.now(timezone.utc)).isoformat()),
+                    )
+                elif request_id is not None:
+                    raise DistributedOneIDError("request_id is only valid for threshold recovery")
+                digest = _document_hash(document)
+                encoded = json.dumps(document, sort_keys=True, separators=(",", ":"))
+                db.execute(
+                    "INSERT INTO transitions(one_id,revision,document_hash,document_json,request_id) VALUES(?,?,?,?,?)",
+                    (one_id, document["revision"], digest, encoded, request_id),
+                )
+                db.execute(
+                    "UPDATE identities SET revision=?,document_hash=?,document_json=? WHERE one_id=?",
+                    (document["revision"], digest, encoded, one_id),
+                )
+            db.execute(
+                "INSERT INTO consensus_applied(epoch,height,value_hash,applied_at) VALUES(?,?,?,?)",
+                (epoch, height, value_hash, (now or datetime.now(timezone.utc)).isoformat()),
+            )
+            db.commit()
+            return True
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def register_genesis(self, document: Mapping[str, Any]) -> None:
         if not verify_one_id(document) or document["revision"] != 1:
