@@ -180,6 +180,8 @@ class P2PNode:
                 raise P2PError("P2P, Governance and Census must share the same Constitutional Rules Engine instance")
             if governance_store.census_manager is None or governance_store.census_manager.rules_engine is not self.rules_engine:
                 raise P2PError("Constitutional Census must use the same Constitutional Rules Engine")
+            governance_store.admission_gate = self._require_bootstrap_ready
+            governance_store.census_manager.admission_gate = self._require_bootstrap_ready
         self.decision_ledger = (ConstitutionalDecisionLedger(
             str(state_db) + ".decision-ledger.sqlite3", governance_store)
             if governance_store is not None else None)
@@ -787,6 +789,7 @@ class P2PNode:
 
     async def broadcast_governance_proposal(self, proposal_id: str,
                                             peer_addresses: Mapping[str, tuple[str, int]]) -> int:
+        self._require_bootstrap_ready()
         if self.governance_store is None:
             raise P2PError("this node has no governance store configured")
         bundle = self.governance_store.get_proposal(proposal_id)
@@ -929,6 +932,7 @@ class P2PNode:
     async def broadcast_epoch_transition(self, transition_certificate: Mapping[str, Any],
                                           commit_certificate: Mapping[str, Any],
                                           governance_bundle: Mapping[str, Any] | None = None) -> int:
+        self._require_bootstrap_ready()
         if self.epoch_store is None:
             raise P2PError("validator epoch transition store is not configured")
         if not self.consensus_peers:
@@ -950,6 +954,7 @@ class P2PNode:
                    and result.get("accepted") is True)
 
     def activate_validator_epoch(self, next_height: int) -> bool:
+        self._require_bootstrap_ready()
         if self.epoch_store is None or self.consensus_engine is None:
             raise P2PError("validator epoch transition store is not configured")
         target_epoch = self.consensus_engine.members.epoch + 1
