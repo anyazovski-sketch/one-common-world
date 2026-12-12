@@ -9,6 +9,7 @@ from ocw_node.crypto import generate_keypair
 from ocw_node.treasury_fast_recovery import recover_treasury_from_snapshot
 from ocw_node.treasury_ledger import TreasuryLedger
 from ocw_node.treasury_recovery import TreasuryRecoveryError
+from ocw_node.treasury_persistence import PersistenceError
 from ocw_node.treasury_snapshot import read_snapshot
 
 
@@ -147,3 +148,24 @@ def test_fast_recovery_rejects_suffix_gap_and_rollback_anchor_failure(tmp_path):
             recovery_id="fast-004",
         )
     assert damaged.read_bytes() == b"corrupt\n"
+
+
+def test_compacted_journal_requires_its_snapshot_and_matching_anchor_manifest(tmp_path):
+    members, snapshot, suffix = _snapshot_and_suffix(tmp_path)
+    damaged = tmp_path / "damaged.jsonl"
+    damaged.write_bytes(b"damaged\n")
+    snapshot_path = tmp_path / "snapshot.json"
+    recover_treasury_from_snapshot(
+        damaged, snapshot_path, ledger_id="ocw:treasury:one",
+        snapshot_document=snapshot, suffix_certificates=[suffix],
+        validator_sets={0: members}, rollback_anchor_verifier=lambda *_: True,
+        recovery_id="fast-anchor-001",
+    )
+    anchor_path = tmp_path / "damaged.jsonl.snapshot-anchor"
+    assert anchor_path.is_file()
+    snapshot_path.unlink()
+    with pytest.raises(PersistenceError, match="COMPACTED_JOURNAL_SNAPSHOT_MISSING"):
+        TreasuryLedger(
+            ledger_id="ocw:treasury:one", storage_path=damaged,
+            snapshot_path=snapshot_path, snapshot_verifier=lambda *_: True,
+        )
