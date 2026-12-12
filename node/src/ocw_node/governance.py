@@ -332,7 +332,10 @@ class GovernanceStore:
                 raise GovernanceError("conflicting proposal ID")
             if not existing:
                 db.execute("INSERT INTO governance_proposals VALUES(?,?,?, ?,NULL,NULL,NULL)",
-                           (pid, rfc8785.dumps(dict(proposal)), "discussion", proposal["created_at"]))
+                           (pid, rfc8785.dumps(dict(proposal)), bundle_state, proposal["created_at"]))
+        with self._connect() as db:
+            if bundle_state == "voting":
+                db.execute("UPDATE governance_proposals SET state='voting' WHERE proposal_id=? AND state='discussion'", (pid,))
         for comment in bundle.get("comments", []):
             self._verify_action(comment)
             if comment.get("proposal_id") != pid:
@@ -341,8 +344,13 @@ class GovernanceStore:
                 db.execute("INSERT OR IGNORE INTO governance_comments VALUES(?,?,?,?)",
                            (comment["comment_id"], pid, rfc8785.dumps(comment), comment["created_at"]))
         electorate = bundle.get("electorate_snapshot", [])
-        if not isinstance(electorate, list) or not electorate or len(set(electorate)) != len(electorate):
+        if not isinstance(electorate, list) or len(set(electorate)) != len(electorate):
             raise GovernanceError("bundle must include a unique electorate snapshot")
+        bundle_state = bundle.get("state", "discussion")
+        if bundle_state not in STATES:
+            raise GovernanceError("invalid governance bundle state")
+        if not electorate and (bundle_state != "discussion" or bundle.get("ballots") or bundle.get("decision")):
+            raise GovernanceError("only a discussion-stage proposal may have an empty electorate")
         for one_id in electorate:
             document = self.registry.get_current(one_id)
             if not isinstance(document, Mapping):
