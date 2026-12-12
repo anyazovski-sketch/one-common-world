@@ -23,7 +23,7 @@ def participant(registry):
 
 def accepted_decision(registry, database):
     document, key = participant(registry)
-    store = GovernanceStore(database, registry)
+    store = GovernanceStore(database, registry, allow_legacy_electorate=True)
     proposal = store.create_proposal(
         document["one_id"], key, "general", "Network decision",
         "A decision to be finalized by BFT.", {"resolution": "approve"}, now=1)
@@ -46,7 +46,7 @@ def test_decision_is_not_finalized_until_bft_commit_and_certificate(tmp_path):
     for name, key in keys.items():
         registry = SQLiteRegistry(tmp_path / f"{name}-registry.sqlite")
         registry.register_genesis(source_registry.get_current(bundle["proposal"]["signer_one_id"]))
-        governance = GovernanceStore(tmp_path / f"{name}-governance.sqlite", registry)
+        governance = GovernanceStore(tmp_path / f"{name}-governance.sqlite", registry, allow_legacy_electorate=True)
         engine = BFTStateMachine(name, key, members, tmp_path / f"{name}-bft.sqlite")
         node = P2PNode(key, {}, registry, tmp_path / f"{name}-p2p.sqlite",
                        consensus_engine=engine, governance_store=governance)
@@ -85,7 +85,7 @@ def test_decision_is_not_finalized_until_bft_commit_and_certificate(tmp_path):
     source = nodes["v0"]
     target_registry = SQLiteRegistry(tmp_path / "sync-target-registry.sqlite")
     target_registry.register_genesis(source_registry.get_current(bundle["proposal"]["signer_one_id"]))
-    target_governance = GovernanceStore(tmp_path / "sync-target-governance.sqlite", target_registry)
+    target_governance = GovernanceStore(tmp_path / "sync-target-governance.sqlite", target_registry, allow_legacy_electorate=True)
     target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "sync-target-bft.sqlite")
     target = P2PNode(keys["v3"], {source.node_id: keys["v0"].public_key()},
                      target_registry, tmp_path / "sync-target-p2p.sqlite",
@@ -147,7 +147,7 @@ def test_commit_certificate_sync_applies_finalized_governance_decision(tmp_path)
     certificate = source_store.build_local(0)
     target_registry = SQLiteRegistry(tmp_path / "target-registry.sqlite")
     target_registry.register_genesis(registry.get_current(bundle["proposal"]["signer_one_id"]))
-    target_governance = GovernanceStore(tmp_path / "target-governance.sqlite", target_registry)
+    target_governance = GovernanceStore(tmp_path / "target-governance.sqlite", target_registry, allow_legacy_electorate=True)
     target_ledger = ConstitutionalDecisionLedger(tmp_path / "target-ledger.sqlite", target_governance)
     target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "target-engine.sqlite")
     target_store = CommitCertificateStore(
