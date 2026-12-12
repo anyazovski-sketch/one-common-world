@@ -136,6 +136,7 @@ class UnifiedNodeBootstrap:
     async def _sync_governance_pages(self) -> list[dict[str, Any]]:
         offset = 0
         total = None
+        state_hash = None
         bundles: list[dict[str, Any]] = []
         while total is None or offset < total:
             response = await self.node.request(
@@ -148,10 +149,14 @@ class UnifiedNodeBootstrap:
                     or isinstance(page_total, bool) or not isinstance(page_total, int)
                     or page_total < 0 or response.get("offset") != offset):
                 raise BootstrapError("peer returned an invalid Governance page")
+            page_hash = response.get("state_hash")
+            if not isinstance(page_hash, str) or len(page_hash) != 64:
+                raise BootstrapError("Governance page has no valid state commitment")
             if total is None:
                 total = page_total
-            elif page_total != total:
-                raise BootstrapError("Governance proposal count changed during bootstrap")
+                state_hash = page_hash
+            elif page_total != total or page_hash != state_hash:
+                raise BootstrapError("Governance state changed during bootstrap pagination")
             expected = min(self.governance_page_size, max(0, total - offset))
             if len(page) != expected:
                 raise BootstrapError("Governance pagination contains a gap or incomplete page")
