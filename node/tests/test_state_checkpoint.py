@@ -43,11 +43,14 @@ def test_quorum_checkpoint_snapshot_bootstrap_and_followup_sync(tmp_path):
 
     # v3 is a validator that missed the full Registry history and bootstraps
     # from a quorum-certified snapshot.
-    assert registries["v3"].get_current(document["one_id"]) == document
-    assert nodes["v3"].import_checkpoint_package(package) is True
-    assert registries["v3"].get_current(document["one_id"]) == document
-    assert nodes["v3"].certificate_store.next_missing_height() == 1
-    assert nodes["v3"].checkpoint_manager.verify_certificate(certificate)
+    target_registry = SQLiteRegistry(tmp_path / "empty-target-registry.db")
+    target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "empty-target-bft.db")
+    target = P2PNode(keys["v3"], {}, target_registry, tmp_path / "empty-target-p2p.db",
+                     consensus_engine=target_engine)
+    assert target.import_checkpoint_package(package) is True
+    assert target_registry.get_current(document["one_id"]) == document
+    assert target.certificate_store.next_missing_height() == 1
+    assert target.checkpoint_manager.verify_certificate(certificate)
 
 
 def test_checkpoint_rejects_tampered_snapshot_and_wrong_quorum(tmp_path):
@@ -62,13 +65,17 @@ def test_checkpoint_rejects_tampered_snapshot_and_wrong_quorum(tmp_path):
         "last_commit_certificate": package["last_commit_certificate"],
     }
     tampered["snapshot"]["tables"]["identities"][0][3] = '{"forged":true}'
+    target_registry = SQLiteRegistry(tmp_path / "tamper-target-registry.db")
+    target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "tamper-target-bft.db")
+    target = P2PNode(keys["v3"], {}, target_registry, tmp_path / "tamper-target-p2p.db",
+                     consensus_engine=target_engine)
     with pytest.raises(CheckpointError, match="Merkle root mismatch"):
-        nodes["v3"].import_checkpoint_package(tampered)
+        target.import_checkpoint_package(tampered)
 
     bad = dict(certificate)
     bad["votes"] = votes[:2]
     with pytest.raises(CheckpointError, match="below quorum"):
-        nodes["v3"].checkpoint_manager.verify_certificate(bad)
+        target.checkpoint_manager.verify_certificate(bad)
 
 
 def test_checkpoint_vote_lock_prevents_signing_conflicting_root(tmp_path):
@@ -78,3 +85,8 @@ def test_checkpoint_vote_lock_prevents_signing_conflicting_root(tmp_path):
     # A second signature request at the same epoch/height can only return the
     # same durable vote; changing the underlying Registry root is not accepted.
     assert manager.create_vote(0) == vote
+    with registries["v0"]._connect() as db:
+        db.execute("INSERT INTO identities(one_id,revision,document_hash,document_json,status) VALUES(?,?,?,?,?)",
+                   ("one:forged", 1, "0" * 64, "{}", "active"))
+    with pytest.raises(CheckpointError, match="persistent checkpoint lock"):
+        manager.create_vote(0)
