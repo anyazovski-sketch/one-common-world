@@ -141,6 +141,8 @@ def test_p2p_treasury_submission_finalizes_and_replicates_across_nodes(tmp_path)
         keys = {f"unused-{i}": generate_keypair()[0] for i in range(4)}
         # Validator IDs are the authenticated P2P node IDs used by the peer map.
         validator_keys = {node_id_for_key(key.public_key()): key for key in keys.values()}
+        observer_key, _ = generate_keypair()
+        observer_id = node_id_for_key(observer_key.public_key())
         members = ValidatorSet(
             0, {name: key.public_key() for name, key in validator_keys.items()}, 1
         )
@@ -153,6 +155,7 @@ def test_p2p_treasury_submission_finalizes_and_replicates_across_nodes(tmp_path)
                 for node_id, peer_key in validator_keys.items()
                 if node_id != validator_id
             }
+            trusted[observer_id] = observer_key.public_key()
             ledger = TreasuryLedger(storage_path=tmp_path / f"{validator_id}-ledger.jsonl")
             engine = BFTStateMachine(
                 validator_id, key, members, tmp_path / f"{validator_id}-bft.sqlite"
@@ -200,6 +203,26 @@ def test_p2p_treasury_submission_finalizes_and_replicates_across_nodes(tmp_path)
         assert {ledger.reserved_atomic for ledger in ledgers.values()} == {30000}
         assert len({ledger.last_hash for ledger in ledgers.values()}) == 1
         assert all(ledger.verify_hash_chain() for ledger in ledgers.values())
+
+        # A non-validator catches up from quorum-certified commit records only.
+        observer_ledger = TreasuryLedger(storage_path=tmp_path / "observer-ledger.jsonl")
+        observer_engine = BFTObserverContext(members, tmp_path / "observer-bft.sqlite")
+        observer = P2PNode(
+            observer_key,
+            {node_id: key.public_key() for node_id, key in validator_keys.items()},
+            SQLiteRegistry(tmp_path / "observer-registry.sqlite"),
+            tmp_path / "observer-p2p.sqlite",
+            consensus_engine=observer_engine,
+            treasury_ledger=observer_ledger,
+        )
+        synced = await observer.synchronize_from_peer(
+            leader_id, addresses[leader_id][0], addresses[leader_id][1]
+        )
+        assert synced == 2
+        assert observer_ledger.available_atomic == 60000
+        assert observer_ledger.reserved_atomic == 30000
+        assert observer_ledger.last_hash == next(iter(ledgers.values())).last_hash
+
         for node in nodes.values():
             await node.close()
 
