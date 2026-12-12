@@ -901,3 +901,27 @@ network/audit timeout. Production deployments must configure validator peer
 addresses, pinned identities and external signing providers. Nodes without
 the provider do not enable continuous monitoring and must not be treated as
 production-ready Treasury participants.
+
+
+## ONE Treasury Byzantine Recovery & Safe Resynchronization
+
+`src/ocw_node/treasury_recovery.py` adds an explicit fail-closed recovery
+primitive. It verifies a complete contiguous BFT commit-certificate history
+against the ValidatorSet for each historical epoch, checks the exact final tip
+with an external rollback-anchor verifier, and replays certified Treasury
+commands into a new staging journal. The damaged source is preserved in a
+no-overwrite evidence file before the validated journal is atomically published.
+The published journal is then reopened through the ordinary Ledger recovery
+path and checked against the staged state.
+
+Example and required deployment assumptions are documented in
+`../economy/ONE-TREASURY-BYZANTINE-RECOVERY-SAFE-RESYNCHRONIZATION.md`.
+
+This first version intentionally replays the full BFT history from genesis;
+it does not trust a local snapshot or damaged journal prefix. The caller must
+keep Treasury writes disabled and run the independent
+`TreasuryIntegrityMonitor.run_once()` audit after publication. The module does
+not automatically clear quarantine. Historical ValidatorSets and a real
+rollback-resistant anchor are external deployment inputs; mock anchor callbacks
+are test-only. Cross-process writer exclusion and automatic peer history
+download are not implemented.
