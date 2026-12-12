@@ -484,12 +484,13 @@ bootstrap = UnifiedNodeBootstrap(
     port=validator_port,
     checkpoint_epoch=trusted_checkpoint_epoch,
     checkpoint_height=trusted_checkpoint_height,
-    engine_factory=lambda members: create_fresh_bft_engine(members),
+    # Omit engine_factory for the default non-validator observer role.
     expected_genesis_validator_set_hash=PINNED_GENESIS_VALIDATOR_SET_HASH,
     expected_genesis_ruleset_hash=PINNED_GENESIS_RULESET_HASH,
 )
 report = await bootstrap.run()
 assert report.status == "admitted"
+assert report.node_role == "observer"
 assert node.bootstrap_ready
 ```
 
@@ -502,6 +503,11 @@ chain; fresh BFT engine; quorum checkpoint; ONE ID Registry; Ruleset History;
 Census attachments; Governance bundles; post-checkpoint BFT anti-entropy and
 historical decision finality; final cross-checks. Any error leaves
 `node.bootstrap_ready=False` and `node.bootstrap_stage="quarantined"`.
+
+By default, the joining node is a non-validator observer: it verifies BFT
+certificates and may forward Governance decisions to the active leader without
+holding a validator signing key. An already elected validator may provide an
+`engine_factory` to join with validator privileges.
 
 Governance synchronization uses offset pagination with stable total-count and
 full-state-hash checks. This detects page-to-page changes but is not a
