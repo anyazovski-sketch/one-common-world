@@ -784,6 +784,42 @@ class P2PNode:
                                     {"height": height, "value": command})
         return {"submitted": True, "leader": leader_id, "result": result}
 
+    async def submit_treasury_event(self, event_type: str, payload: Mapping[str, Any],
+                                    idempotency_key: str, height: int) -> dict[str, Any]:
+        """Submit a Treasury event to the current BFT leader for quorum finality."""
+        self._require_bootstrap_ready()
+        if self.consensus_engine is None:
+            raise P2PError("BFT consensus engine is not configured")
+        if (not isinstance(event_type, str) or not event_type.endswith(".v1")
+                or not isinstance(payload, Mapping)
+                or not isinstance(idempotency_key, str) or not idempotency_key):
+            raise P2PError("invalid Treasury event submission")
+        if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+            raise P2PError("height must be a non-negative integer")
+        command = {
+            "operation": "treasury.ledger_event",
+            "event_type": event_type,
+            "payload": dict(payload),
+            "idempotency_key": idempotency_key,
+        }
+        leader_id = self.consensus_engine.leader(
+            self.consensus_engine._state(height)["view"])
+        if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
+            outbound = self.consensus_engine.propose(height, command)
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
+            return {"submitted": True, "leader": leader_id, "outbound_count": len(outbound)}
+        if leader_id not in self.consensus_peers:
+            raise P2PError("current BFT leader is not configured as a consensus peer")
+        leader_peer_id = node_id_for_key(self.consensus_engine.members.validators[leader_id])
+        if leader_peer_id not in self.trusted_peers:
+            raise P2PError("current BFT leader P2P identity is not pinned")
+        host, port = self.consensus_peers[leader_id]
+        result = await self.request(leader_peer_id, host, port, "consensus.propose",
+                                    {"height": height, "value": command})
+        return {"submitted": True, "leader": leader_id, "result": result}
+
     async def fetch_finalized_decision_from_peer(self, peer_id: str, host: str, port: int,
                                                   proposal_id: str) -> dict[str, Any]:
         if self.decision_ledger is None or self.certificate_store is None:
