@@ -587,13 +587,19 @@ class P2PNode:
         self.consensus_engine = engine
         self.validator_retired = False
         self.certificate_store = CommitCertificateStore(
-            self.certificate_db, engine, self.registry)
+            self.certificate_db, engine, self.registry,
+            command_handler=(self.decision_ledger.apply_consensus_command
+                             if self.decision_ledger is not None else None))
         previous_commit_handler = engine.commit_handler
 
         def apply_finalized_command(height, value, digest):
             certificate = self.certificate_store.build_local(height)
             self.certificate_store.store(certificate)
-            if value.get("operation") != "validator.epoch_transition":
+            if value.get("operation") == "governance.decision":
+                if self.decision_ledger is None:
+                    raise P2PError("governance decision ledger is not configured")
+                self.decision_ledger.apply_consensus_command(engine.members.epoch, height, value, digest)
+            elif value.get("operation") != "validator.epoch_transition":
                 self.registry.apply_consensus_command(engine.members.epoch, height, value, digest)
             if previous_commit_handler is not None:
                 previous_commit_handler(height, value, digest)
