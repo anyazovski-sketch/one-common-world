@@ -270,33 +270,40 @@ class P2PNode:
             self.checkpoint_manager = None
         self.state_attestation_service = None
         self._attestation_task = None
-        if (state_attestation_provider is None and self.consensus_engine is not None
-                and getattr(self.consensus_engine, "is_validator", True)
-                and self.checkpoint_manager is not None and self.epoch_store is not None
-                and self.governance_store is not None and self.rules_engine is not None
-                and self.governance_store.census_manager is not None):
-            try:
-                self.state_attestation_service = ValidatorStateAttestationService(
-                    str(state_db) + ".validator-attestations.sqlite3",
-                    private_key=self.private_key,
-                    validator_id=self.consensus_engine.validator_id,
-                    checkpoint_manager=self.checkpoint_manager,
-                    registry=self.registry,
-                    rules_engine=self.rules_engine,
-                    epoch_store=self.epoch_store,
-                    census_manager=self.governance_store.census_manager,
-                    governance_store=self.governance_store,
-                )
-                self.state_attestation_provider = self.state_attestation_service.attest
-            except ValidatorAttestationError as exc:
-                raise P2PError("automatic validator attestation setup failed: " + str(exc)) from exc
         self.state_db = str(state_db)
+        self.configure_validator_attestation_service()
         self.server = None
         self._seen_lock = asyncio.Lock()
         with sqlite3.connect(self.state_db) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS received_messages (
                 sender TEXT NOT NULL, message_id TEXT NOT NULL, received_at TEXT NOT NULL,
                 PRIMARY KEY(sender, message_id))""")
+
+    def configure_validator_attestation_service(self) -> bool:
+        """Attach VSAS once all verified stores and the validator engine are ready."""
+        if self.state_attestation_provider is not None:
+            return self.state_attestation_service is not None
+        if (self.consensus_engine is None or not getattr(self.consensus_engine, "is_validator", True)
+                or self.checkpoint_manager is None or self.epoch_store is None
+                or self.governance_store is None or self.rules_engine is None
+                or self.governance_store.census_manager is None):
+            return False
+        try:
+            self.state_attestation_service = ValidatorStateAttestationService(
+                self.state_db + ".validator-attestations.sqlite3",
+                private_key=self.private_key,
+                validator_id=self.consensus_engine.validator_id,
+                checkpoint_manager=self.checkpoint_manager,
+                registry=self.registry,
+                rules_engine=self.rules_engine,
+                epoch_store=self.epoch_store,
+                census_manager=self.governance_store.census_manager,
+                governance_store=self.governance_store,
+            )
+            self.state_attestation_provider = self.state_attestation_service.attest
+            return True
+        except ValidatorAttestationError as exc:
+            raise P2PError("automatic validator attestation setup failed: " + str(exc)) from exc
 
     async def start(self, host: str = "127.0.0.1", port: int = 0):
         self.server = await asyncio.start_server(
