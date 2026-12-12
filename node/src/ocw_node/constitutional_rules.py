@@ -162,7 +162,10 @@ class ConstitutionalRulesEngine:
                 revision INTEGER PRIMARY KEY, ruleset_hash TEXT NOT NULL UNIQUE,
                 previous_hash TEXT, activation_epoch INTEGER NOT NULL,
                 activation_height INTEGER NOT NULL, ruleset_json BLOB NOT NULL,
-                proposal_id TEXT)""")
+                proposal_id TEXT, activation_command_json BLOB)""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(constitutional_rulesets)")}
+            if "activation_command_json" not in columns:
+                db.execute("ALTER TABLE constitutional_rulesets ADD COLUMN activation_command_json BLOB")
             row = db.execute("SELECT ruleset_hash,ruleset_json FROM constitutional_rulesets WHERE revision=1").fetchone()
             encoded = rfc8785.dumps(genesis)
             if row is None:
@@ -214,6 +217,74 @@ class ConstitutionalRulesEngine:
             raise RulesEngineError("checkpoint references a stale or non-active ruleset")
         self.get_by_hash(digest)
         return True
+
+    def history(self) -> list[dict[str, Any]]:
+        """Return the locally stored, hash-linked ruleset metadata from genesis."""
+        with sqlite3.connect(self.database) as db:
+            rows = db.execute(
+                "SELECT revision,ruleset_hash,previous_hash,activation_epoch,activation_height,"
+                "ruleset_json,proposal_id,activation_command_json "
+                "FROM constitutional_rulesets ORDER BY revision").fetchall()
+        result = []
+        previous = None
+        expected_revision = 1
+        for row in rows:
+            revision, digest, parent, epoch, height, encoded, proposal_id, command = row
+            rules = json.loads(encoded)
+            if revision != expected_revision or rules["revision"] != revision or ruleset_hash(rules) != digest:
+                raise RulesEngineError("local ruleset history is incomplete or corrupt")
+            if revision == 1:
+                if parent is not None or epoch != 0 or height != 0:
+                    raise RulesEngineError("invalid constitutional genesis history record")
+            elif parent != previous or command is None:
+                raise RulesEngineError("ruleset activation history is missing its parent or certified command")
+            result.append({
+                "revision": revision, "ruleset_hash": digest, "previous_ruleset_hash": parent,
+                "activation_epoch": epoch, "activation_height": height,
+                "ruleset": rules, "proposal_id": proposal_id,
+                "activation_command": None if command is None else json.loads(command),
+            })
+            previous = digest
+            expected_revision += 1
+        if not result:
+            raise RulesEngineError("constitutional genesis ruleset is missing")
+        return result
+
+    def import_certified_history(self, package: Mapping[str, Any],
+                                 verify_certificate: Callable[[Mapping[str, Any]], bool]) -> int:
+        """Import sequential ruleset activations only after caller verifies each historical BFT certificate."""
+        if not isinstance(package, Mapping) or set(package) != {
+            "protocol", "protocol_version", "genesis_hash", "activations"
+        }:
+            raise RulesEngineError("malformed ruleset history package")
+        if package["protocol"] != "ocw-ruleset-history" or package["protocol_version"] != "0.1.0":
+            raise RulesEngineError("unsupported ruleset history package")
+        genesis_hash = self.history()[0]["ruleset_hash"]
+        if package["genesis_hash"] != genesis_hash:
+            raise RulesEngineError("ruleset history does not match the locally trusted genesis anchor")
+        activations = package["activations"]
+        if not isinstance(activations, list) or len(activations) > 10000:
+            raise RulesEngineError("invalid or excessive ruleset activation history")
+        imported = 0
+        for item in activations:
+            if not isinstance(item, Mapping) or set(item) != {"epoch", "height", "commit_certificate"}:
+                raise RulesEngineError("malformed certified ruleset activation entry")
+            certificate = item["commit_certificate"]
+            if not isinstance(certificate, Mapping) or verify_certificate(certificate) is not True:
+                raise RulesEngineError("ruleset activation lacks a valid historical BFT commit certificate")
+            if (certificate.get("epoch") != item["epoch"] or certificate.get("height") != item["height"]
+                    or not isinstance(certificate.get("value"), Mapping)
+                    or certificate["value"].get("operation") != ACTIVATION_OPERATION):
+                raise RulesEngineError("commit certificate does not identify this ruleset activation")
+            command = certificate["value"]
+            current_history = self.history()
+            next_revision = current_history[-1]["revision"] + 1
+            if command.get("ruleset", {}).get("revision") != next_revision:
+                raise RulesEngineError("ruleset history contains a skipped or reordered revision")
+            self.verify_command(command)
+            if self.apply_consensus_command(item["epoch"], item["height"], command):
+                imported += 1
+        return imported
 
     def activation_command(self, accepted_bundle: Mapping[str, Any]) -> dict[str, Any]:
         if self.verify_bundle(accepted_bundle) is not True:
@@ -270,8 +341,12 @@ class ConstitutionalRulesEngine:
             current = db.execute("SELECT revision,ruleset_hash FROM constitutional_rulesets ORDER BY revision DESC LIMIT 1").fetchone()
             if current[0] + 1 != rules["revision"] or current[1] != previous:
                 raise RulesEngineError("ruleset history is not contiguous")
-            db.execute("INSERT INTO constitutional_rulesets VALUES(?,?,?,?,?,?,?)",
+            db.execute("""INSERT INTO constitutional_rulesets
+                (revision,ruleset_hash,previous_hash,activation_epoch,activation_height,
+                 ruleset_json,proposal_id,activation_command_json)
+                VALUES(?,?,?,?,?,?,?,?)""",
                        (rules["revision"], digest, previous, epoch, height,
-                        rfc8785.dumps(rules), proposal_id))
+                        rfc8785.dumps(rules), proposal_id,
+                        rfc8785.dumps(dict(command))))
             db.commit()
         return True
