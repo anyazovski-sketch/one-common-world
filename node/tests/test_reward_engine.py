@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from ocw_node.treasury_ledger import LedgerError, Posting, TreasuryLedger, wallet_account_id
+from ocw_node.treasury_persistence import PersistenceError
 from ocw_node.reward_engine import (
     INITIATIVE_REWARD_ATOMIC,
     VOTE_REWARD_ATOMIC,
@@ -165,3 +166,22 @@ def test_bft_validation_uses_reward_eligibility_verifier_before_commit():
     assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 30000
     assert ledger.apply_consensus_command(2, 7, command, digest)
     assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 29900
+
+def test_journal_recovery_rejects_reward_claim_with_non_policy_amount(tmp_path):
+    ledger, engine, policy = setup_reward_engine(tmp_path, reserve_atomic="500")
+    event = vote_claim(engine)
+    bad_payload = dict(event["payload"])
+    bad_payload["amount_atomic"] = "101"
+    ledger._commit(
+        "bft:0:1", "economy.reward.claimed.v1", "reward",
+        event["idempotency_key"], bad_payload,
+        [
+            Posting(wallet_account_id("wallet-voter"), "DEBIT", "101"),
+            Posting("REWARD_RESERVE_AVAILABLE", "CREDIT", "101"),
+        ],
+    )
+    with pytest.raises(PersistenceError, match="JOURNAL_REWARD_CLAIM_RULE_INVALID"):
+        TreasuryLedger(
+            storage_path=tmp_path / "treasury.jsonl",
+            reward_eligibility_validator=policy.verify_payload,
+        )
