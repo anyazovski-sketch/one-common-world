@@ -49,7 +49,7 @@ def test_decision_is_not_finalized_until_bft_commit_and_certificate(tmp_path):
         governance = GovernanceStore(tmp_path / f"{name}-governance.sqlite", registry, allow_legacy_electorate=True)
         engine = BFTStateMachine(name, key, members, tmp_path / f"{name}-bft.sqlite")
         node = P2PNode(key, {}, registry, tmp_path / f"{name}-p2p.sqlite",
-                       consensus_engine=engine, governance_store=governance)
+                       consensus_engine=engine, governance_store=governance, allow_legacy_rules=True)
         nodes[name], ledgers[name] = node, node.decision_ledger
         stores[name] = node.certificate_store
 
@@ -89,7 +89,7 @@ def test_decision_is_not_finalized_until_bft_commit_and_certificate(tmp_path):
     target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "sync-target-bft.sqlite")
     target = P2PNode(keys["v3"], {source.node_id: keys["v0"].public_key()},
                      target_registry, tmp_path / "sync-target-p2p.sqlite",
-                     consensus_engine=target_engine, governance_store=target_governance)
+                     consensus_engine=target_engine, governance_store=target_governance, allow_legacy_rules=True)
     source.trusted_peers[target.node_id] = keys["v3"].public_key()
     async def synchronize():
         host, port = await source.start("127.0.0.1", 0)
