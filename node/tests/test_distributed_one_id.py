@@ -127,3 +127,13 @@ def test_guardian_rejects_expired_request(tmp_path):
     now = issued + timedelta(hours=2)
     with pytest.raises(DistributedOneIDError, match="expired"):
         GuardianNode("g0", guardians["g0"]).approve(doc, request, now=now)
+
+
+def test_guardian_rejects_tampered_signed_request():
+    doc, _, guardians = make_identity()
+    replacement, _ = generate_keypair()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    request = make_request(doc, replacement, now)
+    request["expires_at"] = (now + timedelta(minutes=30)).isoformat(timespec="seconds").replace("+00:00", "Z")
+    with pytest.raises(DistributedOneIDError):
+        GuardianNode("g0", guardians["g0"]).approve(doc, request, now=now)
