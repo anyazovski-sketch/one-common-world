@@ -164,7 +164,7 @@ def verify_journal_prefix(records: list[dict[str, Any]], document: dict[str, Any
 def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
     """Restore derived state after certificate and journal-anchor verification."""
     state = document["state"]
-    required = {"balances", "reservations", "payments", "idempotency", "event_ids"}
+    required = {"balances", "reservations", "payments", "idempotency", "event_ids", "consensus_positions"}
     if set(state) != required:
         raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
     try:
@@ -203,6 +203,12 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
                 or not value.startswith("sha256:") or len(value) != 71
                 for key, value in event_ids.items()):
             raise SnapshotError("SNAPSHOT_EVENT_IDS_INVALID")
+        consensus_positions = state["consensus_positions"]
+        if not isinstance(consensus_positions, dict) or any(
+                not isinstance(key, str) or not key.isdigit()
+                or type(value) is not int or value < 0
+                for key, value in consensus_positions.items()):
+            raise SnapshotError("SNAPSHOT_CONSENSUS_POSITIONS_INVALID")
         if not isinstance(state["reservations"], dict) or not isinstance(state["payments"], dict):
             raise SnapshotError("SNAPSHOT_STATE_SCHEMA_INVALID")
         ledger._balances = parsed_balances
@@ -210,6 +216,7 @@ def restore_snapshot_state(ledger, document: dict[str, Any]) -> None:
         ledger._payments = payments
         ledger._idempotency = idempotency
         ledger._event_ids = dict(event_ids)
+        ledger._consensus_positions = dict(consensus_positions)
         ledger._sequence_base = document["sequence"]
         ledger._base_hash = document["last_hash"]
         ledger._last_hash = document["last_hash"]
