@@ -89,7 +89,7 @@ def recover_treasury_journal(
         elif epoch != previous_epoch + 1:
             raise TreasuryRecoveryError("CERTIFIED_EPOCH_GAP")
         elif height != 0:
-            raise TreasuryRecoveryError("EPOCH_MUST_START_AT_HEIGHT_ZERO")
+            raise TreasuryRecoveryError("CERTIFIED_HISTORY_GAP_OR_REORDER")
         previous_by_epoch[epoch] = height
         previous_epoch = epoch
         verified.append(certificate)
