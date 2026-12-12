@@ -166,6 +166,7 @@ def test_p2p_treasury_submission_finalizes_and_replicates_across_nodes(tmp_path)
                 tmp_path / f"{validator_id}-p2p.sqlite",
                 consensus_engine=engine,
                 treasury_ledger=ledger,
+                treasury_snapshot_anchor_verifier=lambda ledger_id, epoch, height, digest: True,
             )
             host, port = await node.start("127.0.0.1", 0)
             nodes[validator_id] = node
@@ -233,6 +234,7 @@ def test_p2p_treasury_submission_finalizes_and_replicates_across_nodes(tmp_path)
             tmp_path / "observer-p2p.sqlite",
             consensus_engine=observer_engine,
             treasury_ledger=observer_ledger,
+            treasury_snapshot_anchor_verifier=lambda ledger_id, epoch, height, digest: True,
         )
         synced = await observer.synchronize_from_peer(
             leader_id, addresses[leader_id][0], addresses[leader_id][1]
