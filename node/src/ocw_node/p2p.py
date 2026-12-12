@@ -479,7 +479,12 @@ class P2PNode:
             raise P2PError("validator epoch activation refused: " + str(exc)) from exc
         if not active:
             self.validator_retired = True
+            # Keep the new validator set as a verification context so this
+            # non-validator can follow later epoch transitions and commit proofs.
+            self.certificate_store = CommitCertificateStore(
+                self.certificate_db, self.consensus_engine, self.registry)
             return False
+        self.validator_retired = False
         self.certificate_store = CommitCertificateStore(
             self.certificate_db, self.consensus_engine, self.registry)
         previous_commit_handler = self.consensus_engine.commit_handler
