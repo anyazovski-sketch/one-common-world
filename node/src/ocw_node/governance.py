@@ -480,6 +480,12 @@ class GovernanceStore:
         if proposal["kind"] != "validator_set":
             raise GovernanceError("governance proposal is not a validator-set change")
         payload = proposal["payload"]
+        if self.rules_engine is not None:
+            validator_rules = self.rules_engine.active()["rules"]["validators"]
+            if len(payload["new_validators"]) < validator_rules["minimum_count"]:
+                raise GovernanceError("validator set is below the active constitutional minimum")
+            if transition.get("to_epoch") != transition.get("from_epoch") + validator_rules["epoch_step"]:
+                raise GovernanceError("validator transition violates the active constitutional epoch step")
         proposed_members = sorted(
             [{"validator_id": x["validator_id"], "public_key": x["public_key"]}
              for x in payload["new_validators"]], key=lambda x: x["validator_id"])
