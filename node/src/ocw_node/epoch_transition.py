@@ -301,9 +301,10 @@ class EpochTransitionStore:
 
     def record_commit_anchor(self, to_epoch: int, certificate: Mapping[str, Any]) -> bool:
         chain = self._load_chain()
-        if not isinstance(to_epoch, int) or isinstance(to_epoch, bool) or to_epoch < 1 or to_epoch > len(chain):
+        index = to_epoch - self.genesis_set.epoch - 1
+        if isinstance(to_epoch, bool) or not isinstance(to_epoch, int) or index < 0 or index >= len(chain):
             raise EpochTransitionError("unknown target epoch for commit anchor")
-        transition = chain[to_epoch - 1]["transition"]
+        transition = chain[index]["transition"]
         if (certificate.get("epoch") != transition["from_epoch"]
                 or certificate.get("height") != transition["activation_height"] - 1
                 or certificate.get("value") != {
