@@ -105,7 +105,7 @@ class GovernanceLifecycleScheduler:
             }
         return None
 
-    def validate_command(self, command: Mapping[str, Any]) -> bool:
+    def validate_command(self, command: Mapping[str, Any], *, enforce_due: bool = True) -> bool:
         if self.node is None or not isinstance(command, Mapping):
             raise GovernanceLifecycleError("lifecycle scheduler is not bound or command is malformed")
         common = {"operation", "transition", "proposal_id", "proposal_hash", "scheduled_at"}
@@ -120,7 +120,7 @@ class GovernanceLifecycleScheduler:
         scheduled_at = command.get("scheduled_at")
         if isinstance(scheduled_at, bool) or not isinstance(scheduled_at, int) or scheduled_at < 0:
             raise GovernanceLifecycleError("invalid scheduled lifecycle timestamp")
-        if int(time.time()) < scheduled_at:
+        if enforce_due and int(time.time()) < scheduled_at:
             raise GovernanceLifecycleError("lifecycle transition is not yet due on this validator")
         bundle = self.governance_store.get_proposal(proposal_id)
         if bundle is None:
@@ -175,7 +175,9 @@ class GovernanceLifecycleScheduler:
     def apply_command(self, epoch: int, height: int, command: Mapping[str, Any], digest: str) -> bool:
         if value_digest(dict(command)) != digest:
             raise GovernanceLifecycleError("lifecycle command digest mismatch")
-        self.validate_command(command)
+        # BFT finality is authoritative during apply/recovery; do not re-check
+        # a historical deadline against the node's current wall clock.
+        self.validate_command(command, enforce_due=False)
         proposal_id = command["proposal_id"]
         bundle = self.governance_store.get_proposal(proposal_id)
         if command["transition"] == "discussion_to_voting":
