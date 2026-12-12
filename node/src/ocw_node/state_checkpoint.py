@@ -200,11 +200,25 @@ def _checkpoint_statement(epoch: int, height: int, state_root: str,
 
 class StateCheckpointManager:
     def __init__(self, database: str | Path, engine, registry,
-                 certificate_store: CommitCertificateStore):
+                 certificate_store: CommitCertificateStore, validator_set_resolver=None):
         self.database = str(database)
         self.engine = engine
         self.registry = registry
         self.certificate_store = certificate_store
+        self.validator_set_resolver = validator_set_resolver
+
+    def members_for_epoch(self, epoch: int):
+        if epoch == self.engine.members.epoch:
+            return self.engine.members
+        if self.validator_set_resolver is None:
+            raise CheckpointError("historical validator-set resolver is not configured")
+        try:
+            members = self.validator_set_resolver(epoch)
+        except Exception as exc:
+            raise CheckpointError("cannot resolve checkpoint validator epoch: " + str(exc)) from exc
+        if members.epoch != epoch:
+            raise CheckpointError("validator-set resolver returned the wrong epoch")
+        return members
         with sqlite3.connect(self.database) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS checkpoint_votes (
                 epoch INTEGER NOT NULL, height INTEGER NOT NULL, state_root TEXT NOT NULL,
@@ -295,14 +309,13 @@ class StateCheckpointManager:
         if certificate["protocol"] != "ocw-state-checkpoint" or certificate["protocol_version"] != "0.1.0":
             raise CheckpointError("unsupported checkpoint certificate")
         epoch, height, root = certificate["epoch"], certificate["height"], certificate["state_root"]
-        expected_members_hash = _validator_set_hash(self.engine.members)
+        members = self.members_for_epoch(epoch)
+        expected_members_hash = _validator_set_hash(members)
         if certificate["validator_set_hash"] != expected_members_hash:
             raise CheckpointError("checkpoint validator-set hash mismatch")
-        if epoch != self.engine.members.epoch:
-            raise CheckpointError("checkpoint belongs to an unconfigured validator epoch")
         if isinstance(height, bool) or not isinstance(height, int) or height < 0:
             raise CheckpointError("invalid checkpoint height")
-        if not isinstance(certificate["votes"], list) or len(certificate["votes"]) < self.engine.members.quorum_size:
+        if not isinstance(certificate["votes"], list) or len(certificate["votes"]) < members.quorum_size:
             raise CheckpointError("checkpoint certificate is below quorum")
         signers = set()
         for vote in certificate["votes"]:
@@ -319,7 +332,7 @@ class StateCheckpointManager:
             signer = vote["validator_id"]
             if signer in signers:
                 raise CheckpointError("duplicate checkpoint signer")
-            public_key = self.engine.members.validators.get(signer)
+            public_key = members.validators.get(signer)
             if public_key is None:
                 raise CheckpointError("checkpoint signer is not an active validator")
             signature = _b64d(vote["signature"])
@@ -330,7 +343,7 @@ class StateCheckpointManager:
             except InvalidSignature as exc:
                 raise CheckpointError("invalid checkpoint signature") from exc
             signers.add(signer)
-        if len(signers) < self.engine.members.quorum_size:
+        if len(signers) < members.quorum_size:
             raise CheckpointError("checkpoint certificate is below distinct-validator quorum")
         return True
 
