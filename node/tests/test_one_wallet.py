@@ -186,3 +186,20 @@ def test_deposit_requires_external_settlement_proof(tmp_path):
     with pytest.raises(LedgerError, match="WALLET_DEPOSIT_PROOF_INVALID"):
         engine.apply_finalized_deposit(bad)
     assert engine.balance_atomic("wallet-sender") == 100000
+
+def test_wallet_transfer_is_validated_and_applied_as_bft_command():
+    from ocw_node.bft import value_digest
+    ledger, engine, key, _ = setup_wallets()
+    event = signed_transfer(engine, key)
+    command = {
+        "operation": "treasury.ledger_event",
+        "event_type": event["event_type"],
+        "payload": event["payload"],
+        "idempotency_key": event["idempotency_key"],
+    }
+    digest = value_digest(command)
+    assert ledger.validate_consensus_command(3, 12, command, digest)
+    assert engine.balance_atomic("wallet-sender") == 100000
+    assert ledger.apply_consensus_command(3, 12, command, digest)
+    assert engine.balance_atomic("wallet-sender") == 89949
+    assert ledger._consensus_positions["3"] == 12
