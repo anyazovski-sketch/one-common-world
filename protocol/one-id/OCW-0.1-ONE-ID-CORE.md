@@ -34,11 +34,11 @@ The recovery statement binds the ONE ID, previous and next revision, replacement
 
 ## 4. Normal key rotation
 
-The current controller key authorizes the updated document with the new controller public key and incremented revision. The new key signs the resulting document. Verification checks the new document's self-signature; a transition verifier must additionally check the previous accepted document and the old-key authorization. The current Python helper performs the authorization check before constructing the new document; network peers must retain and validate the revision chain.
+The current controller key authorizes the updated document with the new controller public key and incremented revision. The new key signs the resulting document. Verification checks the new document's self-signature; a transition verifier must additionally check the previous accepted document and the old-key authorization. The new revision carries an old-controller signature over the ONE ID, adjacent revision numbers, previous-document hash, and replacement public key. Peers must call the transition verifier with the previously accepted document; the new document's self-signature alone is insufficient.
 
 ## 5. Threshold recovery
 
-At identity creation, the participant selects a set of recovery guardians and a threshold t where 1 <= t <= n. Guardians sign a recovery statement for a specific replacement public key. Recovery succeeds only when at least t distinct, pre-authorized guardians approve.
+At identity creation, the participant selects a set of recovery guardians and a threshold t where 1 <= t <= n. Guardians sign a recovery statement for a specific replacement public key. Recovery succeeds only when at least t distinct, pre-authorized guardians approve. The new document carries the previous-document hash, nonce, timestamp, and the guardian approval signatures so any peer holding the previous document can independently verify the transition.
 
 The current implementation intentionally keeps the recovery policy unchanged during recovery. Changing guardians/threshold is not yet exposed as an operation; it needs a separate explicit policy-update flow authorized by the current controller and, ideally, guardian consent.
 
@@ -55,7 +55,7 @@ An ordinary software update does not require a new ONE ID. A new controller key 
 - Guardian collusion up to or above threshold can take over recovery.
 - Loss of controller and enough guardian keys makes recovery impossible.
 - A valid old document can be replayed unless nodes enforce revision monotonicity and authenticated latest-state resolution.
-- The current helpers do not implement nonce registries, timestamp windows, consensus, revocation propagation, guardian rotation, secure enclave integration, or distributed storage.
+- The current helpers do not implement nonce registries (so replay prevention requires node-side state), timestamp windows, consensus, revocation propagation, guardian rotation, secure enclave integration, or distributed storage.
 - Self-signature is not a proof of uniqueness (Sybil resistance).
 - Key compromise is not solved by cryptography alone.
 
