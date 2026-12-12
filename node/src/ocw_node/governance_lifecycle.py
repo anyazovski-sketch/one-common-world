@@ -129,7 +129,7 @@ class GovernanceLifecycleScheduler:
             raise GovernanceLifecycleError("lifecycle command proposal hash mismatch")
         if transition == "discussion_to_voting":
             if bundle["state"] != "discussion":
-                if bundle["state"] == "voting":
+                if bundle["state"] in {"voting", "accepted", "rejected"}:
                     with self.governance_store._connect() as db:
                         row = db.execute("SELECT voting_started_at FROM governance_proposals WHERE proposal_id=?",
                                          (proposal_id,)).fetchone()
