@@ -84,6 +84,7 @@ class ConstitutionalDecisionLedger:
                 census_manager=self.governance_store.census_manager,
                 allow_legacy_electorate=self.governance_store.allow_legacy_electorate,
                 rules_engine=self.governance_store.rules_engine,
+                allow_legacy_rules=self.governance_store.allow_legacy_rules,
             )
             try:
                 verifier.import_proposal_bundle(bundle)
