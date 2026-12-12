@@ -166,3 +166,25 @@ def test_ruleset_activation_positions_must_strictly_increase(tmp_path):
     second = engine.activation_command(second_bundle)
     with pytest.raises(RulesEngineError, match="after the previous activation"):
         engine.apply_consensus_command(0, 20, second)
+
+
+
+def test_bootstrap_readiness_is_invalidated_on_restart_and_tracks_finalized_activation(tmp_path):
+    database = tmp_path / "rules.sqlite3"
+    engine = ConstitutionalRulesEngine(database, default_ruleset(), lambda bundle: True)
+    genesis_hash = engine.active_hash
+    engine.mark_bootstrap_verified(1, genesis_hash)
+    assert engine.bootstrap_verified
+
+    bundle = {
+        "state": "accepted",
+        "proposal": {"proposal_id": "p-readiness", "kind": "constitution_amendment",
+                     "payload": {"rules_patch": {"governance.quorum": {"numerator": 3, "denominator": 4}}}},
+        "decision": {"state": "accepted"},
+    }
+    command = engine.activation_command(bundle)
+    assert engine.apply_consensus_command(0, 40, command)
+    assert engine.bootstrap_verified
+
+    restarted = ConstitutionalRulesEngine(database, default_ruleset(), lambda bundle: True)
+    assert not restarted.bootstrap_verified
