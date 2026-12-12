@@ -222,3 +222,25 @@ def test_p2p_epoch_transition_sync_requires_old_bft_commit_and_switches_epoch(tm
             await nodes["v0"].close()
 
     asyncio.run(exchange_and_activate())
+
+
+
+def test_state_attestation_p2p_endpoint_requires_provider_and_returns_signed_payload(tmp_path):
+    async def scenario():
+        key, _ = generate_keypair()
+        registry = SQLiteRegistry(tmp_path / "attestation-registry.sqlite")
+        async def provider(epoch, height):
+            return {"validator_id": "v1", "epoch": epoch, "height": height,
+                    "signature": "attested"}
+        node = P2PNode(key, {}, registry, tmp_path / "attestation-p2p.sqlite",
+                       state_attestation_provider=provider)
+        result = await node._dispatch("state.attestation.get", {"epoch": 3, "height": 42})
+        assert result["attestation"]["validator_id"] == "v1"
+        assert result["attestation"]["epoch"] == 3
+        assert result["attestation"]["height"] == 42
+        with pytest.raises(P2PError, match="non-negative"):
+            await node._dispatch("state.attestation.get", {"epoch": -1, "height": 42})
+        disabled = P2PNode(key, {}, registry, tmp_path / "disabled-attestation.sqlite")
+        with pytest.raises(P2PError, match="provider is not configured"):
+            await disabled._dispatch("state.attestation.get", {"epoch": 3, "height": 42})
+    asyncio.run(scenario())
