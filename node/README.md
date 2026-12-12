@@ -988,3 +988,10 @@ multi-process journal lock or cross-file atomic transaction. A production
 deployment must provide these services and keep Treasury writes stopped during
 recovery. See
 `../economy/ONE-TREASURY-SNAPSHOT-DISASTER-RECOVERY.md`.
+
+
+A compacted journal is paired with `<journal>.snapshot-anchor`, a canonical
+manifest binding the Ledger ID, snapshot sequence, event hash and snapshot
+hash. The loader requires and verifies this manifest for compacted journals;
+missing or mismatched snapshot material fails closed. The manifest is
+published last during the multi-file handoff.
