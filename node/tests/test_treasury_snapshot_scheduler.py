@@ -23,6 +23,7 @@ def make_scheduler(tmp_path, ledger, *, valid=True, distributor=None, retention=
 
 def test_create_certify_distribute(tmp_path):
     ledger = TreasuryLedger(storage_path=tmp_path / "ledger.jsonl")
+    ledger.fund_genesis("100", event_id="snapshot-scheduler-genesis")
     scheduler, deliveries = make_scheduler(tmp_path, ledger)
     result = asyncio.run(scheduler.run_once())
     assert result["status"] == "created_certified_distributed"
