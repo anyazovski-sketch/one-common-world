@@ -181,11 +181,14 @@ class MultiSourceStateVerifier:
         result = await self._call(self.verify_evidence, evidence or {})
         if result is not True:
             raise MultiSourceVerificationError("local recovery evidence failed independent verification")
-        independence = await self._call(
-            self.independence_assessor.assess,
-            epoch=expected_epoch, height=expected_height,
-            validator_ids=sorted(set(signers)),
-        )
+        try:
+            independence = await self._call(
+                self.independence_assessor.assess,
+                epoch=expected_epoch, height=expected_height,
+                validator_ids=sorted(set(signers)),
+            )
+        except Exception as exc:
+            raise MultiSourceVerificationError("validator independence assessment failed: " + str(exc)) from exc
         if (not isinstance(independence, Mapping)
                 or independence.get("status") != "independent"
                 or independence.get("validator_ids") != sorted(set(signers))):
