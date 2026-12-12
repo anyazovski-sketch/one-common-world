@@ -144,8 +144,9 @@ Epoch changes are integrated with BFT and P2P:
 - The old epoch must commit `{"operation":"validator.epoch_transition","transition_hash":"..."}` at `activation_height - 1`.
 - Its PREPARE+COMMIT certificate is archived and independently verified against the old validator set.
 - `consensus.epoch.get` and `consensus.epoch.publish` exchange transition certificates and BFT anchors between explicitly pinned peers.
-- `await node.synchronize_epoch_from_peer(peer_id, host, port)` imports the next anchored transition and its old-epoch commit proof.
+- `await node.synchronize_epoch_from_peer(peer_id, host, port)` imports anchored transitions and their old-epoch commit proofs. Existing validators advance one epoch at a time; a new node without a BFT engine can verify the available chain first.
 - `node.activate_validator_epoch(activation_height)` switches the local BFT engine only at the exact boundary, only when the old BFT log contains the matching committed anchor, and only when the new set hash matches the authorized transition.
+- A newly admitted validator creates its BFT engine from `epoch_store.validator_set_for(height)` after synchronization, then calls `node.attach_consensus_engine(engine, at_height=height)` to verify its membership and attach certificate/checkpoint storage.
 
 Example initialization:
 
