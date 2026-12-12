@@ -68,7 +68,8 @@ class GovernanceStore:
     """
     def __init__(self, database: str | Path, registry,
                  quorum_numerator: int = 1, quorum_denominator: int = 2,
-                 approval_numerator: int = 2, approval_denominator: int = 3):
+                 approval_numerator: int = 2, approval_denominator: int = 3,
+                 census_manager=None):
         for n, d, label in ((quorum_numerator, quorum_denominator, "quorum"),
                             (approval_numerator, approval_denominator, "approval")):
             if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, d)) or d <= 0 or n < 0 or n > d:
@@ -79,6 +80,7 @@ class GovernanceStore:
         self.registry = registry
         self.quorum_numerator, self.quorum_denominator = quorum_numerator, quorum_denominator
         self.approval_numerator, self.approval_denominator = approval_numerator, approval_denominator
+        self.census_manager = census_manager
         with sqlite3.connect(self.database) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS governance_proposals (
                 proposal_id TEXT PRIMARY KEY, proposal_json BLOB NOT NULL,
@@ -98,6 +100,12 @@ class GovernanceStore:
             db.execute("""CREATE TABLE IF NOT EXISTS governance_electorate (
                 proposal_id TEXT NOT NULL, one_id TEXT NOT NULL,
                 PRIMARY KEY(proposal_id, one_id),
+                FOREIGN KEY(proposal_id) REFERENCES governance_proposals(proposal_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS governance_census_bindings (
+                proposal_id TEXT PRIMARY KEY, census_id TEXT NOT NULL,
+                census_certificate_json BLOB NOT NULL,
+                checkpoint_certificate_json BLOB NOT NULL,
+                census_entries_json BLOB NOT NULL,
                 FOREIGN KEY(proposal_id) REFERENCES governance_proposals(proposal_id))""")
 
     def _connect(self):
@@ -206,23 +214,47 @@ class GovernanceStore:
                        (str(uuid.uuid4()), proposal_id, "comment", rfc8785.dumps(comment), created))
         return comment
 
-    def start_voting(self, proposal_id: str, electorate_snapshot: list[str],
-                     now: int | None = None) -> bool:
+    def start_voting(self, proposal_id: str, electorate_snapshot: list[str] | None = None,
+                     now: int | None = None, *,
+                     census_certificate: Mapping[str, Any] | None = None,
+                     checkpoint_certificate: Mapping[str, Any] | None = None) -> bool:
+        """Freeze an electorate. With CIC configured, only a quorum-certified census is accepted."""
         started = int(time.time()) if now is None else now
-        if not isinstance(electorate_snapshot, list) or not electorate_snapshot:
-            raise GovernanceError("a non-empty verified electorate snapshot is required")
-        if len(set(electorate_snapshot)) != len(electorate_snapshot):
-            raise GovernanceError("electorate snapshot contains duplicate ONE IDs")
-        for one_id in electorate_snapshot:
-            if not isinstance(one_id, str):
-                raise GovernanceError("electorate entries must be ONE IDs")
-            document = self.registry.get_current(one_id)
-            if not isinstance(document, Mapping):
-                raise GovernanceError("electorate contains an unregistered ONE ID")
+        census_entries = None
+        census_id = None
+        if self.census_manager is not None:
+            if census_certificate is None or checkpoint_certificate is None:
+                raise GovernanceError("a quorum-certified Constitutional Identity Census is required")
             try:
-                verify_one_id(document, expected_one_id=one_id)
+                self.census_manager.verify_certificate(census_certificate, checkpoint_certificate)
+                statement = census_certificate["statement"]
+                census_id = statement["census_id"]
+                census_entries = self.census_manager.entries_for(census_id)
+                if (len(census_entries) != statement["entry_count"]
+                        or [x["one_id"] for x in census_entries] !=
+                           sorted(x["one_id"] for x in census_entries)):
+                    raise ValueError("stored census roster does not match certified size/order")
+                from .constitutional_census import census_root
+                if census_root(census_entries) != statement["census_root"]:
+                    raise ValueError("stored census roster does not match certified root")
+                electorate_snapshot = [entry["one_id"] for entry in census_entries]
             except Exception as exc:
-                raise GovernanceError("electorate contains an invalid ONE ID: " + str(exc)) from exc
+                raise GovernanceError("Constitutional Identity Census verification failed: " + str(exc)) from exc
+        else:
+            if not isinstance(electorate_snapshot, list) or not electorate_snapshot:
+                raise GovernanceError("a non-empty verified electorate snapshot is required")
+            if len(set(electorate_snapshot)) != len(electorate_snapshot):
+                raise GovernanceError("electorate snapshot contains duplicate ONE IDs")
+            for one_id in electorate_snapshot:
+                if not isinstance(one_id, str):
+                    raise GovernanceError("electorate entries must be ONE IDs")
+                document = self.registry.get_current(one_id)
+                if not isinstance(document, Mapping):
+                    raise GovernanceError("electorate contains an unregistered ONE ID")
+                try:
+                    verify_one_id(document, expected_one_id=one_id)
+                except Exception as exc:
+                    raise GovernanceError("electorate contains an invalid ONE ID: " + str(exc)) from exc
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT state FROM governance_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
@@ -230,6 +262,10 @@ class GovernanceStore:
                 raise GovernanceError("proposal is not in discussion state")
             db.executemany("INSERT INTO governance_electorate VALUES(?,?)",
                            [(proposal_id, one_id) for one_id in sorted(electorate_snapshot)])
+            if census_entries is not None:
+                db.execute("INSERT INTO governance_census_bindings VALUES(?,?,?,?,?)",
+                           (proposal_id, census_id, rfc8785.dumps(dict(census_certificate)),
+                            rfc8785.dumps(dict(checkpoint_certificate)), rfc8785.dumps(census_entries)))
             db.execute("UPDATE governance_proposals SET state='voting', voting_started_at=? WHERE proposal_id=?",
                        (started, proposal_id))
             db.commit()
@@ -247,9 +283,30 @@ class GovernanceStore:
                                   (proposal_id, one_id)).fetchone()
             if eligible is None:
                 raise GovernanceError("ONE ID is not in the frozen electorate snapshot")
+            census_row = db.execute(
+                "SELECT census_certificate_json,checkpoint_certificate_json FROM governance_census_bindings WHERE proposal_id=?",
+                (proposal_id,)).fetchone()
         created = int(time.time()) if now is None else now
         body = {"protocol": "ocw-governance-ballot", "protocol_version": "0.1.0",
                 "proposal_id": proposal_id, "choice": choice, "cast_at": created}
+        if census_row is not None:
+            if self.census_manager is None:
+                raise GovernanceError("this node cannot verify the proposal's Constitutional Identity Census")
+            binding_certificate = json.loads(census_row["census_certificate_json"])
+            binding_checkpoint = json.loads(census_row["checkpoint_certificate_json"])
+            try:
+                membership = self.census_manager.proof_for(
+                    binding_certificate["statement"]["census_id"], one_id)
+                self.census_manager.verify_member(
+                    membership["entry"], membership["proof"],
+                    binding_certificate, binding_checkpoint)
+                body["census_id"] = binding_certificate["statement"]["census_id"]
+                body["census_root"] = binding_certificate["statement"]["census_root"]
+                body["census_proof"] = membership
+            except Exception as exc:
+                raise GovernanceError("ballot lacks valid certified census membership: " + str(exc)) from exc
+        elif self.census_manager is not None:
+            raise GovernanceError("certified census binding is missing from this proposal")
         ballot = self._sign(body, one_id, private_key)
         self._verify_action(ballot)
         try:
@@ -272,7 +329,13 @@ class GovernanceStore:
                 raise GovernanceError("proposal is not in voting state")
             electorate = [x["one_id"] for x in db.execute(
                 "SELECT one_id FROM governance_electorate WHERE proposal_id=? ORDER BY one_id", (proposal_id,))]
+            census_binding = db.execute(
+                "SELECT census_id,census_certificate_json FROM governance_census_bindings WHERE proposal_id=?",
+                (proposal_id,)).fetchone()
             electorate_size = len(electorate)
+            if census_binding is not None:
+                census_statement = json.loads(census_binding["census_certificate_json"])["statement"]
+                electorate_size = census_statement["entry_count"]
             if electorate_size < 1:
                 raise GovernanceError("proposal has no frozen electorate snapshot")
             ballots = [json.loads(x["ballot_json"]) for x in db.execute(
@@ -298,6 +361,12 @@ class GovernanceStore:
                         "quorum_ratio": [self.quorum_numerator, self.quorum_denominator],
                         "approval_ratio": [self.approval_numerator, self.approval_denominator],
                         "state": state, "closed_at": closed}
+            if census_binding is not None:
+                decision.update({"census_id": census_statement["census_id"],
+                                 "census_root": census_statement["census_root"],
+                                 "census_epoch": census_statement["epoch"],
+                                 "census_height": census_statement["height"],
+                                 "census_ruleset_hash": census_statement["ruleset_hash"]})
             db.execute("UPDATE governance_proposals SET state=?,closed_at=?,decision_json=? WHERE proposal_id=?",
                        (state, closed, rfc8785.dumps(decision), proposal_id))
             db.execute("INSERT INTO governance_events VALUES(?,?,?,?,?)",
@@ -371,6 +440,16 @@ class GovernanceStore:
                 "SELECT one_id FROM governance_electorate WHERE proposal_id=? ORDER BY one_id", (proposal_id,))]
             result = {"proposal": proposal, "state": row["state"], "comments": comments,
                       "ballots": ballots, "electorate_snapshot": electorate}
+            census_binding = db.execute(
+                "SELECT census_id,census_certificate_json,checkpoint_certificate_json,census_entries_json FROM governance_census_bindings WHERE proposal_id=?",
+                (proposal_id,)).fetchone()
+            if census_binding is not None:
+                result["census"] = {
+                    "census_id": census_binding["census_id"],
+                    "certificate": json.loads(census_binding["census_certificate_json"]),
+                    "checkpoint_certificate": json.loads(census_binding["checkpoint_certificate_json"]),
+                    "entries": json.loads(census_binding["census_entries_json"]),
+                }
             if row["decision_json"] is not None:
                 result["decision"] = json.loads(row["decision_json"])
             return result
