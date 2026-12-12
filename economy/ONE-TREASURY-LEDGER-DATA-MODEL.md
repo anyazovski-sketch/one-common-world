@@ -2,7 +2,7 @@
 
 **Document:** OCW-TL-DM-0.1  
 **Version:** 0.1.0  
-**Status:** Data contracts drafted; implementation pending  
+**Status:** Treasury reference Ledger and wallet transfer postings implemented; complete protocol conformance and production activation pending  
 **Parent:** [ONE Treasury Ledger Specification](ONE-TREASURY-LEDGER-SPEC.md)
 
 ## 1. Canonical wire rules
@@ -33,7 +33,7 @@ Account codes and normal-balance conventions are protocol constants:
 | `TREASURY_FEE_INCOME` | Income | Credit | Settled Treasury fee receipts |
 | `TREASURY_SETTLEMENT_OUTFLOW` | Expense | Debit | Settled Treasury payments |
 | `TREASURY_RECOVERY_INCOME` | Income | Credit | Finalized refunds/recoveries |
-| `TREASURY_CORRECTION_EQUITY` | Equity | Credit | Explicitly authorized correction counterpart only |
+| `TREASURY_CORRECTION_EQUITY` | Equity | Credit | Explicitly authorized correction counterpart only |\n| `REWARD_RESERVE_AVAILABLE` | Restricted asset | Debit | Separate Reward Reserve control balance; reward payout rules remain separate |\n| `NETWORK_SETTLEMENT_CLEARING` | Settlement liability | Credit | Counterpart for externally proven wallet deposits/locked ONE |\n| `WALLET:<sha256(wallet_id)>` | Participant asset | Debit | Deterministic wallet subaccount; raw wallet IDs are not account strings |
 
 No opening balance is implied or authorized by this chart. The correction account must never be used as a routine balancing plug.
 
@@ -70,7 +70,7 @@ The following entries are balanced double-entry examples. Control-account projec
 | Unspent reservation released | TREASURY_AVAILABLE | TREASURY_RESERVED |
 | Refund/recovery finalized | TREASURY_REFUND_CLEARING | TREASURY_RECOVERY_INCOME |
 | Refund clearing reconciled | TREASURY_AVAILABLE | TREASURY_REFUND_CLEARING |
-| Genesis funding recognized | TREASURY_AVAILABLE | TREASURY_OPENING_EQUITY |
+| Genesis funding recognized | TREASURY_AVAILABLE | TREASURY_OPENING_EQUITY |\n| Wallet transfer | Recipient wallet + Treasury fee share + Reward Reserve share | Sender wallet |\n| Wallet deposit proven by external settlement | Wallet subaccount | NETWORK_SETTLEMENT_CLEARING |
 
 The exact debit/credit effects must be represented consistently in the balance projection. For example, a credit to a debit-normal asset reduces that asset. Every event is validated against available/reserved constraints and the linked authorization/finality proofs.
 
@@ -104,7 +104,7 @@ Registered event types:
 - `treasury.refund.received.v1`
 - `treasury.refund.reconciled.v1`
 - `treasury.journal.corrected.v1`
-- `treasury.checkpoint.committed.v1`
+- `treasury.checkpoint.committed.v1`\n- `treasury.autonomous.reservation.created.v1`\n- `economy.wallet.deposit.settled.v1`\n- `economy.wallet.transfer.settled.v1`
 
 Unknown event types and unsupported major schema versions are rejected.
 
@@ -179,3 +179,32 @@ Machine codes are stable API values; localized messages are supplementary.
 - exact account projection implementation and conformance vectors.
 
 This model fixes the first wire-level profile but does not deploy a ledger or authorize live payments.
+
+
+## 8. Reference implementation additions
+
+The Python reference Ledger now uses the same durable append-only journal for
+wallet subaccounts, fee routing and Treasury reservations. Wallet account IDs
+are derived as `WALLET:` plus the lowercase SHA-256 digest of the wallet ID.
+The Reward Reserve is a distinct restricted control account so the transfer
+and its 50/50 fee split are one atomic journal event. This shared journal
+boundary does not merge Reward Reserve payout authority with Treasury
+allocation authority.
+
+A finalized wallet transfer debits the sender wallet by amount plus fee and
+credits the recipient wallet, `TREASURY_AVAILABLE`, and
+`REWARD_RESERVE_AVAILABLE`. The Reward Reserve receives floor(total fee / 2);
+Treasury receives the remainder. The transaction is double-entry balanced and
+uses integer atomic units only.
+
+Wallet deposits require an external settlement proof verifier. The
+`NETWORK_SETTLEMENT_CLEARING` account is the accounting counterpart for
+externally locked/settled value; the callback must verify the proof, wallet
+ownership and ONE ID binding. No unverified wallet credit or token issuance
+API is provided.
+
+Autonomous allocation reservations use
+`treasury.autonomous.reservation.created.v1` and require a configured,
+independent authorization verifier on every validator and during journal
+recovery. The gateway accepts proof from the adopted OAAA policy; it does not
+calculate or invent unapproved scoring weights, thresholds, caps or epochs.
