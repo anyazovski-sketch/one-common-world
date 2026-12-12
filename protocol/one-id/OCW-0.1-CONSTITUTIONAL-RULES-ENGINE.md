@@ -83,3 +83,36 @@ privacy-preserving Census proofs, rollback-resistant storage, and adversarial
 multi-node testing remain open work. Checkpoint bootstrap must also restore the
 same ruleset activation history; a checkpoint snapshot alone does not establish
 the missing ruleset chain.
+
+
+## Certified history bootstrap (OCW 0.1 reference extension)
+
+A node MUST pin the same revision-1 genesis ruleset hash. A peer response is
+never accepted as a new trust anchor. The P2P message
+`ruleset.history.get` returns bounded pages. Every non-genesis revision is
+represented by its activation epoch/height and the original BFT commit
+certificate containing the exact `governance.ruleset.activate` command.
+
+The receiver verifies each certificate against the validator set for its
+historical epoch. That validator set is accepted only when the sequential epoch
+chain has its old-set BFT commit anchor; production Governance deployments also
+re-verify each stored constitutional validator-set authorization. The receiver
+then checks contiguous revision numbers, previous-ruleset hashes, strictly
+increasing activation positions, the exact certified command, the accepted
+amendment bundle under the preceding ruleset, and deterministic ruleset
+reconstruction. The Rules Engine persists the original activation command with
+the ruleset record. Exact repeat imports are idempotent; conflicting history
+fails closed.
+
+Before ruleset bootstrap, a joining node MUST restore the trusted validator
+epoch chain and the Registry/checkpoint plus Governance/Census evidence required
+to verify historical amendment bundles. Missing dependencies are a hard error,
+not a reason to trust the peer. The bootstrap API is
+`await node.synchronize_ruleset_history_from_peer(peer_id, host, port)`.
+
+History pages contain at most 25 activations and are limited by the P2P frame
+size. This is direct certificate verification, not a succinct proof. Trust in
+the genesis ruleset and genesis validator set remains an explicit operator
+trust anchor. The procedure does not protect against a maliciously configured
+genesis anchor or a quorum that colludes to certify invalid constitutional
+decisions.
