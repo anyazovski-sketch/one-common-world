@@ -74,6 +74,8 @@ class CommitCertificateStore:
         return db
 
     def build_local(self, height: int) -> dict[str, Any]:
+        if not getattr(self.engine, "is_validator", True):
+            raise CommitCertificateError("observer nodes cannot construct local validator commit certificates")
         state = self.engine._state(height)
         if state["committed_hash"] is None or state["committed_value"] is None:
             raise CommitCertificateError("height is not locally committed")
@@ -165,15 +167,23 @@ class CommitCertificateStore:
         certificates = []
         for row in rows:
             height = row["height"]
-            try:
-                certificate = self.build_local(height)
-            except CommitCertificateError:
+            if not getattr(self.engine, "is_validator", True):
                 with self._connect() as db:
                     stored = db.execute("SELECT certificate_json FROM commit_certificates WHERE epoch=? AND height=?",
                                          (self.engine.members.epoch, height)).fetchone()
                 if stored is None:
-                    raise
+                    raise CommitCertificateError("observer archive is missing a requested commit certificate")
                 certificate = json.loads(stored["certificate_json"])
+            else:
+                try:
+                    certificate = self.build_local(height)
+                except CommitCertificateError:
+                    with self._connect() as db:
+                        stored = db.execute("SELECT certificate_json FROM commit_certificates WHERE epoch=? AND height=?",
+                                             (self.engine.members.epoch, height)).fetchone()
+                    if stored is None:
+                        raise
+                    certificate = json.loads(stored["certificate_json"])
             self.verify(certificate)
             certificates.append(certificate)
         return certificates
@@ -230,9 +240,11 @@ class CommitCertificateStore:
             if self.import_and_apply(certificate):
                 recovered += 1
 
-        # A crash can occur after BFT state became committed but before the
-        # finality callback archived its certificate. Reconstruct it from the
-        # durable PREPARE/COMMIT inbox and finish the Registry application.
+        # Only a validator has a signed PREPARE/COMMIT inbox from which a local
+        # certificate can be reconstructed after a crash. Observers rely solely
+        # on the independently verified certificate archive.
+        if not getattr(self.engine, "is_validator", True):
+            return recovered
         with sqlite3.connect(self.engine.database) as db:
             heights = [row[0] for row in db.execute(
                 "SELECT height FROM bft_state WHERE epoch=? AND committed_hash IS NOT NULL ORDER BY height",
