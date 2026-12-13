@@ -56,7 +56,15 @@ def build_genesis_proposal(genesis: Mapping[str, Any],
     if len(validators) != len(initial_validators):
         raise GenesisCeremonyError("duplicate initial validator IDs")
     ordered = dict(sorted(validators.items()))
-    if hashlib.sha256(rfc8785.dumps({\n            "epoch": 0,\n            "fault_tolerance": genesis["validator_fault_tolerance"],\n            "validators": [\n                {"validator_id": validator_id, "public_key": public_key}\n                for validator_id, public_key in ordered.items()\n            ],\n        })).hexdigest() != genesis["validator_set_hash"]:
+    validator_statement = {
+        "epoch": 0,
+        "fault_tolerance": genesis["validator_fault_tolerance"],
+        "validators": [
+            {"validator_id": validator_id, "public_key": public_key}
+            for validator_id, public_key in ordered.items()
+        ],
+    }
+    if hashlib.sha256(rfc8785.dumps(validator_statement)).hexdigest() != genesis["validator_set_hash"]:
         raise GenesisCeremonyError("initial validator keys do not match Genesis validator_set_hash")
     body = {
         "protocol": CEREMONY_PROTOCOL,
