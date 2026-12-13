@@ -67,6 +67,21 @@ def signed_request_proof(document, controller, nonce, now):
     return request, signature
 
 
+
+def revoke_proof(document, controller, token, now):
+    statement = {
+        "one_id": document["one_id"],
+        "token_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        "timestamp": now,
+        "nonce": "revoke-proof-nonce-0123456789",
+    }
+    signature = base64.urlsafe_b64encode(
+        controller.sign(
+            b"OCW-ONE-ID-SESSION-REVOKE-V1\\n" + rfc8785.dumps(statement))
+    ).rstrip(b"=").decode("ascii")
+    return statement, signature
+
+
 def apply_to_all(replicas, height, command):
     digest = value_digest(command)
     results = [
@@ -100,10 +115,15 @@ def test_session_create_and_revoke_replicate_to_independent_node_databases(tmp_p
     assert apply_to_all(replicas, 10, create) == [True] * 4
     assert [r.get_session(token_hash, now) for r in replicas] == [document["one_id"]] * 4
 
+    revoke_statement, revoke_signature = revoke_proof(
+        document, controller, "opaque-browser-bearer-token", now)
     revoke = {
         "operation": "identity.session.revoke",
         "command_id": "revoke-session-command-000001",
         "token_hash": token_hash,
+        "one_id": document["one_id"],
+        "statement": revoke_statement,
+        "signature": revoke_signature,
     }
     assert apply_to_all(replicas, 11, revoke) == [True] * 4
     assert [r.get_session(token_hash, now) for r in replicas] == [None] * 4
@@ -264,7 +284,10 @@ def test_browser_login_logout_and_signed_nonce_use_replicated_bft_store(tmp_path
             document["one_id"], "POST", "/v1/identity/request/verify",
             body, timestamp, nonce, request_signature)
 
-    assert service_b.revoke(session["access_token"]) is True
+    revoke_statement, revoke_signature = revoke_proof(
+        document, participant, session["access_token"], int(time.time()))
+    assert service_b.revoke(
+        session["access_token"], revoke_statement, revoke_signature) is True
     assert all(replica.get_session(
         hashlib.sha256(session["access_token"].encode()).hexdigest(), int(time.time())
     ) is None for replica in replicas)
