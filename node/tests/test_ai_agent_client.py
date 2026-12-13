@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from ocw_node.ai_agent_client import AgentClientError, AgentVerificationClient
+from ocw_node.ai_agent_client import (AgentClientError, AgentVerificationClient, create_agent_session, respond_to_challenge_file)
 from ocw_node.ai_agent_verification import (
     ChallengeRegistry,
     issue_agent_challenge,
@@ -103,3 +103,40 @@ def test_client_refuses_unknown_tool_even_when_verifier_signed(tmp_path):
     # The altered envelope is not signed by the verifier, so it must be rejected first.
     with pytest.raises(AgentClientError, match="signature"):
         client.answer_challenge(altered)
+
+
+def test_encrypted_session_preparation_and_offline_client_response(tmp_path):
+    import base64
+    import json
+    from cryptography.hazmat.primitives import serialization
+
+    identity, controller = make_identity()
+    verifier, _ = generate_keypair()
+    identity_path = tmp_path / "one-id.json"
+    identity_path.write_text(json.dumps(identity), encoding="utf-8")
+    session_path = tmp_path / "session.pk8.pem.enc"
+    prepared = create_agent_session(
+        identity, controller, session_path, "long-agent-session-passphrase"
+    )
+    assert prepared["one_id"] == identity["one_id"]
+    registry = ChallengeRegistry(tmp_path / "offline-client.sqlite")
+    challenge = issue_agent_challenge(
+        identity, prepared["session_binding"], verifier, registry
+    )
+    challenge_path = tmp_path / "challenge.json"
+    challenge_path.write_text(json.dumps(challenge), encoding="utf-8")
+    response_path = tmp_path / "response.json"
+    verifier_public = verifier.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    verifier_public_text = base64.urlsafe_b64encode(verifier_public).rstrip(b"=").decode()
+    result = respond_to_challenge_file(
+        identity_path, challenge_path, session_path,
+        "long-agent-session-passphrase", response_path, verifier_public_text,
+    )
+    assert result["status"] == "response_signed"
+    response = json.loads(response_path.read_text(encoding="utf-8"))
+    verified = verify_agent_response(
+        challenge, response, verifier.public_key(), registry
+    )
+    assert verified["status"] == "verified_agent"
