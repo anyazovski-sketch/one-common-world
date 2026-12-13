@@ -143,6 +143,7 @@ def test_bft_commit_replicates_one_id_sessions_to_all_validator_nodes(tmp_path):
         "command_id": "cluster-session-create-command-0001",
         "one_id": document["one_id"],
         "token_hash": token_hash,
+        "controller_public_key": document["controller"]["public_key"],
         "issued_at": now,
         "expires_at": now + 900,
     }
@@ -176,6 +177,7 @@ def test_checkpoint_bootstrap_restores_bft_one_id_sessions(tmp_path):
         "command_id": "checkpoint-session-create-command-0001",
         "one_id": document["one_id"],
         "token_hash": token_hash,
+        "controller_public_key": document["controller"]["public_key"],
         "issued_at": now,
         "expires_at": now + 900,
     }
