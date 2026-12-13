@@ -1,31 +1,30 @@
 # ONE COMMON WORLD — Portable Node Cluster Preparation
 
-This package is the first computer-ready, low-resource qualification environment for the OCW Python node code. It is designed for a laptop with 8 GB RAM and an AMD x86-64 processor.
+This package provides a low-resource qualification environment and a strict configuration preflight for the OCW node code. It targets an AMD x86-64 laptop with 8 GB RAM.
 
-## Important scope boundary
+## Scope and safety boundary
 
-This is **not yet a running four-validator BFT network**. The repository currently contains consensus and recovery components and deterministic multi-node integration tests, but it does not yet expose a single supported production node bootstrap/CLI that can safely instantiate four independent runtime nodes from a portable configuration. Starting four generic containers and calling them validators would be misleading.
+The repository already contains `UnifiedNodeBootstrap`, the fail-closed synchronization/admission coordinator for a joining node. This package adds a portable cluster manifest validator and CLI entrypoint. It does **not** yet instantiate four live BFT validator processes: production node construction requires a fully wired Registry, Rules Engine, Census, Governance, Treasury, epoch history, TLS, pinned peers, trusted genesis and external signing/key custody providers.
 
-This package therefore provides a reproducible, resource-limited container image for running the existing node qualification suite on the laptop. The next implementation gate is a real node bootstrap entrypoint and four distinct validator configurations, private state directories, keys, peer identities, and genesis trust configuration. Only after that exists should Compose start four validator processes.
+Do not mistake four containers or four local processes for four independent operators. A single laptop is a deterministic protocol test environment only.
 
 ## Laptop resource budget
 
 - Target: AMD x86-64, 8 GB RAM.
-- Container memory limit: 3 GB for the qualification runner.
-- CPU limit: 2 cores.
-- Remaining memory is reserved for Ubuntu, Docker, and the desktop.
-- Keep other memory-heavy applications closed during the full test suite.
+- Qualification container limit: 3 GB RAM and 2 CPU cores.
+- Remaining memory is reserved for Ubuntu, Docker and the desktop.
+- Close memory-heavy applications during the full test suite.
 - A 64-bit OS and hardware virtualization support are recommended.
 
 ## Prerequisites
 
 - Ubuntu 24.04 LTS (recommended) or another supported 64-bit Linux distribution.
-- Docker Engine and the Docker Compose v2 plugin.
+- Docker Engine and Docker Compose v2.
 - Git.
 
-No Google Cloud account, billing account, bank card, HSM, or cloud resources are required for this local qualification workflow.
+No Google Cloud account, billing account, bank card, HSM or cloud resources are required.
 
-## Run on the laptop
+## Run the existing node qualification suite
 
 From the repository root:
 
@@ -34,40 +33,54 @@ docker compose -f staging/portable-node-cluster/compose.yaml --profile qualifica
 docker compose -f staging/portable-node-cluster/compose.yaml --profile qualification run --rm ocw-qualification
 ```
 
-The container installs the node package and test dependencies from `node/pyproject.toml`, then runs the complete `node/tests` suite. It has a read-only root filesystem, a bounded temporary filesystem, no added Linux capabilities, and explicit CPU/memory/PID limits.
+The container installs the node package and test dependencies from `node/pyproject.toml`, then runs `node/tests`. It uses a read-only root filesystem, bounded temporary storage, no added Linux capabilities, and explicit CPU/memory/PID limits.
 
-To remove the built image after testing:
+## Validate a four-validator manifest
+
+The example at `staging/portable-node-cluster/cluster.example.json` is deliberately a template: its public keys and derived node IDs must be replaced with four independently generated test identities before it can validate. Never copy a private key between validators and never commit private keys.
+
+After installing the node package in a local virtual environment:
 
 ```bash
-docker image rm ocw-portable-qualification:local
+python -m pip install -e "./node[test]"
+ocw-node validate-config staging/portable-node-cluster/cluster.example.json
 ```
 
-## Four-validator implementation gates
+The preflight checks:
+- exactly four validator entries;
+- Ed25519 public-key encoding and node-ID binding;
+- unique validator IDs, node IDs, public keys, ports, state directories and key-file paths;
+- loopback-only bind addresses for laptop qualification;
+- paths remain inside the configured cluster directory.
 
-Before this becomes a genuine four-node cluster, implement and test all of the following:
+The command does not create keys, read private-key files, open ports, or start nodes. A successful result means only that the manifest passed structural preflight.
 
-1. A supported `ocw-node` runtime entrypoint and validated configuration schema.
-2. Four separate node identities and Ed25519 signing keys; never copy one validator private key to another node.
-3. Four isolated persistent state volumes and independent SQLite/database files.
-4. A trusted genesis validator set and deterministic initial epoch configuration.
-5. Explicit peer addresses and authenticated peer identity binding.
-6. A startup readiness gate that refuses to sign before genesis, key, epoch, and recovery checks pass.
-7. Compose health checks and controlled start ordering without assuming that container health equals BFT quorum.
-8. Fault tests for 3/1 and 2/2 partitions, restart/rejoin, epoch rotation, and state-root convergence.
-9. Memory profiling under the 8 GB host budget; reduce worker concurrency or test scope if needed.
+## Four live-validator implementation gates
 
-A single laptop can test process isolation and protocol behavior, but it cannot prove independent validator operators, independent failure domains, or production network resilience. For those claims, validators must eventually run on separately administered machines.
+Before Compose may start four actual validator processes, the runtime still needs:
+1. A single supported constructor/factory that wires the existing P2P, BFT, epoch, Governance, Census, Rules, Decision and Treasury components in the documented recovery-safe order.
+2. A trusted genesis configuration and historical epoch resolver, pinned independently by the operator.
+3. Four separate Ed25519 test keys (and later external signer/HSM adapters), with no shared private-key material.
+4. Four isolated persistent state volumes and independent SQLite databases.
+5. Authenticated peer pins, peer addresses, TLS configuration and a safe loopback-only local profile.
+6. A startup gate that runs the existing recovery/bootstrap checks before enabling BFT signing.
+7. Process health checks that do not confuse process liveness with BFT quorum.
+8. End-to-end four-process tests for 3/1 and 2/2 partitions, restart/rejoin, epoch rotation and state-root convergence.
+9. Memory profiling under the 8 GB host budget.
 
 ## Security
 
-- Never commit private keys, API tokens, cloud credentials, or real validator secrets.
-- Local test keys must be disposable and clearly marked as test-only.
+- Never commit private keys, API tokens, cloud credentials or real validator secrets.
+- Local test keys must be disposable and explicitly test-only.
 - Do not expose P2P ports to the public internet during initial laptop testing.
-- Do not use the laptop cluster as a production network or store real ONE balances there.
+- Do not store real ONE balances or treat the laptop cluster as production.
+- A single host cannot prove independent validator operators or failure domains.
 
 ## Current status
 
-- Portable resource-limited qualification image: prepared in this package.
-- Full test execution on a user's laptop: pending access to the computer.
-- Four live BFT validator processes: pending implementation of the supported runtime bootstrap described above.
+- Resource-limited qualification image and CI workflow: prepared.
+- Strict four-validator manifest preflight and CLI: implemented; CI verification pending.
+- Unified fail-closed bootstrap coordinator: exists in the node library; wiring a complete deployable runtime remains pending.
+- Full test execution on the user's laptop: pending access to the computer.
+- Four live BFT validator processes: not yet implemented.
 - Production deployment: not performed.
