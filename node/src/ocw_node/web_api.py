@@ -177,7 +177,8 @@ class IdentityLoginService:
         if self.session_store is not None:
             self.session_store.create_session(
                 token_hash, challenge["one_id"], expires_at,
-                controller_public_key=challenged_controller_public_key)
+                controller_public_key=challenged_controller_public_key,
+                challenge=challenge, controller_signature=signature)
         else:
             with self._lock:
                 self._sessions[token_hash] = (challenge["one_id"], expires_at)
@@ -245,7 +246,9 @@ class IdentityLoginService:
             raise PermissionError("invalid_signed_request") from exc
 
         if self.session_store is not None:
-            if not self.session_store.consume_nonce(one_id, nonce, now + 120, now):
+            if not self.session_store.consume_nonce(
+                    one_id, nonce, now + 120, now,
+                    request_envelope=signed, signature=signature):
                 raise PermissionError("signed_request_replay")
         else:
             replay_key = (one_id, nonce)
