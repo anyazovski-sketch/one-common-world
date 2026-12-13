@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import time
 
@@ -144,8 +145,7 @@ def test_bft_registry_rejects_validator_promotion_and_insufficient_quorum(tmp_pa
         registry.validate_consensus_command(1, 5, command, hashlib.sha256(rfc8785.dumps(command)).hexdigest())
 
 
-@pytest.mark.asyncio
-async def test_gateway_requires_tls_and_bft_submitter_is_explicit(tmp_path):
+def test_gateway_requires_tls_and_bft_submitter_is_explicit(tmp_path):
     manifest, trusted, keys = setup_network()
     store = PublicJoinStore(tmp_path / "gateway.sqlite")
     gateway = PublicJoinGateway(store, manifest, trusted, 3)
@@ -154,5 +154,7 @@ async def test_gateway_requires_tls_and_bft_submitter_is_explicit(tmp_path):
     for validator_id in ("validator-1", "validator-2", "validator-3"):
         store.add_approval(request_id,
             sign_join_approval(keys[validator_id], validator_id, request), trusted)
-    with pytest.raises(PublicJoinGatewayError, match="not configured"):
-        await gateway.submit_to_bft(request_id)
+    async def attempt():
+        with pytest.raises(PublicJoinGatewayError, match="not configured"):
+            await gateway.submit_to_bft(request_id)
+    asyncio.run(attempt())
