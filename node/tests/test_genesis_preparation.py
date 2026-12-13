@@ -56,7 +56,7 @@ def test_rejects_tampered_creator_identity(tmp_path):
 
 
 def test_rejects_insufficient_validator_count(tmp_path):
-    with pytest.raises(GenesisPreparationError, match="at least 3f+1"):
+    with pytest.raises(GenesisPreparationError, match=r"at least 3f\\+1"):
         prepare_genesis_proposal(_identity(tmp_path), _validators(tmp_path, 3), "one-mainnet", "a" * 64, 1)
 
 
