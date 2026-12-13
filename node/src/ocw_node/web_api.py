@@ -121,7 +121,7 @@ class IdentityLoginService:
             if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
                 raise RuntimeError("fresh BFT quorum is required before login")
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-        from .one_id import _b64d, verify_one_id
+        from .one_id import _b64d, _b64e, verify_one_id
         if not isinstance(one_id, str) or not 4 <= len(one_id) <= 128:
             raise ValueError("invalid ONE ID")
         document = self.registry.get_current(one_id)
