@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 
+from .bft import value_digest
 from .commit_sync import verify_commit_certificate_for_members
 
 
@@ -123,7 +124,8 @@ class MainnetCreatorRewardVerifier:
             "original_creator_one_id": self.trusted_genesis["original_creator_one_id"],
         }
         return (epoch == self.epoch_store.genesis_set.epoch and height == 0
-                and isinstance(command, Mapping) and dict(command) == expected)
+                and isinstance(command, Mapping) and dict(command) == expected
+                and "sha256:" + value_digest(command) == self.trusted_genesis["genesis_command_digest"])
 
     def validate_activation_command(self, command: Mapping[str, Any]) -> bool:
         """Validate activation against pinned genesis and reject a second activation."""
