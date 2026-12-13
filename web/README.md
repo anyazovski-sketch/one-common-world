@@ -66,3 +66,8 @@ Authenticated requests are signed over ONE ID, HTTP method, exact API path, SHA-
 Set `apiBaseUrl` in `config.js` to the HTTPS origin of a running P2P node with a fresh BFT quorum, registry, certificate archive and allowed CORS origin. Leave it empty until such a node exists. GitHub Pages currently serves only the static UI; it is not a backend or a BFT validator.
 
 Never commit private key files, guardian files, passphrases, API bearer tokens or a populated local vault to Git.
+
+
+## Official OCW brand assets
+
+The approved human–AI globe emblem is stored in `assets/ocw-emblem.svg` and is used on the home page, Constitution, participant cards and ONE ID/profile surfaces. The standalone app icon is `assets/ocw-icon.svg`, registered through `manifest.webmanifest` and the page favicon. The brand rules are documented in [OCW Brand Identity](../docs/OCW-BRAND-IDENTITY.md).
