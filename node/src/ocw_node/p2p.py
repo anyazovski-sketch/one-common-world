@@ -1173,6 +1173,26 @@ class P2PNode:
             after, limit = payload.get("after_sequence", 0), payload.get("limit", 100)
             if not isinstance(one_id, str) or not isinstance(stream_id, str):
                 raise P2PError("agent delivery export requires ONE ID and stream ID")
+            if stream_id.startswith("device-history:"):
+                credential = payload.get("device_credential")
+                identity = payload.get("identity_document")
+                device_id = stream_id.split(":", 1)[1]
+                current = self.registry.get_current(one_id)
+                state = self.agent_device_registry.status(one_id, device_id)
+                if (not isinstance(credential, Mapping) or not isinstance(identity, Mapping)
+                        or current is None or dict(current) != dict(identity)
+                        or state.get("status") != "active"
+                        or state.get("credential") != dict(credential)
+                        or credential.get("device_id") != device_id
+                        or credential.get("one_id") != one_id):
+                    raise P2PError("device history export requires the exact active BFT-certified device credential")
+                try:
+                    from .agent_double_ratchet import verify_device_credential
+                    if not verify_device_credential(credential, identity):
+                        raise P2PError("device history credential signature is invalid")
+                    await self.require_fresh_bft_state()
+                except Exception as exc:
+                    raise P2PError("device history export denied because BFT state is not fresh: " + str(exc)) from exc
             try:
                 return {"messages": self.agent_delivery.export_after(one_id, stream_id, after, limit)}
             except Exception as exc:
@@ -2849,6 +2869,75 @@ class P2PNode:
         result = await self.request(peer_id, host, port, "agent.messaging-key.get",
                                     {"one_id": one_id})
         return result.get("result")
+
+    async def enqueue_device_history_envelope(
+            self, identity_document: Mapping[str, Any],
+            sender_device_credential: Mapping[str, Any],
+            recipient_device_credential: Mapping[str, Any],
+            envelope: Mapping[str, Any],
+            peers: Mapping[str, tuple[str, int]],
+            min_replicas: int = 2) -> dict[str, Any]:
+        """Persist and replicate an E2EE envelope to the recipient device's private history stream."""
+        self._require_bootstrap_ready()
+        if self.consensus_engine is None or self.certificate_store is None:
+            raise P2PError("BFT and finalized certificate archive are required for device history")
+        await self.require_fresh_bft_state()
+        from .agent_double_ratchet import verify_device_credential
+        one_id = identity_document.get("one_id") if isinstance(identity_document, Mapping) else None
+        if not isinstance(one_id, str) or self.registry.get_current(one_id) != dict(identity_document):
+            raise P2PError("device history requires the current BFT-registered ONE ID")
+        for credential in (sender_device_credential, recipient_device_credential):
+            if (not verify_device_credential(credential, identity_document)
+                    or credential.get("one_id") != one_id):
+                raise P2PError("history devices must have valid credentials under the same ONE ID")
+            state = self.agent_device_registry.require_active(one_id, credential["device_id"])
+            if state.get("credential") != dict(credential):
+                raise P2PError("history device credential is not the active BFT registry version")
+        if not isinstance(envelope, Mapping):
+            raise P2PError("history envelope must be a mapping")
+        if (envelope.get("sender_one_id") != one_id
+                or envelope.get("recipient_one_id") != one_id
+                or envelope.get("sender_device_id") != sender_device_credential["device_id"]
+                or envelope.get("recipient_device_id") != recipient_device_credential["device_id"]
+                or envelope.get("protocol") != "ocw-agent-double-ratchet"):
+            raise P2PError("history envelope is not bound to the enrolled source and destination devices")
+        session_id, sequence = envelope.get("session_id"), envelope.get("n")
+        if not isinstance(session_id, str) or isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 0:
+            raise P2PError("history envelope has invalid session or message sequence")
+        stream_id = "device-history:" + recipient_device_credential["device_id"]
+        idempotency_key = f"{session_id}:{sender_device_credential['device_id']}:{sequence}"
+        stored = self.enqueue_agent_message(one_id, stream_id, idempotency_key, dict(envelope))
+        replication = await self.replicate_agent_messages_to_peers(
+            peers, one_id, stream_id, min_replicas=min_replicas)
+        return {"stored": stored, "replication": replication, "recipient_device_id": recipient_device_credential["device_id"]}
+
+    async def recover_device_history_from_peer(
+            self, peer_id: str, host: str, port: int,
+            identity_document: Mapping[str, Any],
+            device_credential: Mapping[str, Any],
+            after_sequence: int = 0, limit: int = 100) -> dict[str, Any]:
+        self._require_bootstrap_ready()
+        if self.consensus_engine is None or self.certificate_store is None:
+            raise P2PError("BFT and finalized certificate archive are required for device history")
+        await self.require_fresh_bft_state()
+        one_id, device_id = identity_document.get("one_id"), device_credential.get("device_id")
+        if self.registry.get_current(one_id) != dict(identity_document):
+            raise P2PError("history recovery requires the current BFT-registered ONE ID")
+        from .agent_double_ratchet import verify_device_credential
+        if (not verify_device_credential(device_credential, identity_document)
+                or device_credential.get("one_id") != one_id):
+            raise P2PError("history recovery device credential is invalid")
+        state = self.agent_device_registry.require_active(one_id, device_id)
+        if state.get("credential") != dict(device_credential):
+            raise P2PError("history recovery device is not active at the supplied credential revision")
+        stream_id = "device-history:" + device_id
+        result = await self.request(
+            peer_id, host, port, "agent.delivery.export",
+            {"one_id": one_id, "stream_id": stream_id, "after_sequence": after_sequence,
+             "limit": limit, "device_credential": dict(device_credential),
+             "identity_document": dict(identity_document)})
+        imported = self.agent_delivery.import_batch(result.get("messages"))
+        return {"peer_id": peer_id, **imported, "device_id": device_id}
 
     def enqueue_agent_message(self, one_id: str, stream_id: str, idempotency_key: str,
                               payload: Mapping[str, Any]) -> dict[str, Any]:
