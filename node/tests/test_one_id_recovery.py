@@ -1,4 +1,5 @@
 from collections import deque
+import copy
 
 import pytest
 
@@ -149,3 +150,51 @@ def test_one_id_history_rejects_forked_or_missing_epoch_history(tmp_path):
         asyncio.run(recovery.synchronize_from_peer(
             peer, "pinned-peer", "127.0.0.1", 9000))
     assert registry.get_current(genesis["one_id"]) == genesis
+
+class _MultiPeer:
+    def __init__(self, peers):
+        self.peers = peers
+
+    async def request(self, peer_id, host, port, message_type, payload):
+        return await self.peers[peer_id].request(
+            peer_id, host, port, message_type, payload)
+
+
+def test_one_id_history_requires_matching_peer_quorum(tmp_path):
+    import asyncio
+
+    peer, epochs, registry, archive, genesis, updated, anchor = _scenario(tmp_path)
+    recovery = OneIDHistoryRecovery(archive, epochs, registry)
+    sources = [(name, "127.0.0.1", 9000 + index)
+               for index, name in enumerate(("peer-a", "peer-b", "peer-c"))]
+    multi = _MultiPeer({
+        "peer-a": copy.deepcopy(peer),
+        "peer-b": copy.deepcopy(peer),
+        "peer-c": copy.deepcopy(peer),
+    })
+    multi.peers["peer-c"].histories[0] = multi.peers["peer-c"].histories[0][:1]
+
+    result = asyncio.run(recovery.synchronize_from_peers(
+        multi, sources, quorum=2))
+    assert result["history_quorum"] == 2
+    assert registry.get_current(genesis["one_id"]) == updated
+
+
+def test_one_id_history_fails_closed_without_matching_peer_quorum(tmp_path):
+    import asyncio
+
+    peer, epochs, registry, archive, genesis, updated, anchor = _scenario(tmp_path)
+    recovery = OneIDHistoryRecovery(archive, epochs, registry)
+    sources = [(name, "127.0.0.1", 9000 + index)
+               for index, name in enumerate(("peer-a", "peer-b", "peer-c"))]
+    multi = _MultiPeer({
+        "peer-a": copy.deepcopy(peer),
+        "peer-b": copy.deepcopy(peer),
+        "peer-c": copy.deepcopy(peer),
+    })
+    multi.peers["peer-c"].histories[0] = multi.peers["peer-c"].histories[0][:1]
+
+    with pytest.raises(OneIDHistoryRecoveryError, match="no matching certified"):
+        asyncio.run(recovery.synchronize_from_peers(
+            multi, sources, quorum=3))
+    assert registry.get_current(genesis["one_id"]) is None
