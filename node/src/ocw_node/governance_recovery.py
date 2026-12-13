@@ -109,7 +109,7 @@ class GovernanceConsensusRecovery:
         return self.certificates.recover_after_restart()
 
     async def synchronize_from_peer(self, node, peer_id: str, host: str, port: int,
-                                    limit: int = 100) -> dict[str, Any]:
+                                    limit: int = 100, require_state_match: bool = True) -> dict[str, Any]:
         self.require_not_quarantined()
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
             raise GovernanceRecoveryError("sync limit must be between 1 and 100")
@@ -123,6 +123,13 @@ class GovernanceConsensusRecovery:
             raise GovernanceRecoveryError("peer returned malformed Governance state coordinates")
         if remote_epoch != self.certificates.engine.members.epoch:
             raise GovernanceRecoveryError("peer is on another validator epoch; historical epoch sync is required")
+        if not isinstance(require_state_match, bool):
+            raise GovernanceRecoveryError("require_state_match must be boolean")
+        local_tip_before = self.certificates.next_missing_height() - 1
+        if local_tip_before > remote_tip:
+            return {"status": "already_ahead", "epoch": remote_epoch, "tip_height": local_tip_before,
+                    "certificates_imported": 0, "state_root": self.state_commitment()["state_root"],
+                    "state_root_verified": False}
         imported = 0
         while self.certificates.next_missing_height() <= remote_tip:
             start = self.certificates.next_missing_height()
@@ -135,7 +142,148 @@ class GovernanceConsensusRecovery:
         if local_tip < remote_tip:
             raise GovernanceRecoveryError("local certified BFT history remains behind peer tip")
         local = self.state_commitment()
-        if local["state_root"] != remote["state_root"]:
-            self.quarantine(peer_id, remote["state_root"], "state root differs after certified BFT replay")
+        if require_state_match and local["state_root"] != remote["state_root"]:
+            self.quarantine(peer_id, remote["state_root"], "state root differs after quorum-confirmed certified BFT replay")
         return {"status": "synchronized", "epoch": remote_epoch, "tip_height": local_tip,
-                "certificates_imported": imported, "state_root": local["state_root"]}
+                "certificates_imported": imported, "state_root": local["state_root"],
+                "state_root_verified": bool(require_state_match)}
+
+
+class GovernancePeerRecoveryScheduler:
+    """Automatically discover lagging Governance nodes and pull certified BFT history."""
+
+    def __init__(self, node, recovery: GovernanceConsensusRecovery,
+                 interval_seconds: float = 15.0, request_timeout: float = 5.0,
+                 batch_size: int = 100):
+        if recovery is None or node is None:
+            raise GovernanceRecoveryError("P2P node and Governance recovery are required")
+        if not isinstance(interval_seconds, (int, float)) or isinstance(interval_seconds, bool) or interval_seconds < 1:
+            raise GovernanceRecoveryError("peer recovery interval must be at least one second")
+        if not isinstance(request_timeout, (int, float)) or isinstance(request_timeout, bool) or not 0.1 <= request_timeout <= 60:
+            raise GovernanceRecoveryError("peer recovery timeout must be between 0.1 and 60 seconds")
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 100:
+            raise GovernanceRecoveryError("peer recovery batch size must be between 1 and 100")
+        self.node = node
+        self.recovery = recovery
+        self.interval_seconds = float(interval_seconds)
+        self.request_timeout = float(request_timeout)
+        self.batch_size = batch_size
+        self._stop = None
+        self.last_report: dict[str, Any] | None = None
+
+    async def run_once(self) -> dict[str, Any]:
+        import asyncio
+        from .p2p import node_id_for_key
+
+        self.recovery.require_not_quarantined()
+        engine = getattr(self.node, "consensus_engine", None)
+        if engine is None or self.recovery.certificates is None:
+            raise GovernanceRecoveryError("active BFT engine and certificate archive are required")
+        members = engine.members
+        peers = []
+        for validator_id, address in sorted(getattr(self.node, "consensus_peers", {}).items()):
+            public_key = members.validators.get(validator_id)
+            if public_key is None or not isinstance(address, (tuple, list)) or len(address) != 2:
+                continue
+            peer_id = node_id_for_key(public_key)
+            if peer_id == getattr(self.node, "node_id", None) or peer_id not in self.node.trusted_peers:
+                continue
+            host, port = address
+            if (not isinstance(host, str) or not host
+                    or isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
+                continue
+            peers.append((validator_id, peer_id, host, port))
+        if not peers:
+            report = {"status": "waiting_for_peers", "epoch": members.epoch,
+                      "peers_checked": 0, "certificates_imported": 0}
+            self.last_report = report
+            return report
+
+        async def inspect(peer):
+            validator_id, peer_id, host, port = peer
+            try:
+                response = await self.node.request(
+                    peer_id, host, port, "governance.consensus.state.get", {},
+                    timeout=self.request_timeout)
+                if (response.get("protocol") != "ocw-governance-state-commitment"
+                        or response.get("version") != 1
+                        or response.get("epoch") != members.epoch):
+                    return peer, None
+                tip = response.get("tip_height")
+                root = response.get("state_root")
+                if (isinstance(tip, bool) or not isinstance(tip, int) or tip < -1
+                        or not isinstance(root, str) or len(root) != 64
+                        or any(ch not in "0123456789abcdef" for ch in root)):
+                    return peer, None
+                return peer, {"tip_height": tip, "state_root": root}
+            except Exception:
+                return peer, None
+
+        observations = await asyncio.gather(*(inspect(peer) for peer in peers))
+        valid = [(peer, state) for peer, state in observations if state is not None]
+        if not valid:
+            report = {"status": "waiting_for_peers", "epoch": members.epoch,
+                      "peers_checked": len(peers), "peers_responding": 0,
+                      "certificates_imported": 0}
+            self.last_report = report
+            return report
+
+        heads: dict[tuple[int, str], list[tuple]] = {}
+        for peer, state in valid:
+            heads.setdefault((state["tip_height"], state["state_root"]), []).append(peer)
+        quorum_heads = [(head, agreeing) for head, agreeing in heads.items()
+                        if len(agreeing) >= members.quorum_size]
+        if len(quorum_heads) > 1:
+            raise GovernanceRecoveryError("multiple conflicting Governance state heads reported by validator quorum")
+        quorum_head = quorum_heads[0][0] if quorum_heads else None
+
+        # Highest reported certified tip is only a retrieval target. The imported
+        # certificate chain, not the peer's claim, is the authority.
+        candidates = sorted(valid, key=lambda item: (-item[1]["tip_height"], item[0][1]))
+        failures = []
+        for peer, state in candidates:
+            validator_id, peer_id, host, port = peer
+            try:
+                result = await self.recovery.synchronize_from_peer(
+                    self.node, peer_id, host, port, limit=self.batch_size,
+                    require_state_match=(quorum_head == (state["tip_height"], state["state_root"])))
+                report = {
+                    **result,
+                    "peer_id": peer_id,
+                    "validator_id": validator_id,
+                    "peers_checked": len(peers),
+                    "peers_responding": len(valid),
+                    "quorum_head_confirmed": quorum_head == (state["tip_height"], state["state_root"]),
+                }
+                self.last_report = report
+                return report
+            except GovernanceRecoveryError as exc:
+                if "quarantine is active" in str(exc) or "QUARANTINED" in str(exc):
+                    raise
+                failures.append({"peer_id": peer_id, "error": str(exc)[:200]})
+            except Exception as exc:
+                failures.append({"peer_id": peer_id, "error": type(exc).__name__})
+        report = {"status": "retry_pending", "epoch": members.epoch,
+                  "peers_checked": len(peers), "peers_responding": len(valid),
+                  "certificates_imported": 0, "failures": failures}
+        self.last_report = report
+        return report
+
+    async def run_forever(self) -> None:
+        import asyncio
+        self._stop = asyncio.Event()
+        while not self._stop.is_set():
+            try:
+                await self.run_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.last_report = {"status": "retry_pending", "error": str(exc)[:300]}
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=self.interval_seconds)
+            except asyncio.TimeoutError:
+                pass
+
+    def stop(self) -> None:
+        if self._stop is not None:
+            self._stop.set()
