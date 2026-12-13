@@ -18,6 +18,7 @@ Status: TLS-only HTTP gateway, durable request/approval storage, validator quoru
 
 All endpoints require HTTPS:
 
+- `GET /healthz` — minimal TLS-protected listener and SQLite availability check; does not report BFT health.
 - `POST /v1/joins` — submit signed join request; returns 202 and a pending request ID.
 - `GET /v1/joins/{request_id}` — read status and validator review state.
 - `POST /v1/joins/{request_id}/approvals` — add a signed validator approval or rejection.
