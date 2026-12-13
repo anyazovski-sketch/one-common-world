@@ -156,6 +156,7 @@ def test_session_commands_reject_bad_digest_and_unregistered_identity(tmp_path):
     with pytest.raises(IdentitySessionRegistryError, match="digest mismatch"):
         replica.validate_consensus_command(1, 1, command, "b" * 64)
     command["one_id"] = "one:unknown"
+    command["challenge"] = {**challenge, "one_id": "one:unknown"}
     with pytest.raises(IdentitySessionRegistryError, match="not in the BFT"):
         replica.validate_consensus_command(1, 1, command, value_digest(command))
 
@@ -243,12 +244,15 @@ def test_controller_transition_revokes_sessions_and_rejects_stale_login_challeng
     session_store = BFTIdentitySessionRegistry(registry.database, registry)
     now = int(time.time())
     token_hash = hashlib.sha256(b"controller-bound-session").hexdigest()
+    challenge, controller_signature = login_proof(document, controller, now)
     create_command = {
         "operation": "identity.session.create",
         "command_id": "controller-bound-session-create-0001",
         "one_id": document["one_id"],
         "token_hash": token_hash,
         "controller_public_key": document["controller"]["public_key"],
+        "challenge": challenge,
+        "controller_signature": controller_signature,
         "issued_at": now,
         "expires_at": now + 900,
     }
