@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ocw-node"
 version = "0.1.0"
-description = "Reference Python components for the ONE COMMON WORLD node"
+description = "ONE COMMON WORLD node and standalone AI agent runtime components"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
