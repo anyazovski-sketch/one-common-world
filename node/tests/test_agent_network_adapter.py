@@ -7,6 +7,14 @@ from ocw_node.agent_network_adapter import AgentSessionNetworkAdapter, AgentNetw
 from ocw_node.agent_reliable_delivery import AgentReliableMessageStore
 
 
+class FakeClient:
+    def __init__(self, session):
+        self.session = session
+
+    async def ping_or_recover(self):
+        return None
+
+
 class FakeSession:
     closed = False
     admission = {"one_id": "agent-1"}
@@ -39,7 +47,7 @@ def test_adapter_delivery_uses_admitted_session_and_acknowledges_exact_hash(tmp_
     store.enqueue("agent-1", "chat", "out-1", {"body": "hello"})
     session = FakeSession()
     adapter = AgentSessionNetworkAdapter(one_id="agent-1", streams=["chat"],
-                                          store=store, session_client=type("C", (), {"session": session})())
+                                          store=store, session_client=FakeClient(session))
     async def scenario():
         assert await adapter.delivery_cycle() == 1
         assert len(session.received) == 1
@@ -52,7 +60,7 @@ def test_adapter_recovery_imports_ordered_stream_and_is_idempotent(tmp_path):
     session = FakeSession()
     session.exported = [make_message("agent-1", "chat", 1, "hello")]
     adapter = AgentSessionNetworkAdapter(one_id="agent-1", streams=["chat"],
-                                          store=store, session_client=type("C", (), {"session": session})())
+                                          store=store, session_client=FakeClient(session))
     async def scenario():
         assert await adapter.recovery_cycle() == 1
         assert await adapter.recovery_cycle() == 0
