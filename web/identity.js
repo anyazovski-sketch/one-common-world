@@ -13,6 +13,7 @@
   const DOC_DOMAIN = "OCW-ONE-ID-DOC-V1\n";
   const LOGIN_DOMAIN = "OCW-ONE-ID-LOGIN-V1\n";
   const REQUEST_DOMAIN = "OCW-ONE-ID-REQUEST-V1\n";
+  const REVOKE_DOMAIN = "OCW-ONE-ID-SESSION-REVOKE-V1\n";
   const encoder = new TextEncoder();
   let activeSession = null;
 
@@ -505,6 +506,21 @@
     if (!session) return;
     try {
       if (typeof apiBase === "string" && apiBase.trim()) {
+        const timestamp = Math.floor(Date.now() / 1000);
+        const nonce = b64url(randomBytes(24));
+        const tokenDigest = new Uint8Array(await crypto.subtle.digest(
+          "SHA-256", encoder.encode(session.accessToken)));
+        const tokenHash = Array.from(tokenDigest)
+          .map(value => value.toString(16).padStart(2, "0")).join("");
+        const statement = {
+          one_id: session.oneId,
+          token_hash: tokenHash,
+          timestamp,
+          nonce
+        };
+        const signature = new Uint8Array(await crypto.subtle.sign(
+          {name: "Ed25519"}, session.controllerKey,
+          encoder.encode(REVOKE_DOMAIN + canonical(statement))));
         const response = await fetch(apiBase.replace(/\/+$/, "") + "/v1/identity/logout", {
           method: "POST",
           headers: {
@@ -512,12 +528,15 @@
             "Content-Type": "application/json",
             "Authorization": "Bearer " + session.accessToken
           },
-          body: "{}",
+          body: JSON.stringify({statement, signature: b64url(signature)}),
           cache: "no-store",
           credentials: "omit",
-          signal: AbortSignal.timeout(10000)
+          signal: AbortSignal.timeout(45000)
         });
-        if (!response.ok) throw new Error("session_revocation_failed");
+        const result = await response.json();
+        if (!response.ok || result.revoked !== true) {
+          throw new Error(result.error || "session_revocation_failed");
+        }
       }
     } finally {
       activeSession = null;
