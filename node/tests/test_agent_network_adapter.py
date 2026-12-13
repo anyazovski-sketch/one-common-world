@@ -29,7 +29,7 @@ class FakeSession:
     async def replicate_messages(self, messages, min_replicas=2):
         self.received.extend(messages)
         return {"accepted": len(messages), "replica_acks": min_replicas,
-                "replicas": ["node-b", "node-c"], "durable": True}
+                "replicas": ["node-b", "node-c"], "durable": True,\n                "last_sequence": messages[-1]["sequence"]}
 
     async def export_messages(self, stream_id, after_sequence=0, limit=100, **kwargs):
         return [item for item in self.exported
