@@ -303,7 +303,36 @@ class IdentityRegistrationService:
         return result
 
 
-def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None):
+class IdentityTransitionService:
+    """Validate a guardian-authorized recovery document and submit it to BFT."""
+
+    def __init__(self, submitter: Callable[[dict[str, Any], str], dict[str, Any]]):
+        if not callable(submitter):
+            raise ValueError("identity transition submitter must be callable")
+        self.submitter = submitter
+
+    def recover(self, document: Any, request_id: Any) -> dict[str, Any]:
+        from .one_id import verify_one_id
+        from .one_id import verify_one_id_transition
+        if not isinstance(document, dict) or not verify_one_id(document):
+            raise ValueError("recovery requires a valid signed ONE ID document")
+        transition = document.get("transition")
+        if (document.get("revision", 0) < 2 or not isinstance(transition, Mapping)
+                or transition.get("type") != "threshold_recovery"):
+            raise ValueError("only threshold-recovery transitions are accepted here")
+        if (not isinstance(request_id, str) or not 16 <= len(request_id) <= 128
+                or transition.get("nonce") != request_id):
+            raise ValueError("recovery request_id does not match the signed transition nonce")
+        # The P2P node rechecks the previous registry revision and guardian threshold
+        # before proposing the command; this API layer never treats a client claim as final.
+        result = self.submitter(dict(document), request_id)
+        if not isinstance(result, dict) or result.get("status") not in {
+                "finalized", "already_finalized"}:
+            raise RuntimeError("BFT registry did not confirm the recovery transition")
+        return result
+
+
+def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None, identity_transition: IdentityTransitionService | None = None):
     provider = status_provider or (lambda: dict(UNAVAILABLE))
 
     class Handler(BaseHTTPRequestHandler):
@@ -358,6 +387,13 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                         self._send(503, {"error": "bft_identity_registration_unavailable"})
                         return
                     result = identity_registration.register(payload.get("document"))
+                    self._send(201 if result.get("status") == "finalized" else 200, result)
+                elif path == "/v1/identity/recovery":
+                    if identity_transition is None:
+                        self._send(503, {"error": "bft_identity_recovery_unavailable"})
+                        return
+                    result = identity_transition.recover(
+                        payload.get("document"), payload.get("request_id"))
                     self._send(201 if result.get("status") == "finalized" else 200, result)
                 elif path == "/v1/identity/login/challenge":
                     if identity_auth is None:
@@ -447,9 +483,11 @@ def create_server(host: str = "127.0.0.1", port: int = 8765,
                   allowed_origins: set[str] | None = None,
                   status_provider: Callable[[], dict[str, Any]] | None = None,
                   identity_auth: IdentityLoginService | None = None,
-                  identity_registration: IdentityRegistrationService | None = None) -> ThreadingHTTPServer:
+                  identity_registration: IdentityRegistrationService | None = None,
+                  identity_transition: IdentityTransitionService | None = None) -> ThreadingHTTPServer:
     origins = allowed_origins or set()
-    return ThreadingHTTPServer((host, port), make_handler(origins, status_provider, identity_auth, identity_registration))
+    return ThreadingHTTPServer((host, port), make_handler(
+        origins, status_provider, identity_auth, identity_registration, identity_transition))
 
 
 async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
@@ -476,8 +514,16 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
             future = asyncio.run_coroutine_threadsafe(submit_one_id(document), loop)
             return future.result(timeout=40)
         identity_registration = IdentityRegistrationService(submitter)
+    submit_transition = getattr(node, "submit_one_id_transition", None)
+    identity_transition = None
+    if callable(submit_transition):
+        def transition_submitter(document, request_id):
+            future = asyncio.run_coroutine_threadsafe(
+                submit_transition(document, request_id), loop)
+            return future.result(timeout=40)
+        identity_transition = IdentityTransitionService(transition_submitter)
     server = create_server(host, port, allowed_origins, monitor.snapshot,
-                           identity_auth, identity_registration)
+                           identity_auth, identity_registration, identity_transition)
     thread = threading.Thread(target=server.serve_forever, name="ocw-web-api", daemon=True)
     monitor_task = asyncio.create_task(monitor.run_forever(), name="ocw-web-status-monitor")
     thread.start()
