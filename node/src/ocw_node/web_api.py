@@ -174,6 +174,70 @@ class IdentityLoginService:
             "session_persistence": "process_local",
         }
 
+    REQUEST_DOMAIN = b"OCW-ONE-ID-REQUEST-V1\n"
+
+    def verify_signed_request(self, one_id: str, method: str, path: str,
+                              body: Mapping[str, Any], timestamp: int,
+                              nonce: str, signature: str) -> dict[str, Any]:
+        import hashlib
+        import rfc8785
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from .one_id import _b64d, verify_one_id
+
+        if self.freshness_provider is not None:
+            freshness = self.freshness_provider()
+            if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+                raise RuntimeError("fresh BFT quorum is required for signed requests")
+        now = int(self._time.time())
+        if (not isinstance(timestamp, int) or isinstance(timestamp, bool)
+                or abs(now - timestamp) > 60):
+            raise PermissionError("signed request timestamp is outside the allowed window")
+        if not isinstance(nonce, str) or not 16 <= len(nonce) <= 128:
+            raise ValueError("signed request nonce is invalid")
+        if not isinstance(method, str) or method != method.upper() or method not in {
+                "GET", "POST", "PUT", "PATCH", "DELETE"}:
+            raise ValueError("signed request method is invalid")
+        if not isinstance(path, str) or not path.startswith("/v1/") or "?" in path or "#" in path:
+            raise ValueError("signed request path is invalid")
+        if not isinstance(body, Mapping):
+            raise ValueError("signed request body must be an object")
+
+        document = self.registry.get_current(one_id)
+        if not isinstance(document, dict) or not verify_one_id(document, expected_one_id=one_id):
+            raise LookupError("identity_not_available")
+        public_key = Ed25519PublicKey.from_public_bytes(
+            _b64d(document["controller"]["public_key"], 32))
+        body_hash = _b64e(hashlib.sha256(rfc8785.dumps(dict(body))).digest())
+        signed = {
+            "one_id": one_id,
+            "method": method,
+            "path": path,
+            "body_sha256": body_hash,
+            "timestamp": timestamp,
+            "nonce": nonce,
+        }
+        try:
+            public_key.verify(
+                self._decode_signature(signature),
+                self.REQUEST_DOMAIN + rfc8785.dumps(signed),
+            )
+        except (InvalidSignature, ValueError) as exc:
+            raise PermissionError("invalid_signed_request") from exc
+
+        replay_key = (one_id, nonce)
+        with self._lock:
+            self._request_nonces = {
+                item: expiry for item, expiry in getattr(self, "_request_nonces", {}).items()
+                if expiry > now
+            }
+            if replay_key in self._request_nonces:
+                raise PermissionError("signed_request_replay")
+            if len(self._request_nonces) >= 100000:
+                raise RuntimeError("signed request replay cache is full")
+            self._request_nonces[replay_key] = now + 120
+        return signed
+
     def authenticate(self, token: str) -> str | None:
         import hashlib
         if not isinstance(token, str) or not token:
@@ -287,6 +351,26 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     result = identity_auth.verify_challenge(
                         payload.get("challenge_id"), payload.get("signature"))
                     self._send(200, result)
+                elif path == "/v1/identity/request/verify":
+                    if identity_auth is None:
+                        self._send(503, {"error": "identity_auth_unavailable"})
+                        return
+                    auth_header = self.headers.get("Authorization", "")
+                    token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
+                    one_id = identity_auth.authenticate(token)
+                    if one_id is None:
+                        self._send(401, {"error": "authentication_required"})
+                        return
+                    proof = identity_auth.verify_signed_request(
+                        one_id,
+                        self.headers.get("X-OCW-Request-Method", ""),
+                        self.headers.get("X-OCW-Request-Path", ""),
+                        payload,
+                        int(self.headers.get("X-OCW-Request-Timestamp", "0")),
+                        self.headers.get("X-OCW-Request-Nonce", ""),
+                        self.headers.get("X-OCW-Request-Signature", ""),
+                    )
+                    self._send(200, {"accepted": True, **proof})
                 else:
                     self._send(404, {"error": "not_found"})
             except LookupError:
