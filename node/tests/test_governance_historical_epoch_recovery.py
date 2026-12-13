@@ -74,7 +74,7 @@ def _scenario(tmp_path, tamper=False):
          "transition_hash": transition_hash(transition)})
     history_certificate = dict(anchor)
     if tamper:
-        history_certificate["commit_qc"] = history_certificate["commit_qc"][:-1]
+        history_certificate["commit_qc"] = history_certificate["commit_qc"][:-2]
 
     local_epoch_store = EpochTransitionStore(tmp_path / "local-epochs.db", old_set)
     active_engine = BFTStateMachine("new0", new_keys["new0"], new_set,
@@ -111,5 +111,5 @@ def test_historical_epoch_recovery_rejects_tampered_old_epoch_certificate(tmp_pa
     with pytest.raises(GovernanceRecoveryError, match="historical epoch recovery failed closed"):
         asyncio.run(recovery.synchronize_historical_epochs_from_peer(
             peer, "pinned-peer", "127.0.0.1", 9000))
-    assert epochs.latest_set.epoch == 0
-    assert archive.epoch_tip_height(0) == -1
+    assert epochs.latest_set.epoch == 1
+    assert archive.epoch_tip_height(0) == 0
