@@ -401,7 +401,12 @@ class BFTIdentitySessionRegistry:
             "issued_at": now,
             "expires_at": expires_at,
         }
-        self._submit(command)
+        try:
+            self._submit(command)
+        except Exception as exc:
+            if "already been consumed" in str(exc):
+                raise IdentitySessionRegistryError("ONE ID login challenge has already been consumed") from exc
+            raise
         if self.command_result(command["command_id"]) != "applied":
             raise IdentitySessionRegistryError("ONE ID login challenge has already been consumed")
 
@@ -425,7 +430,12 @@ class BFTIdentitySessionRegistry:
             "statement": dict(statement),
             "signature": signature,
         }
-        self._submit(command)
+        try:
+            self._submit(command)
+        except Exception as exc:
+            if "already been consumed" in str(exc):
+                return False
+            raise
         return self.command_result(command["command_id"]) == "applied"
 
     def consume_nonce(self, one_id: str, nonce: str, expires_at: int, now: int,
@@ -441,7 +451,12 @@ class BFTIdentitySessionRegistry:
             "issued_at": now,
             "expires_at": expires_at,
         }
-        self._submit(command)
+        try:
+            self._submit(command)
+        except Exception as exc:
+            if "already consumed" in str(exc):
+                return False
+            raise
         return self.command_result(command["command_id"]) == "applied"
 
     def _submit(self, command: dict[str, Any]) -> None:
