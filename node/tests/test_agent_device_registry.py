@@ -95,7 +95,7 @@ def test_device_registry_rejects_stale_identity_and_conflicting_bft_position(tmp
     changed["credential"] = dict(credential, label="Modified")
     with pytest.raises(DeviceRegistryError, match="conflicting device command"):
         registry.apply_consensus_command(0, 4, changed, digest(changed))
-    stale_identity = dict(identity, revision=identity["revision"] + 1)
+    stale_identity, _ = make_identity()
     stale = dict(command, identity_document=stale_identity)
     with pytest.raises(DeviceRegistryError, match="current BFT-registered"):
         registry.validate_consensus_command(0, 5, stale, digest(stale))
