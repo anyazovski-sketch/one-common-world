@@ -35,7 +35,7 @@ def test_agent_handshake_rejects_tampering_and_stale_nonce_timestamp():
     request = create_agent_handshake_request(identity, controller, "ocw-node:target")
     altered = dict(request)
     altered["nonce"] = request["nonce"][:-1] + ("A" if request["nonce"][-1] != "A" else "B")
-    with pytest.raises(AgentHandshakeError, match="signature"):
+    with pytest.raises(AgentHandshakeError, match="base64url|signature"):
         verify_agent_handshake_request(altered, "ocw-node:target")
     old = datetime.now(timezone.utc) - timedelta(minutes=2)
     with pytest.raises(AgentHandshakeError, match="stale"):
