@@ -23,6 +23,13 @@ class ProvisioningError(ValueError):
     """Unsafe identity provisioning request or filesystem state."""
 
 
+def _reject_git_worktree(path: Path) -> None:
+    candidate = path if path.exists() else path.parent
+    for parent in (candidate, *candidate.parents):
+        if (parent / ".git").exists():
+            raise ProvisioningError("identity vault must be outside every Git working tree")
+
+
 def _write_new_private(path: Path, payload: bytes) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -66,6 +73,7 @@ def provision_human_one_id(
         raise ProvisioningError("recovery_threshold must be between 2 and guardian_count")
 
     root = Path(directory).expanduser().resolve()
+    _reject_git_worktree(root)
     if root.exists():
         if not root.is_dir() or any(root.iterdir()):
             raise ProvisioningError("destination must be a new or empty directory; refusing to overwrite")
