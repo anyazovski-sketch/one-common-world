@@ -64,7 +64,7 @@ def _scenario(tmp_path):
         tmp_path, old_engines, 2,
         {"operation": "validator.epoch_transition",
          "transition_hash": transition_hash(transition)})
-    anchor = anchor_engine.build_local(2)
+    anchor = CommitCertificateStore(tmp_path / "anchor-certificates.sqlite", anchor_engine).build_local(2)
 
     epoch_store = EpochTransitionStore(tmp_path / "epochs.sqlite", old_set)
     epoch_store.add(transition_certificate)
@@ -81,7 +81,8 @@ def _scenario(tmp_path):
         "original_creator_one_id": creator_one_id,
     }
     new_engine = _commit(tmp_path, new_engines, 0, activation_command)
-    activation_certificate = new_engine.build_local(0)
+    activation_certificate = CommitCertificateStore(
+        tmp_path / "activation-certificates.sqlite", new_engine).build_local(0)
     archive.store_historical(activation_certificate, new_set)
 
     manifest = {
@@ -120,7 +121,9 @@ def test_creator_verifier_rejects_activation_from_another_genesis(tmp_path):
     wrong_command = dict(activation["value"])
     wrong_command["genesis_hash"] = "sha256:" + "f" * 64
     _commit(tmp_path, new_engines, 1, wrong_command)
-    wrong_certificate = new_engines[sorted(new_engines)[0]].build_local(1)
+    wrong_engine = new_engines[sorted(new_engines)[0]]
+    wrong_certificate = CommitCertificateStore(
+        tmp_path / "wrong-activation-certificates.sqlite", wrong_engine).build_local(1)
     archive.store_historical(wrong_certificate, members)
     assert verifier.verify_payload({
         **payload, "eligibility_proof_digest": certificate_digest(wrong_certificate)
@@ -150,7 +153,9 @@ def test_creator_verifier_rejects_pinned_genesis_manifest_mismatch(tmp_path):
 def test_creator_verifier_rejects_duplicate_mainnet_activation_events(tmp_path):
     verifier, payload, archive, activation, members, new_engines = _scenario(tmp_path)
     _commit(tmp_path, new_engines, 1, dict(activation["value"]))
-    duplicate = new_engines[sorted(new_engines)[0]].build_local(1)
+    duplicate_engine = new_engines[sorted(new_engines)[0]]
+    duplicate = CommitCertificateStore(
+        tmp_path / "duplicate-activation-certificates.sqlite", duplicate_engine).build_local(1)
     archive.store_historical(duplicate, members)
     with pytest.raises(CreatorRewardVerificationError, match="exactly one"):
         verifier.activation_certificate_digest()
