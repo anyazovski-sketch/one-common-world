@@ -42,3 +42,10 @@ window.OCW_CONFIG = {
 вместе со статическим сайтом. Текущий API предоставляет только health и
 неподтверждённое состояние сети; публикации, ONE ID, кошелёк и BFT-операции
 пока не подключены.
+
+
+## ONE ID registration from the browser
+
+Configure `apiBaseUrl` to an HTTPS endpoint for a running P2P node with its BFT registry and certificate archive. Use the local ONE ID provisioning tool to create an encrypted identity vault, then select only its public `one-id.json` document in the registration screen. The browser sends the public signed document to `POST /v1/identity/register`; the node verifies it, submits `identity.genesis` to the active BFT leader, and returns success only after the matching commit certificate is archived and the local registry reflects that exact document. Never upload the encrypted key vault, controller key, guardian keys, or passphrases.
+
+The login API uses a short-lived challenge signed by the registered controller key. The server-side challenge/verify endpoints exist, but browser-side access to the encrypted local key vault is not implemented yet; therefore the web login button remains informational and does not request secrets.
