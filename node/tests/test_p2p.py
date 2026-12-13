@@ -435,14 +435,10 @@ def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(
     node = P2PNode(key, {}, SQLiteRegistry(tmp_path / "freshness-registry.sqlite"),
                    tmp_path / "freshness-p2p.sqlite")
     validator_keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+    members = ValidatorSet(44, {name: validator.public_key()
+                                  for name, validator in validator_keys.items()}, 1)
     node.consensus_engine = SimpleNamespace(
-        members=SimpleNamespace(
-            epoch=44,
-            quorum_size=3,
-            validators={name: validator.public_key() for name, validator in validator_keys.items()},
-        ),
-        is_validator=True,
-        validator_id="v0",
+        members=members, is_validator=True, validator_id="v0",
     )
     node.trusted_peers = {
         node_id_for_key(validator.public_key()): validator.public_key()
@@ -450,6 +446,10 @@ def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(
     }
     local_tip = {"epoch": 44, "height": 90, "value_hash": "a" * 64}
     local_certificate = {**local_tip, "proof": "test"}
+    from ocw_node.epoch_transition import validator_set_hash
+    epoch_history = {"genesis_epoch": 44, "active_epoch": 44,
+                     "active_validator_set_hash": validator_set_hash(members),
+                     "history_hash": None, "transition_count": 0}
     node.certificate_store = SimpleNamespace(
         latest_finalized_tip=lambda: local_tip,
         latest_finalized_certificate=lambda: local_certificate,
@@ -458,7 +458,8 @@ def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(
 
     async def stale_request(peer_id, host, port, message_type, payload):
         tip = {"epoch": 44, "height": 91, "value_hash": "b" * 64}
-        return {"tip": tip, "certificate": {**tip, "proof": "test"}}
+        return {"tip": tip, "certificate": {**tip, "proof": "test"},
+                "epoch_history": epoch_history}
     node.request = stale_request
 
     async def scenario():
@@ -466,11 +467,50 @@ def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(
             await node.require_fresh_bft_state()
 
         async def matching_request(peer_id, host, port, message_type, payload):
-            return {"tip": local_tip, "certificate": local_certificate}
+            return {"tip": local_tip, "certificate": local_certificate,
+                    "epoch_history": epoch_history}
         node.request = matching_request
         result = await node.require_fresh_bft_state()
         assert result["fresh"] is True
         assert result["quorum"] == 3
         assert len(result["matching_validators"]) == 4
 
+    asyncio.run(scenario())
+
+
+def test_agent_session_action_gate_observes_bft_revocation_and_revision_change(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from ocw_node.p2p import P2PNode, P2PError
+    from ocw_node.distributed_one_id import SQLiteRegistry
+    from ocw_node.crypto import generate_keypair
+
+    key, _ = generate_keypair()
+    registry = SQLiteRegistry(tmp_path / "live-agent-registry.sqlite")
+    admission = SimpleNamespace(one_id_registry=registry)
+    admission.status = lambda one_id: {"one_id": one_id, "status": state["status"],
+                                       "credential_revision": state["revision"]}
+    def require_admitted(one_id):
+        result = admission.status(one_id)
+        if result["status"] != "active":
+            raise ValueError("revoked")
+        return result
+    admission.require_admitted = require_admitted
+    node = P2PNode(key, {}, registry, tmp_path / "live-agent-p2p.sqlite",
+                   agent_admission_registry=admission)
+    state = {"status": "active", "revision": 4}
+    async def fresh():
+        return {"fresh": True, "epoch": 8, "height": 100}
+    node.require_fresh_bft_state = fresh
+
+    async def scenario():
+        authorized = await node.authorize_agent_action("one:agent", expected_credential_revision=4)
+        assert authorized["authorized"] is True
+        state["status"] = "revoked"
+        with pytest.raises(P2PError, match="network admission denied"):
+            await node.authorize_agent_action("one:agent", expected_credential_revision=4)
+        state["status"] = "active"
+        state["revision"] = 5
+        with pytest.raises(P2PError, match="revision has changed"):
+            await node.authorize_agent_action("one:agent", expected_credential_revision=4)
     asyncio.run(scenario())
