@@ -525,7 +525,8 @@ class P2PNode:
 
     async def start(self, host: str = "127.0.0.1", port: int = 0):
         self.server = await asyncio.start_server(
-            self._handle_connection, host, port, ssl=self.server_ssl_context, limit=MAX_FRAME_BYTES + 4)
+            self._handle_connection, host, port, ssl=self.server_ssl_context,
+            limit=MAX_FRAME_BYTES + 4, reuse_address=True)
         if self.treasury_integrity_monitor is not None and self._treasury_integrity_task is None:
             self._treasury_integrity_task = asyncio.create_task(self.treasury_integrity_monitor.run_forever())
         if self.treasury_snapshot_scheduler is not None and self._treasury_snapshot_task is None:
