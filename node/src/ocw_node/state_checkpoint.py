@@ -175,7 +175,8 @@ def _validate_snapshot_contents(snapshot: Mapping[str, Any]) -> None:
         if (not isinstance(row, list) or len(row) != 5
                 or not isinstance(row[0], str) or not 20 <= len(row[0]) <= 128
                 or not isinstance(row[1], str) or len(row[1]) != 64
-                or row[3] < 0 or row[2] < 0
+                or not isinstance(row[2], int) or isinstance(row[2], bool) or row[2] < 0
+                or not isinstance(row[3], int) or isinstance(row[3], bool) or row[3] < 0
                 or row[4] not in {"applied", "rejected_replay"}):
             raise CheckpointError("invalid identity session command row")
         try:
@@ -190,8 +191,10 @@ def _validate_snapshot_contents(snapshot: Mapping[str, Any]) -> None:
         if (not isinstance(row, list) or len(row) != 6
                 or not isinstance(row[0], str) or len(row[0]) != 64
                 or row[1] not in identities or not isinstance(row[2], int)
-                or row[3] not in (0, 1) or not isinstance(row[4], int)
-                or not isinstance(row[5], int)):
+                or isinstance(row[2], bool) or row[2] < 0
+                or row[3] not in (0, 1) or isinstance(row[3], bool)
+                or not isinstance(row[4], int) or isinstance(row[4], bool) or row[4] < 0
+                or not isinstance(row[5], int) or isinstance(row[5], bool) or row[5] < 0):
             raise CheckpointError("invalid identity session snapshot row")
         try:
             bytes.fromhex(row[0])
@@ -204,7 +207,9 @@ def _validate_snapshot_contents(snapshot: Mapping[str, Any]) -> None:
         if (not isinstance(row, list) or len(row) != 5
                 or row[0] not in identities or not isinstance(row[1], str)
                 or not 16 <= len(row[1]) <= 128 or not isinstance(row[2], int)
-                or not isinstance(row[3], int) or not isinstance(row[4], int)):
+                or isinstance(row[2], bool) or row[2] < 0
+                or not isinstance(row[3], int) or isinstance(row[3], bool) or row[3] < 0
+                or not isinstance(row[4], int) or isinstance(row[4], bool) or row[4] < 0):
             raise CheckpointError("invalid identity session nonce snapshot row")
         command = session_commands.get((row[3], row[4]))
         if command is None or command[4] != "applied":
