@@ -115,7 +115,7 @@ def _scenario(tmp_path):
         "reward_type": "ORIGINAL_CREATOR_MAINNET",
         "source_id": "one-common-world:mainnet-creator-reward:v1",
         "beneficiary_role": "ORIGINAL_CREATOR",
-        "amount_atomic": "100000000",
+        "amount_atomic": "10000000000000",
         "registered_coauthor_one_ids": [],
         "beneficiary_one_id": creator_one_id,
         "eligibility_proof_digest": certificate_digest(activation_certificate),
