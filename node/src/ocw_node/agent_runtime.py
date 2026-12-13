@@ -13,7 +13,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from .agent_autonomous_maintenance import AgentAutonomousNetworkMaintenance
+from .agent_autonomous_maintenance import AgentAutonomousNetworkMaintenance, AgentReliableDeliveryPump
 from .agent_reliable_delivery import AgentReliableMessageStore
 from .agent_session_failover import AgentSessionFailoverClient
 from .crypto import raw_public_key_bytes
@@ -34,9 +34,12 @@ class AgentRuntime:
     def __init__(self, *, identity_document: Mapping[str, Any],
                  controller_key: Ed25519PrivateKey,
                  failover_client: AgentSessionFailoverClient,
-                 maintenance: AgentAutonomousNetworkMaintenance,
                  state_directory: str | Path,
                  streams: Sequence[str],
+                 maintenance: AgentAutonomousNetworkMaintenance | None = None,
+                 delivery_send: Callable[[Mapping[str, Any]], Any] | None = None,
+                 discovery_refresh: Callable[[], Any] | None = None,
+                 recovery_cycle: Callable[[], Any] | None = None,
                  message_effect: Callable[[Any, Mapping[str, Any]], Any] | None = None,
                  inbox_poll_interval: float = 0.5):
         if not isinstance(identity_document, Mapping) or not verify_one_id(identity_document):
@@ -52,8 +55,6 @@ class AgentRuntime:
             raise AgentRuntimeError("the existing secure failover client is required")
         if failover_client.one_id != identity_document["one_id"]:
             raise AgentRuntimeError("failover client is bound to another ONE ID")
-        if maintenance.session_client is not failover_client:
-            raise AgentRuntimeError("maintenance must use this runtime's failover client")
         if not streams or any(not isinstance(s, str) or not s for s in streams):
             raise AgentRuntimeError("at least one message stream is required")
         if len(set(streams)) != len(streams):
@@ -73,10 +74,24 @@ class AgentRuntime:
         self.state_directory.mkdir(parents=True, exist_ok=True)
         self.delivery_store = AgentReliableMessageStore(self.state_directory / "agent-delivery.sqlite3")
         self.streams = tuple(streams)
+        if maintenance is not None and (delivery_send is not None or discovery_refresh is not None or recovery_cycle is not None):
+            raise AgentRuntimeError("supply either a complete maintenance controller or runtime callbacks")
+        if maintenance is None:
+            delivery_cycle = None
+            if delivery_send is not None:
+                pump = AgentReliableDeliveryPump(self.delivery_store, self.one_id, self.streams, delivery_send)
+                delivery_cycle = pump.run_once
+            maintenance = AgentAutonomousNetworkMaintenance(
+                failover_client, discovery_refresh=discovery_refresh,
+                delivery_cycle=delivery_cycle, recovery_cycle=recovery_cycle)
+        if maintenance.session_client is not failover_client:
+            raise AgentRuntimeError("maintenance must use this runtime's failover client")
+        self.maintenance = maintenance
         self.message_effect = message_effect
         self.inbox_poll_interval = float(inbox_poll_interval)
         self._stop = asyncio.Event()
-        self._tasks: list[asyncio.Task] = []
+        self._maintenance_task: asyncio.Task | None = None
+        self._inbox_task: asyncio.Task | None = None
         self._running = False
         self._processed = 0
         self._last_error: str | None = None
@@ -97,10 +112,13 @@ class AgentRuntime:
                         if message["processed"]:
                             continue
                         try:
-                            result = self.delivery_store.process_message_once(
-                                self.one_id, stream, message["sequence"], self.message_effect)
-                            if inspect.isawaitable(result):
-                                raise AgentRuntimeError("message_effect must be synchronous")
+                            def checked_effect(db, envelope):
+                                effect_result = self.message_effect(db, envelope)
+                                if inspect.isawaitable(effect_result):
+                                    raise AgentRuntimeError("message_effect must be synchronous")
+                                return effect_result
+                            self.delivery_store.process_message_once(
+                                self.one_id, stream, message["sequence"], checked_effect)
                             self._processed += 1
                             self._last_error = None
                             did_work = True
@@ -124,21 +142,20 @@ class AgentRuntime:
             raise AgentRuntimeError("agent runtime is already running")
         self._stop.clear()
         self._running = True
-        maintenance_task = self.maintenance.start()
-        inbox_task = asyncio.create_task(self._process_inbox(), name="ocw-agent-inbox")
-        self._tasks = [maintenance_task, inbox_task]
+        self._maintenance_task = self.maintenance.start()
+        self._inbox_task = asyncio.create_task(self._process_inbox(), name="ocw-agent-inbox")
 
     async def stop(self) -> None:
         if not self._running:
             return
         self._stop.set()
         await self.maintenance.stop()
-        inbox_tasks = [task for task in self._tasks if task is not self.maintenance._task]
-        for task in inbox_tasks:
-            task.cancel()
-        await asyncio.gather(*inbox_tasks, return_exceptions=True)
+        if self._inbox_task is not None:
+            self._inbox_task.cancel()
+            await asyncio.gather(self._inbox_task, return_exceptions=True)
         await self.failover_client.close()
-        self._tasks = []
+        self._maintenance_task = None
+        self._inbox_task = None
         self._running = False
 
     async def run_forever(self) -> None:
