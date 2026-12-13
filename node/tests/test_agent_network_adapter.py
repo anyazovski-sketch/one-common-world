@@ -26,6 +26,11 @@ class FakeSession:
         self.received.extend(messages)
         return {"accepted": len(messages)}
 
+    async def replicate_messages(self, messages, min_replicas=2):
+        self.received.extend(messages)
+        return {"accepted": len(messages), "replica_acks": min_replicas,
+                "replicas": ["node-b", "node-c"], "durable": True}
+
     async def export_messages(self, stream_id, after_sequence=0, limit=100):
         return [item for item in self.exported
                 if item["stream_id"] == stream_id and item["sequence"] > after_sequence][:limit]
@@ -103,3 +108,43 @@ def test_device_history_requires_bft_identity_and_device_credential(tmp_path):
         session_client=client, identity_document={"one_id": "agent-1"},
         device_credential={"one_id": "agent-1", "device_id": "phone"})
     assert adapter.streams == ("device-history:phone",)
+
+def test_discovery_uses_signed_advertisement_and_bft_acceptor(tmp_path):
+    store = AgentReliableMessageStore(tmp_path / "delivery.sqlite3")
+    session = FakeSession()
+    class Discovery:
+        def __init__(self):
+            self.accepted = []
+        def accept(self, advertisement, bft_tip):
+            if advertisement.get("node_id") != "node-a" or bft_tip.get("epoch") != 1:
+                raise ValueError("unverified")
+            self.accepted.append(advertisement["node_id"])
+        async def endpoint_candidates(self, contexts=None):
+            return []
+    discovery = Discovery()
+    client = FakeClient(session)
+    adapter = AgentSessionNetworkAdapter(one_id="agent-1", streams=["chat"],
+        store=store, session_client=client, discovery=discovery)
+    async def scenario():
+        assert await adapter.refresh_discovery() == 1
+        assert discovery.accepted == ["node-a"]
+        assert client.session is session
+        assert client.ping_or_recover
+    asyncio.run(scenario())
+
+
+def test_delivery_fails_closed_when_replication_quorum_not_reached(tmp_path):
+    store = AgentReliableMessageStore(tmp_path / "delivery.sqlite3")
+    store.enqueue("agent-1", "chat", "out-1", {"body": "hello"})
+    session = FakeSession()
+    async def insufficient(messages, min_replicas=2):
+        session.received.extend(messages)
+        return {"accepted": len(messages), "replica_acks": 1, "durable": False}
+    session.replicate_messages = insufficient
+    adapter = AgentSessionNetworkAdapter(one_id="agent-1", streams=["chat"],
+        store=store, session_client=FakeClient(session))
+    async def scenario():
+        with pytest.raises(Exception):
+            await adapter.delivery_cycle()
+        assert len(store.pending("agent-1", "chat")) == 1
+    asyncio.run(scenario())
