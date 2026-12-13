@@ -1,7 +1,7 @@
 # ONE Reward Engine & Reward Reserve Distribution
 
 **Version:** 0.1.0  
-**Status:** Python reference implementation; production governance/identity proof providers and activation remain external requirements.
+**Status:** Python reference implementation with BFT creator-proof verification; production identity providers, reserve funding and Mainnet activation remain external requirements.
 
 ## 1. Scope and binding reward amounts
 
@@ -44,11 +44,11 @@ The adopted rule identifies the original author and permits co-authors only when
 
 Therefore, the reference implementation rejects an initiative claim when the submission-time proof reports registered co-authors, using `INITIATIVE_COAUTHOR_ALLOCATION_POLICY_REQUIRED`. It does not silently pay the full amount to the original author or invent equal/proportional shares. Once the network adopts a deterministic split rule, a versioned implementation and migration can enable those claims.
 
-## 5. Separate creator reward (not implemented)
+## 5. Separate creator reward
 
 The project has adopted a separate creator reward of **1,000,000 ONE**, payable exclusively to the original creator of ONE COMMON WORLD. The beneficiary must be bound to the original creator's ONE ID by an auditable genesis decision record. This reward is not shared with later developers or a development team.
 
-The approved trigger is successful ONE COMMON WORLD Mainnet launch, evidenced by a BFT-finalized `network.mainnet.activated` record bound to the network genesis and validator epoch. The one-time payment becomes eligible only after that finality and must be sent to the creator's genesis-bound ONE ID from explicitly funded existing Reward Reserve funds. The creator reward remains deliberately excluded from `ONERewardEngine`: no claim type or automatic payout is implemented yet. Genesis reserve funding/custody and the production proof verifier remain deployment requirements. See [ONE Creator Reward Decision](ONE-CREATOR-REWARD-DECISION.md).
+The approved trigger is successful ONE COMMON WORLD Mainnet launch, evidenced by a BFT-finalized `network.mainnet.activated` record bound to the network genesis and validator epoch. The reference `ONERewardEngine` now supports the `ORIGINAL_CREATOR_MAINNET` claim, fixed at 100,000,000 atomic units. The one-time payment must go to the creator's genesis-bound ONE ID and debit only explicitly funded existing Reward Reserve funds. Genesis reserve funding/custody and production launch configuration remain deployment requirements. See [ONE Creator Reward Decision](ONE-CREATOR-REWARD-DECISION.md).
 
 ## 6. Trust boundaries and production requirements
 
@@ -63,9 +63,9 @@ The Python module `node/src/ocw_node/reward_engine.py` provides:
 
 The Treasury Ledger requires `reward_eligibility_validator` to be configured before recovery and before accepting BFT commands. Every validator must use a consistent, independently trusted governance/ONE ID data view. The verifier must check the finality and semantics of the governance proof, the submission-time author/co-author snapshot, and the ONE ID-to-wallet binding; merely checking that a digest is syntactically valid is insufficient.
 
-The creator reward uses the same BFT Treasury event path as other reward claims, with reward type `ORIGINAL_CREATOR_MAINNET`. Its deterministic scope is network-global (not beneficiary-specific), so a replay or a second claimant cannot create another entitlement. The `RewardEligibilityPolicy` requires a separate creator verifier; the Governance bridge exposes this as the optional `creator_reward_verifier` callback. This callback must verify the BFT-finalized `network.mainnet.activated` certificate, the network genesis binding, and the original creator ONE ID. If it is absent or rejects the payload, the claim fails closed. The ordinary wallet-binding verifier must also accept the creator's wallet binding.
+The creator reward uses the same BFT Treasury event path as other reward claims, with reward type `ORIGINAL_CREATOR_MAINNET`. Its deterministic scope is network-global (not beneficiary-specific), so a replay or a second claimant cannot create another entitlement. `MainnetCreatorRewardVerifier` is implemented in `node/src/ocw_node/creator_reward_verifier.py`. It verifies the pinned `network.genesis` command and the unique BFT-finalized `network.mainnet.activated` command against certificates in the local archive and the anchored historical validator set for each certificate's epoch. The validator rejects malformed, mismatched, duplicate, or unverifiable activation evidence. The ordinary wallet-binding verifier must also accept the creator's wallet binding.
 
-The reference repository does not yet include a production Governance proof provider, live ONE ID registry, wallet key custody service, independent proof archive, or a production Reward Reserve funding/genesis allocation service. In particular, the creator verifier and genesis-bound creator identity provider are deployment integrations, not implemented production services. Test fixtures seed the reserve by an internal accounting reclassification only to test payouts; that helper is not a production funding interface.
+The reference repository does not yet include production ONE ID/wallet key custody, independent operator deployment, or a production Reward Reserve funding/genesis allocation service. The trusted genesis manifest must be pinned out of band and supplied, together with the local certificate archive and epoch store, when constructing the Governance bridge before Treasury journal recovery. Test fixtures seed the reserve by an internal accounting reclassification only to test payouts; that helper is not a production funding interface.
 
 Reward claims are a separate subsystem from OAAA Treasury allocations. They cannot debit `TREASURY_AVAILABLE` or create autonomous Treasury reservations.
 
