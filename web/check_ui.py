@@ -54,7 +54,7 @@ def main():
             raise SystemExit(f"Missing local asset referenced by index.html: {asset}")
 
     js = JS.read_text(encoding="utf-8")
-    required_hooks = ("post-form", "feed-post-form", "proposal-button", "participants-grid")
+    required_hooks = ("post-form", "feed-post-form", "proposal-button", "participant-card")
     for hook in required_hooks:
         if hook not in js or hook not in HTML.read_text(encoding="utf-8"):
             raise SystemExit(f"Expected UI interaction hook is missing: {hook}")
