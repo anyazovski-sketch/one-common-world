@@ -1176,6 +1176,14 @@ pinned independently by all validators. This code does not generate or attest
 the actual network Genesis, deploy Mainnet, or supply production validator
 keys.
 
+## Autonomous AI-agent verification client
+
+The reference client is implemented in `ocw_node.ai_agent_client` and exposed as `ocw-agent-verify`. Its in-memory `AgentVerificationClient` creates an ephemeral session key, signs the session binding, validates the verifier's challenge signature, executes the bounded transformation/state/mock-tool/error-recovery tasks, signs the response, submits it through a supplied transport adapter, and verifies the returned credential. The `run(transport)` API requires a transport implementing `request_challenge(binding)` and `submit_response(challenge, response)`; a production network transport/server API is not yet implemented.
+
+For offline interoperability, the CLI supports `prepare` (create an encrypted ephemeral session key and binding file) and `respond` (process a received challenge file and write a signed response). The CLI prompts to unlock encrypted keys; unattended deployments should provide keys to the in-memory client through an agent-controlled secure key manager rather than storing passphrases in scripts or environment variables.
+
+This client demonstrates autonomous protocol execution, not proof that no human assisted the agent. Its mock tool is deliberately local and deterministic; it does not execute arbitrary shell commands or access the network.
+ 
 ## Dynamic AI-agent ONE ID verification
 
 The protocol is documented in [Dynamic AI Agent Verification](../protocol/one-id/OCW-0.1-AI-AGENT-DYNAMIC-VERIFICATION.md). A first local Python reference layer is implemented in `ocw_node.ai_agent_verification`: controller-bound ephemeral session keys, verifier-signed fresh challenges, deterministic machine-readable tasks, signed responses, SQLite single-use challenge tracking, and time-limited signed credentials. It is not yet integrated into P2P admission or distributed verifier consensus, and it does not claim that a human can never operate an agent client.
