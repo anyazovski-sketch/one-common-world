@@ -451,6 +451,12 @@ class SQLiteRegistry:
                     "UPDATE identities SET revision=?,document_hash=?,document_json=? WHERE one_id=?",
                     (document["revision"], digest, encoded, one_id),
                 )
+                # A controller revision change invalidates every prior bearer session.
+                # This mutation is atomic with the BFT-finalized identity transition.
+                db.execute(
+                    "UPDATE identity_sessions SET revoked=1 WHERE one_id=? AND revoked=0",
+                    (one_id,),
+                )
             db.execute(
                 "INSERT INTO consensus_applied(epoch,height,value_hash,applied_at) VALUES(?,?,?,?)",
                 (epoch, height, value_hash, (now or datetime.now(timezone.utc)).isoformat()),
