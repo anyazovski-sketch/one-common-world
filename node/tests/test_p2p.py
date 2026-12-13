@@ -423,3 +423,42 @@ def test_native_agent_handshake_nonce_is_durably_single_use(tmp_path):
         with pytest.raises(P2PError, match="replayed"):
             await node._consume_agent_handshake_nonce("one:agent", "nonce-0123456789")
     asyncio.run(scenario())
+
+
+def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(tmp_path):
+    from types import SimpleNamespace
+
+    key, _ = generate_keypair()
+    node = P2PNode(key, {}, SQLiteRegistry(tmp_path / "freshness-registry.sqlite"),
+                   tmp_path / "freshness-p2p.sqlite")
+    validator_keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+    node.consensus_engine = SimpleNamespace(
+        members=SimpleNamespace(
+            epoch=44,
+            quorum_size=3,
+            validators={name: validator.public_key() for name, validator in validator_keys.items()},
+        ),
+        is_validator=True,
+        validator_id="v0",
+    )
+    local_tip = {"epoch": 44, "height": 90, "value_hash": "a" * 64}
+    node.certificate_store = SimpleNamespace(latest_finalized_tip=lambda: local_tip)
+    node.consensus_peers = {f"v{i}": ("127.0.0.1", 9000 + i) for i in range(1, 4)}
+
+    async def stale_request(peer_id, host, port, message_type, payload):
+        return {"tip": {"epoch": 44, "height": 91, "value_hash": "b" * 64}}
+    node.request = stale_request
+
+    async def scenario():
+        with pytest.raises(P2PError, match="behind or cannot prove agreement"):
+            await node.require_fresh_bft_state()
+
+        async def matching_request(peer_id, host, port, message_type, payload):
+            return {"tip": local_tip}
+        node.request = matching_request
+        result = await node.require_fresh_bft_state()
+        assert result["fresh"] is True
+        assert result["quorum"] == 3
+        assert len(result["matching_validators"]) == 4
+
+    asyncio.run(scenario())
