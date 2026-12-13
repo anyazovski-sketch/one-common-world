@@ -28,8 +28,7 @@ class GovernanceRewardBridge:
     def __init__(self, database: str | Path, wallet_binding_provider,
                  wallet_binding_verifier, interval_seconds: float = 2.0,
                  decision_ledger=None, certificate_store=None,
-                 validator_set_resolver=None, creator_reward_verifier=None, trusted_genesis=None,
-                 epoch_store=None):
+                 validator_set_resolver=None, trusted_genesis=None, epoch_store=None):
         if not callable(wallet_binding_provider) or not callable(wallet_binding_verifier):
             raise ValueError("trusted wallet binding provider and verifier are required")
         if (isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float))
@@ -43,9 +42,7 @@ class GovernanceRewardBridge:
         self.certificate_store = certificate_store
         self.epoch_store = epoch_store
         self.validator_set_resolver = validator_set_resolver
-        if creator_reward_verifier is not None and not callable(creator_reward_verifier):
-            raise ValueError("creator_reward_verifier must be callable")
-        self.creator_reward_verifier = creator_reward_verifier
+        self.creator_reward_verifier = None
         if trusted_genesis is not None and not isinstance(trusted_genesis, Mapping):
             raise ValueError("trusted_genesis must be a locally pinned mapping")
         self.trusted_genesis = dict(trusted_genesis) if trusted_genesis is not None else None
