@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import rfc8785
 from ocw_node.one_id import create_one_id
-from ocw_node.web_api import IdentityLoginService, NetworkStatusMonitor, create_server
+from ocw_node.web_api import IdentityLoginService, IdentityRegistrationService, NetworkStatusMonitor, create_server
 
 
 class FakeNode:
@@ -216,3 +216,50 @@ def test_one_id_login_http_endpoints_issue_bearer_session():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+
+def test_one_id_registration_service_requires_valid_signed_genesis_document():
+    document, _ = make_identity()
+    submitted = []
+    service = IdentityRegistrationService(
+        lambda value: submitted.append(value) or {
+            "status": "finalized", "one_id": value["one_id"], "epoch": 1, "height": 7})
+    result = service.register(document)
+    assert result["status"] == "finalized"
+    assert submitted == [document]
+
+
+def test_one_id_registration_http_endpoint_returns_bft_finality_result():
+    document, _ = make_identity()
+    service = IdentityRegistrationService(lambda value: {
+        "status": "finalized", "one_id": value["one_id"], "epoch": 1, "height": 7,
+        "value_hash": "b" * 64})
+    server = create_server(port=0, identity_registration=service)
+    thread = serve(server)
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/identity/register",
+            data=json.dumps({"document": document}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=2) as response:
+            result = json.loads(response.read())
+            assert response.status == 201
+            assert result["status"] == "finalized"
+            assert result["one_id"] == document["one_id"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_one_id_registration_rejects_unsigned_or_invalid_document():
+    document, _ = make_identity()
+    document["display_name"] = "tampered"
+    service = IdentityRegistrationService(lambda value: {
+        "status": "finalized", "one_id": value["one_id"]})
+    try:
+        service.register(document)
+        assert False, "tampered document must be rejected"
+    except ValueError:
+        pass
