@@ -154,6 +154,31 @@
             <button class="primary-button" type="submit">Разблокировать ключ и войти <span>→</span></button>
             <small>Ключ расшифровывается только в памяти браузера и импортируется как неэкспортируемый ключ подписи.</small>
           </form>
+          <details class="guardian-setup identity-recovery">
+            <summary>Восстановить доступ по правилу 2 из 3</summary>
+            <p>Загрузите прежний публичный документ ONE ID и файлы как минимум двух независимых хранителей. Каждый хранитель вводит пароль только для своего зашифрованного файла. Новый ключ будет зарегистрирован только после подтверждения перехода BFT-реестром.</p>
+            <form class="identity-form" id="identity-recovery-form">
+              <label for="identity-recovery-document">Прежний публичный документ ONE ID (JSON)</label>
+              <input id="identity-recovery-document" type="file" accept=".json,application/json" required>
+              <label for="identity-recovery-guardian-1">Файл хранителя 1</label>
+              <input id="identity-recovery-guardian-1" type="file" accept=".json,application/json">
+              <label for="identity-recovery-password-1">Пароль хранителя 1</label>
+              <input id="identity-recovery-password-1" type="password" autocomplete="off">
+              <label for="identity-recovery-guardian-2">Файл хранителя 2</label>
+              <input id="identity-recovery-guardian-2" type="file" accept=".json,application/json">
+              <label for="identity-recovery-password-2">Пароль хранителя 2</label>
+              <input id="identity-recovery-password-2" type="password" autocomplete="off">
+              <label for="identity-recovery-guardian-3">Файл хранителя 3 (необязательно)</label>
+              <input id="identity-recovery-guardian-3" type="file" accept=".json,application/json">
+              <label for="identity-recovery-password-3">Пароль хранителя 3</label>
+              <input id="identity-recovery-password-3" type="password" autocomplete="off">
+              <label for="identity-recovery-new-password">Новый пароль ключа управления (не менее 14 символов)</label>
+              <input id="identity-recovery-new-password" type="password" minlength="14" autocomplete="new-password" required>
+              <label for="identity-recovery-new-confirmation">Повторите новый пароль</label>
+              <input id="identity-recovery-new-confirmation" type="password" minlength="14" autocomplete="new-password" required>
+              <button class="primary-button" type="submit">Подтвердить восстановление ONE ID</button>
+            </form>
+          </details>
           <div class="identity-session" id="identity-session-panel" hidden>
             <span class="kind-tag ai-tag">ВХОД ВЫПОЛНЕН</span>
             <h2>Вы вошли в ONE COMMON WORLD</h2>
