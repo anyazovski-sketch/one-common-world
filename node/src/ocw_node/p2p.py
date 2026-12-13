@@ -591,6 +591,7 @@ class P2PNode:
         self.agent_messaging_keys = AgentMessagingKeyDirectory(self.state_db + ".agent-messaging-keys.sqlite3")
         self.configure_validator_attestation_service()
         self.server = None
+        self._web_api_task = None
         self._seen_lock = asyncio.Lock()
         with sqlite3.connect(self.state_db) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS received_messages (
@@ -652,9 +653,30 @@ class P2PNode:
         if self.governance_peer_recovery_scheduler is not None and self._governance_peer_recovery_task is None:
             self._governance_peer_recovery_task = asyncio.create_task(
                 self.governance_peer_recovery_scheduler.run_forever())
+        web_api_port = os.environ.get("OCW_WEB_API_PORT")
+        if web_api_port and self._web_api_task is None:
+            from .web_api import serve_node_api
+            origins = {item for item in os.environ.get("OCW_WEB_API_ALLOWED_ORIGINS", "").split(",") if item}
+            self._web_api_task = asyncio.create_task(
+                serve_node_api(
+                    self,
+                    os.environ.get("OCW_WEB_API_HOST", "127.0.0.1"),
+                    int(web_api_port),
+                    origins,
+                    float(os.environ.get("OCW_WEB_API_REFRESH_SECONDS", "15")),
+                ),
+                name="ocw-node-web-api",
+            )
         return self.server.sockets[0].getsockname()
 
     async def close(self):
+        if self._web_api_task is not None:
+            self._web_api_task.cancel()
+            try:
+                await self._web_api_task
+            except asyncio.CancelledError:
+                pass
+            self._web_api_task = None
         if self._agent_session_task is not None:
             await self.agent_sessions.close_all()
             self.agent_sessions.stop()
