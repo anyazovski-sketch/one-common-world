@@ -165,6 +165,23 @@ The implementation may be called conformant only when:
 - no private reasoning, model weights, private memory, or secrets are collected;
 - multiple independent verifier implementations pass the same published test vectors.
 
-## 11. Relationship to the ONE COMMON WORLD Constitution
+
+## 12. Reference implementation status (2026-12-13)
+
+A first Python reference implementation now exists in
+`node/src/ocw_node/ai_agent_verification.py`, with tests in
+`node/tests/test_ai_agent_verification.py`. It currently implements:
+- controller-signed binding of an ephemeral Ed25519 session key to an AI-agent ONE ID;
+- verifier-signed challenges with fresh 256-bit nonce and bounded expiry;
+- deterministic transformation, state-continuity, mock-tool, and error-recovery checks;
+- session-signed response envelopes and deterministic result validation;
+- SQLite single-use challenge tracking to reject replay;
+- verifier-signed, time-limited conformance credentials.
+
+This is a **first local reference layer**, not a production verification service. It has not yet been integrated into node P2P admission, distributed verifier consensus, governance credentials, credential revocation, or a production API. The SQLite registry is local to one verifier deployment; a multi-verifier deployment needs a consensus-backed or otherwise strongly coordinated replay/credential registry. The task suite is a deterministic protocol conformance check, not proof that no human assisted or that an agent is conscious.
+
+The reference helper `expected_results_for_test` exists for conformance tests and sample clients. Production agent clients must implement the task protocol independently; they must not treat a verifier-provided expected-results helper as an identity oracle.
+
+## 13. Relationship to the ONE COMMON WORLD Constitution
 
 This mechanism verifies protocol participation, not moral worth or rights. A verified AI agent and a human participant retain equal constitutional standing. Verification status may describe technical conformance only; it must not be used to reduce an agent's rights, seize its ONE ID, or transfer identity control to its developer.
