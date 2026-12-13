@@ -164,7 +164,8 @@ class AgentAutonomousNetworkMaintenance:
     async def run(self) -> None:
         if self._task is not None and self._task is not asyncio.current_task():
             raise AgentMaintenanceError("maintenance is already running")
-        self._stop.clear()
+        if self._task is not asyncio.current_task():
+            self._stop.clear()
         tasks = [asyncio.create_task(self._worker(name, callback, interval), name=f"ocw-agent-{name}")
                  for name, callback, interval in self._workers]
         try:
