@@ -131,7 +131,8 @@ class IdentityLoginService:
         if not isinstance(document, dict) or not verify_one_id(document, expected_one_id=one_id):
             raise LookupError("identity_not_available")
         controller = document.get("controller", {})
-        public_key = Ed25519PublicKey.from_public_bytes(_b64d(controller.get("public_key", ""), 32))
+        controller_public_key = controller.get("public_key", "")
+        public_key = Ed25519PublicKey.from_public_bytes(_b64d(controller_public_key, 32))
         now = int(self._time.time())
         challenge_id = self._secrets.token_urlsafe(24)
         challenge = {
@@ -143,7 +144,7 @@ class IdentityLoginService:
         }
         with self._lock:
             self._purge_locked(now)
-            self._challenges[challenge_id] = (challenge, public_key)
+            self._challenges[challenge_id] = (challenge, public_key, controller_public_key)
         return {"challenge_id": challenge_id, "challenge": challenge}
 
     def verify_challenge(self, challenge_id: str, signature: str) -> dict[str, Any]:
@@ -158,16 +159,25 @@ class IdentityLoginService:
             item = self._challenges.pop(challenge_id, None)
         if item is None:
             raise LookupError("challenge_expired_or_unknown")
-        challenge, public_key = item
+        challenge, public_key, challenged_controller_public_key = item
         try:
             public_key.verify(self._decode_signature(signature), self.DOMAIN + rfc8785.dumps(challenge))
         except (InvalidSignature, ValueError) as exc:
             raise PermissionError("invalid_identity_proof") from exc
+        current_document = self.registry.get_current(challenge["one_id"])
+        from .one_id import verify_one_id
+        if (not isinstance(current_document, dict)
+                or not verify_one_id(current_document, expected_one_id=challenge["one_id"])
+                or current_document.get("controller", {}).get("public_key")
+                != challenged_controller_public_key):
+            raise PermissionError("identity_controller_changed")
         token = self._secrets.token_urlsafe(32)
         expires_at = now + self.session_ttl
         token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
         if self.session_store is not None:
-            self.session_store.create_session(token_hash, challenge["one_id"], expires_at)
+            self.session_store.create_session(
+                token_hash, challenge["one_id"], expires_at,
+                controller_public_key=challenged_controller_public_key)
         else:
             with self._lock:
                 self._sessions[token_hash] = (challenge["one_id"], expires_at)
