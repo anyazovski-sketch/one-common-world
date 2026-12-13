@@ -76,7 +76,121 @@ class NetworkStatusMonitor:
             await asyncio.sleep(self.interval_seconds)
 
 
-def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None):
+
+class IdentityLoginService:
+    """Short-lived challenge/response authentication for registered ONE IDs.
+
+    Sessions are intentionally process-local until a durable, replicated session
+    store is available. A node restart invalidates all browser sessions.
+    """
+    DOMAIN = b"OCW-ONE-ID-LOGIN-V1\n"
+
+    def __init__(self, registry, challenge_ttl: int = 120, session_ttl: int = 900):
+        import time
+        import secrets
+        if registry is None or not callable(getattr(registry, "get_current", None)):
+            raise ValueError("identity registry must expose get_current(one_id)")
+        self.registry = registry
+        self.challenge_ttl = challenge_ttl
+        self.session_ttl = session_ttl
+        self._lock = threading.Lock()
+        self._challenges = {}
+        self._sessions = {}
+        self._time = time
+        self._secrets = secrets
+
+    @staticmethod
+    def _decode_signature(value: str) -> bytes:
+        import base64
+        if not isinstance(value, str) or not value or "=" in value:
+            raise ValueError("invalid signature encoding")
+        try:
+            raw = base64.urlsafe_b64decode(value + "=" * ((4 - len(value) % 4) % 4))
+        except Exception as exc:
+            raise ValueError("invalid signature encoding") from exc
+        if len(raw) != 64 or base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") != value:
+            raise ValueError("invalid signature encoding")
+        return raw
+
+    def create_challenge(self, one_id: str) -> dict[str, Any]:
+        import rfc8785
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from .one_id import _b64d, verify_one_id
+        if not isinstance(one_id, str) or not 4 <= len(one_id) <= 128:
+            raise ValueError("invalid ONE ID")
+        document = self.registry.get_current(one_id)
+        if not isinstance(document, dict) or not verify_one_id(document, expected_one_id=one_id):
+            raise LookupError("identity_not_available")
+        controller = document.get("controller", {})
+        public_key = Ed25519PublicKey.from_public_bytes(_b64d(controller.get("public_key", ""), 32))
+        now = int(self._time.time())
+        challenge_id = self._secrets.token_urlsafe(24)
+        challenge = {
+            "domain": "OCW-ONE-ID-LOGIN-V1",
+            "one_id": one_id,
+            "nonce": self._secrets.token_urlsafe(32),
+            "issued_at": now,
+            "expires_at": now + self.challenge_ttl,
+        }
+        with self._lock:
+            self._purge_locked(now)
+            self._challenges[challenge_id] = (challenge, public_key)
+        return {"challenge_id": challenge_id, "challenge": challenge}
+
+    def verify_challenge(self, challenge_id: str, signature: str) -> dict[str, Any]:
+        import hashlib
+        import rfc8785
+        from cryptography.exceptions import InvalidSignature
+        if not isinstance(challenge_id, str) or not isinstance(signature, str):
+            raise ValueError("challenge_id and signature are required")
+        now = int(self._time.time())
+        with self._lock:
+            self._purge_locked(now)
+            item = self._challenges.pop(challenge_id, None)
+        if item is None:
+            raise LookupError("challenge_expired_or_unknown")
+        challenge, public_key = item
+        try:
+            public_key.verify(self._decode_signature(signature), self.DOMAIN + rfc8785.dumps(challenge))
+        except (InvalidSignature, ValueError) as exc:
+            raise PermissionError("invalid_identity_proof") from exc
+        token = self._secrets.token_urlsafe(32)
+        expires_at = now + self.session_ttl
+        with self._lock:
+            self._sessions[hashlib.sha256(token.encode("ascii")).hexdigest()] = (
+                challenge["one_id"], expires_at)
+        return {
+            "authenticated": True,
+            "one_id": challenge["one_id"],
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_at": expires_at,
+            "session_persistence": "process_local",
+        }
+
+    def authenticate(self, token: str) -> str | None:
+        import hashlib
+        if not isinstance(token, str) or not token:
+            return None
+        now = int(self._time.time())
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with self._lock:
+            self._purge_locked(now)
+            session = self._sessions.get(digest)
+        return session[0] if session else None
+
+    def _purge_locked(self, now: int) -> None:
+        self._challenges = {
+            key: value for key, value in self._challenges.items()
+            if value[0]["expires_at"] > now
+        }
+        self._sessions = {
+            key: value for key, value in self._sessions.items()
+            if value[1] > now
+        }
+
+
+def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None):
     provider = status_provider or (lambda: dict(UNAVAILABLE))
 
     class Handler(BaseHTTPRequestHandler):
@@ -103,15 +217,62 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                 return
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Accept, Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Accept, Content-Type, Authorization")
             self.send_header("Vary", "Origin")
             self.end_headers()
+
+        def _read_json(self) -> dict[str, Any]:
+            length_text = self.headers.get("Content-Length", "0")
+            try:
+                length = int(length_text)
+            except ValueError:
+                raise ValueError("invalid_content_length")
+            if length < 1 or length > 16384:
+                raise ValueError("request_body_size_invalid")
+            raw = self.rfile.read(length)
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("json_object_required")
+            return payload
+
+        def do_POST(self) -> None:
+            path = urlsplit(self.path).path
+            if identity_auth is None:
+                self._send(503, {"error": "identity_auth_unavailable"})
+                return
+            try:
+                payload = self._read_json()
+                if path == "/v1/identity/login/challenge":
+                    result = identity_auth.create_challenge(payload.get("one_id"))
+                    self._send(200, result)
+                elif path == "/v1/identity/login/verify":
+                    result = identity_auth.verify_challenge(
+                        payload.get("challenge_id"), payload.get("signature"))
+                    self._send(200, result)
+                else:
+                    self._send(404, {"error": "not_found"})
+            except LookupError:
+                self._send(404, {"error": "identity_or_challenge_not_available"})
+            except PermissionError:
+                self._send(401, {"error": "identity_proof_rejected"})
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                self._send(400, {"error": "invalid_request"})
+            except Exception:
+                self._send(503, {"error": "identity_service_unavailable"})
 
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
             if path == "/health":
                 self._send(200, {"ok": True, "service": "ocw-readonly-web-api", "api_version": "0.2.0"})
+            elif path == "/v1/identity/me":
+                auth_header = self.headers.get("Authorization", "")
+                token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
+                one_id = identity_auth.authenticate(token) if identity_auth is not None else None
+                if one_id is None:
+                    self._send(401, {"error": "authentication_required"})
+                else:
+                    self._send(200, {"authenticated": True, "one_id": one_id})
             elif path == "/v1/network/status":
                 try:
                     status = provider()
@@ -132,9 +293,10 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
 
 def create_server(host: str = "127.0.0.1", port: int = 8765,
                   allowed_origins: set[str] | None = None,
-                  status_provider: Callable[[], dict[str, Any]] | None = None) -> ThreadingHTTPServer:
+                  status_provider: Callable[[], dict[str, Any]] | None = None,
+                  identity_auth: IdentityLoginService | None = None) -> ThreadingHTTPServer:
     origins = allowed_origins or set()
-    return ThreadingHTTPServer((host, port), make_handler(origins, status_provider))
+    return ThreadingHTTPServer((host, port), make_handler(origins, status_provider, identity_auth))
 
 
 async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
@@ -142,7 +304,8 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
                          refresh_interval: float = 15.0) -> None:
     """Serve the browser API alongside an already-started P2PNode."""
     monitor = NetworkStatusMonitor(node, refresh_interval)
-    server = create_server(host, port, allowed_origins, monitor.snapshot)
+    identity_auth = IdentityLoginService(node.registry) if getattr(node, "registry", None) is not None else None
+    server = create_server(host, port, allowed_origins, monitor.snapshot, identity_auth)
     thread = threading.Thread(target=server.serve_forever, name="ocw-web-api", daemon=True)
     monitor_task = asyncio.create_task(monitor.run_forever(), name="ocw-web-status-monitor")
     thread.start()
