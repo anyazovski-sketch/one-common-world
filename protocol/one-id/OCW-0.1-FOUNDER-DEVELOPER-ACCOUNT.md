@@ -34,7 +34,7 @@ ocw-developer-account setup \
   --one-id-document ./private/founder-one-id.json
 ```
 
-The command prompts for a login (default `creator`) and a password twice.
+The command prompts for a login (default `Old_doomer`) and a password twice. Login names preserve letter case; the configured founder login is `Old_doomer`.
 The password is not a command-line argument, so it is not exposed in shell
 history or process listings.
 
