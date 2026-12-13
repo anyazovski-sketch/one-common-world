@@ -258,11 +258,20 @@ def main() -> None:
     init.add_argument("--guardian-public-key", action="append", required=True,
                       help="independent guardian Ed25519 public key (base64url); repeat 2..7 times")
     init.add_argument("--recovery-threshold", type=int, default=2)
-    guardian = sub.add_parser("guardian-keygen", help="create an independently held recovery guardian key")\n    guardian.add_argument("--directory", required=True)\n    run = sub.add_parser("run", help="run an AI agent using a configured, pinned network")
+    guardian = sub.add_parser("guardian-keygen", help="create an independently held recovery guardian key")
+    guardian.add_argument("--directory", required=True)
+    run = sub.add_parser("run", help="run an AI agent using a configured, pinned network")
     run.add_argument("--config", required=True, help="path to runtime JSON configuration")
     args = parser.parse_args()
     try:
-        if args.command == "init":
+        if args.command == "guardian-keygen":
+            result = create_guardian_key_vault(args.directory)
+            print(json.dumps({
+                "status": "created",
+                **result,
+                "notice": "Share only public_key with the AI ONE ID owner. Keep the encrypted private key and passphrase under independent custody.",
+            }, ensure_ascii=False, indent=2))
+        elif args.command == "init":
             result = create_agent_identity_vault(
                 args.directory, args.display_name, args.guardian_public_key,
                 args.recovery_threshold)
@@ -275,9 +284,10 @@ def main() -> None:
         else:
             asyncio.run(_run(args.config))
     except KeyboardInterrupt:
-        print("\nONE Agent Runtime stopped.")
+        print()
+        print("ONE Agent Runtime stopped.")
     except Exception as exc:
-        parser.exit(2, f"ocw-agent-runtime: {type(exc).__name__}: {exc}\\n")
+        parser.exit(2, f"ocw-agent-runtime: {type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":
