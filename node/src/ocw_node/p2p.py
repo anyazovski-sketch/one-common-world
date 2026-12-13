@@ -23,7 +23,7 @@ from .crypto import _check_safe_integers, raw_public_key_bytes, strict_json_load
 from .distributed_one_id import SQLiteRegistry
 from .commit_sync import (CommitCertificateStore, CommitCertificateError, async_sync_from_peer,
                           verify_commit_certificate_for_members)
-from .epoch_transition import EpochTransitionError, transition_hash
+from .epoch_transition import EpochTransitionError, transition_hash, validator_set_hash
 from .state_checkpoint import StateCheckpointManager, CheckpointError
 from .governance import GovernanceStore, GovernanceError
 from .governance_recovery import (GovernanceConsensusRecovery, GovernanceRecoveryError,
@@ -724,8 +724,12 @@ class P2PNode:
         """Switch BFT verification/signing to a validator set already proven by EpochTransitionStore."""
         if self.consensus_engine is None or self.epoch_store is None:
             raise P2PError("BFT engine and verified epoch history are required for rotation")
-        if members.epoch != self.epoch_store.latest_set.epoch:
-            raise P2PError("requested BFT epoch is not the latest verified epoch")
+        try:
+            verified_members = self.epoch_store.validator_set_for_epoch(members.epoch)
+            if validator_set_hash(verified_members) != validator_set_hash(members):
+                raise P2PError("requested BFT validator set differs from verified epoch history")
+        except EpochTransitionError as exc:
+            raise P2PError("requested BFT epoch is not backed by verified transition anchors: " + str(exc)) from exc
         engine = self.consensus_engine
         if members.epoch <= engine.members.epoch:
             if members.epoch == engine.members.epoch:
