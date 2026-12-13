@@ -179,3 +179,79 @@ test("browser login signs challenge and a body-bound request without exporting t
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("browser completes a 2-of-3 guardian recovery transition and stores the replacement controller key", async () => {
+  const guardianPasswords = [
+    "recovery-guardian-one-passphrase",
+    "recovery-guardian-two-passphrase",
+    "recovery-guardian-three-passphrase"
+  ];
+  const created = await window.OCWIdentity.createIdentity({
+    displayName: "Recovery test",
+    participantType: "human",
+    controllerPassword: "old-controller-passphrase",
+    controllerConfirmation: "old-controller-passphrase",
+    guardianPasswords
+  });
+  const doc = created.document;
+  const guardianFiles = created.guardianFiles.slice(0, 2).map((file, index) => ({
+    payload: file.payload,
+    passphrase: guardianPasswords[index]
+  }));
+  const originalFetch = globalThis.fetch;
+  let submitted;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(new URL(url).pathname, "/v1/identity/recovery");
+    submitted = JSON.parse(options.body);
+    const recovered = submitted.document;
+    assert.equal(recovered.one_id, doc.one_id);
+    assert.equal(recovered.revision, 2);
+    assert.equal(recovered.transition.type, "threshold_recovery");
+    assert.equal(recovered.transition.approvals.length, 2);
+    assert.equal(submitted.request_id, recovered.transition.nonce);
+
+    const previousHash = encode(await webcrypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode(canonical(doc))));
+    const statement = {
+      one_id: doc.one_id,
+      previous_revision: doc.revision,
+      new_revision: doc.revision + 1,
+      previous_document_hash: previousHash,
+      new_controller_public_key: recovered.controller.public_key,
+      nonce: recovered.transition.nonce,
+      issued_at: recovered.transition.issued_at
+    };
+    const recoveryMessage = new TextEncoder().encode(
+      "OCW-ONE-ID-RECOVERY-V1\n" + canonical(statement));
+    for (const approval of recovered.transition.approvals) {
+      const guardian = doc.recovery.guardians.find(item => item.guardian_id === approval.guardian_id);
+      const key = await webcrypto.subtle.importKey(
+        "raw", decode(guardian.public_key), {name: "Ed25519"}, false, ["verify"]);
+      assert.equal(await webcrypto.subtle.verify(
+        {name: "Ed25519"}, key, decode(approval.signature), recoveryMessage), true);
+    }
+    const controllerKey = await webcrypto.subtle.importKey(
+      "raw", decode(recovered.controller.public_key), {name: "Ed25519"}, false, ["verify"]);
+    const unsigned = {...recovered};
+    delete unsigned.signature;
+    assert.equal(await webcrypto.subtle.verify(
+      {name: "Ed25519"}, controllerKey, decode(recovered.signature.value),
+      new TextEncoder().encode("OCW-ONE-ID-DOC-V1\n" + canonical(unsigned))), true);
+    return new Response(JSON.stringify({
+      status: "finalized", one_id: doc.one_id, epoch: 1, height: 9
+    }), {status: 201});
+  };
+  try {
+    const result = await window.OCWIdentity.recoverIdentity(
+      "https://node.example", doc, "new-controller-passphrase-strong", guardianFiles);
+    assert.equal(result.document.revision, 2);
+    assert.equal(result.result.status, "finalized");
+    assert.equal(window.OCWIdentity.getActiveOneId(), null);
+    const stored = identities.get(doc.one_id);
+    assert.equal(stored.document.revision, 2);
+    assert.ok(stored.encryptedControllerKey.ciphertext);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
