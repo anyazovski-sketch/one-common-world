@@ -53,6 +53,8 @@ def _load_manifest(path: str | Path) -> tuple[dict[str, Any], dict[str, Any], Pa
 
 def init_cluster(directory: str | Path, base_port: int = 18765) -> Path:
     """Create four distinct local test keys and a private manifest. Never overwrites."""
+    if isinstance(base_port, bool) or not isinstance(base_port, int) or not 1 <= base_port <= 65532:
+        raise MultiProcessRuntimeError("base_port must allow four consecutive TCP ports")
     root = Path(directory).resolve()
     if root.exists() and any(root.iterdir()):
         raise MultiProcessRuntimeError("target directory is not empty; refusing to overwrite keys or state")
