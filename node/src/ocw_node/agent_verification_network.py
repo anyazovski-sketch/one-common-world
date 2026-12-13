@@ -72,6 +72,9 @@ class NetworkStore:
                     one_id TEXT PRIMARY KEY, statement_json BLOB NOT NULL,
                     signature TEXT NOT NULL, revoked_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS revocation_nonces (
+                    nonce TEXT PRIMARY KEY, one_id TEXT NOT NULL
+                );
             """)
 
     def connect(self):
@@ -139,6 +142,12 @@ class NetworkStore:
     def revoke(self, one_id, statement, signature, revoked_at):
         with closing(self.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute("INSERT INTO revocation_nonces VALUES(?,?)",
+                           (statement["nonce"], one_id))
+            except sqlite3.IntegrityError as exc:
+                db.rollback()
+                raise AgentNetworkError("revocation statement has already been used") from exc
             db.execute(
                 "INSERT INTO agent_revocations VALUES(?,?,?,?) "
                 "ON CONFLICT(one_id) DO UPDATE SET statement_json=excluded.statement_json,"
@@ -150,6 +159,15 @@ class NetworkStore:
                 (revoked_at, one_id),
             )
             db.commit()
+
+    def next_credential_revision(self, one_id):
+        with closing(self.connect()) as db:
+            row = db.execute(
+                "SELECT credential_json FROM agent_credentials WHERE one_id=?", (one_id,)
+            ).fetchone()
+        if row is None:
+            return 1
+        return int(json.loads(row[0]).get("credential_revision", 0)) + 1
 
     def credential_status(self, one_id):
         with closing(self.connect()) as db:
@@ -211,6 +229,9 @@ class HttpsVerifierPeer:
             self.base_url, "POST", "/v1/attestations",
             {"identity": identity, "challenge": challenge, "response": response},
         )
+
+    def revoke(self, request):
+        return self.client.request(self.base_url, "POST", "/v1/revocations", request)
 
 
 class HttpsAgentVerificationTransport:
@@ -384,6 +405,7 @@ class NetworkVerificationNode:
             "version": "1",
             "credential_type": "agent_protocol_verification",
             "one_id": identity["one_id"],
+            "coordinator_id": self.verifier_id,
             "challenge_id": challenge["challenge_id"],
             "response_digest": local["response_digest"],
             "verifier_set": sorted(self.trusted_verifiers),
@@ -392,7 +414,7 @@ class NetworkVerificationNode:
             "issued_at": _stamp(now),
             "expires_at": _stamp(now + timedelta(seconds=self.credential_ttl_seconds)),
             "status": "verified_agent",
-            "credential_revision": 1,
+            "credential_revision": self.store.next_credential_revision(identity["one_id"]),
         }
         credential = dict(body)
         credential["coordinator_signature"] = _b64e(
@@ -404,15 +426,18 @@ class NetworkVerificationNode:
     def verify_credential(self, credential):
         body = dict(credential)
         signature = body.pop("coordinator_signature", None)
-        required = {"protocol", "version", "credential_type", "one_id", "challenge_id",
+        required = {"protocol", "version", "credential_type", "one_id", "coordinator_id", "challenge_id",
                     "response_digest", "verifier_set", "quorum", "attestations",
                     "issued_at", "expires_at", "status", "credential_revision"}
         if set(body) != required or body["protocol"] != "ocw-agent-network-credential":
             raise AgentNetworkError("invalid network credential fields")
         if body["verifier_set"] != sorted(self.trusted_verifiers) or body["quorum"] != self.quorum:
             raise AgentNetworkError("credential verifier set or quorum differs from local trust configuration")
+        coordinator_key = self.trusted_verifiers.get(body["coordinator_id"])
+        if coordinator_key is None:
+            raise AgentNetworkError("credential coordinator is not in the pinned verifier set")
         try:
-            self.trusted_verifiers[self.verifier_id].verify(
+            coordinator_key.verify(
                 _b64d(signature, 64), NETWORK_CREDENTIAL_DOMAIN + rfc8785.dumps(body)
             )
         except (InvalidSignature, ValueError, TypeError) as exc:
@@ -451,7 +476,16 @@ class NetworkVerificationNode:
         except (InvalidSignature, ValueError, TypeError) as exc:
             raise AgentNetworkError("revocation must be authorized by the ONE ID controller") from exc
         self.store.revoke(identity["one_id"], statement, signature, _stamp(_now()))
-        return {"one_id": identity["one_id"], "status": "revoked"}
+        propagated, failed = [], []
+        request = {"identity": dict(identity), "statement": dict(statement), "signature": signature}
+        for verifier_id, peer in self.peers.items():
+            try:
+                peer.revoke(request)
+                propagated.append(verifier_id)
+            except AgentNetworkError:
+                failed.append(verifier_id)
+        return {"one_id": identity["one_id"], "status": "revoked",
+                "propagated_to": sorted(propagated), "propagation_pending": sorted(failed)}
 
     def credential_status(self, one_id):
         status = self.store.credential_status(one_id)
@@ -582,7 +616,7 @@ def verify_network_credential(credential, trusted_verifiers, quorum, *, now=None
         raise AgentNetworkError("invalid network credential")
     if body["verifier_set"] != sorted(trusted_verifiers) or body["quorum"] != quorum:
         raise AgentNetworkError("credential trust configuration mismatch")
-    coordinator_id = body["verifier_set"][0] if body["verifier_set"] else None
+    coordinator_id = body["coordinator_id"]
     coordinator_key = trusted_verifiers.get(coordinator_id)
     if coordinator_key is None:
         raise AgentNetworkError("coordinator key is not trusted")
