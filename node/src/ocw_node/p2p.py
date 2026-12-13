@@ -1036,17 +1036,21 @@ class P2PNode:
                     if not isinstance(governance_bundle, Mapping):
                         raise P2PError("constitutional governance authorization is required")
                     self.governance_store.verify_governed_validator_transition(governance_bundle, transition)
-                self.epoch_store.add(transition_certificate)
-                old_set = self.epoch_store.genesis_set if transition["from_epoch"] == self.epoch_store.genesis_set.epoch else self.epoch_store._set_from_transition(
-                    self.epoch_store.export_chain()[transition["from_epoch"] - self.epoch_store.genesis_set.epoch - 1]["transition"])
+                old_set = self.epoch_store.validator_set_for_epoch(transition["from_epoch"])
                 verify_commit_certificate_for_members(anchor_certificate, old_set)
+                if (anchor_certificate.get("epoch") != transition["from_epoch"]
+                        or anchor_certificate.get("height") != transition["activation_height"] - 1
+                        or anchor_certificate.get("value") != {
+                            "operation": "validator.epoch_transition",
+                            "transition_hash": transition_hash(transition)}):
+                    raise P2PError("BFT commit certificate does not anchor this epoch transition")
+                self.epoch_store.add(transition_certificate)
                 self.epoch_store.record_commit_anchor(transition["to_epoch"], anchor_certificate, old_set)
                 if isinstance(governance_bundle, Mapping):
                     self.epoch_store.record_governance_authorization(transition["to_epoch"], governance_bundle)
                 if anchor_certificate["epoch"] == self.consensus_engine.members.epoch:
                     self.certificate_store.import_and_apply(anchor_certificate)
-                    if not getattr(self.consensus_engine, "is_validator", True):
-                        self.consensus_engine.members = self.epoch_store._set_from_transition(transition)
+                self.activate_verified_validator_epoch(self.epoch_store.validator_set_for_epoch(transition["to_epoch"]))
             except (EpochTransitionError, CommitCertificateError, GovernanceError, IndexError) as exc:
                 raise P2PError("epoch transition rejected: " + str(exc)) from exc
             return {"accepted": True, "to_epoch": transition["to_epoch"]}
