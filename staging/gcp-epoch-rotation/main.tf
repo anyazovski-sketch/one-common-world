@@ -76,10 +76,10 @@ resource "google_service_account" "validator" {
   display_name = "OCW staging validator ${each.key}"
 }
 resource "google_kms_crypto_key" "validator_signing" {
-  for_each        = toset(var.validator_zones)
-  name            = "validator-${replace(each.key, "-", "")}-ed25519"
-  key_ring        = google_kms_key_ring.regional[local.validator_regions[each.key]].id
-  purpose         = "ASYMMETRIC_SIGN"
+  for_each   = toset(var.validator_zones)
+  name       = "validator-${replace(each.key, "-", "")}-ed25519"
+  key_ring   = google_kms_key_ring.regional[local.validator_regions[each.key]].id
+  purpose    = "ASYMMETRIC_SIGN"
   version_template {
     algorithm        = "EC_SIGN_ED25519"
     protection_level = "SOFTWARE"
