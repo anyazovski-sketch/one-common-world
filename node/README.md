@@ -1400,3 +1400,22 @@ This is a deployable reference implementation, not a claim that a production net
 `src/ocw_node/operator_control.py` provides `ocw-operator-check` for per-host configuration validation, owner-only private-key permission checks, Genesis-pinned peer roster validation, and bounded TCP reachability monitoring. Four-validator profiles require three distinct peer pins. `--watch` emits JSON reports suitable for journald. TCP reachability is explicitly not cryptographic peer authentication or BFT health.
 
 The Public Join Gateway exposes `GET /healthz` for a minimal TLS-protected listener and SQLite availability check. See `../protocol/OCW-0.1-PUBLIC-NETWORK-DEPLOYMENT-OPERATOR-CONTROL.md` and `../ops/systemd/ocw-operator-monitor.service` for the operator runbook and hardened monitor unit. The current local multi-process runtime remains loopback-only qualification tooling; these artifacts do not turn it into a public validator launcher.
+
+
+## Read-only browser API backed by the running P2P node
+
+Set `OCW_WEB_API_PORT=8765` before starting a configured `P2PNode` to start
+the read-only HTTP API in the same asyncio process. By default it binds to
+`127.0.0.1`; keep it behind a TLS reverse proxy for public browser access.
+Set `OCW_WEB_API_ALLOWED_ORIGINS` to a comma-separated exact origin allowlist,
+for example `https://anyazovski-sketch.github.io`. Optional settings:
+`OCW_WEB_API_HOST` and `OCW_WEB_API_REFRESH_SECONDS` (minimum one second).
+
+`GET /health` reports process health only. `GET /v1/network/status` is
+refreshed from `P2PNode.require_fresh_bft_state()`: the local finalized commit
+certificate and validator epoch history are checked against authenticated
+validator peers, and the node reports `quorum_verified` only when matching
+validator tips reach the active quorum. Loss of quorum or any verification
+error fails closed to `unavailable`. This is a verified freshness view of
+the configured validator set, not proof that the project has a deployed
+public production network or a complete network-wide consensus state machine.
