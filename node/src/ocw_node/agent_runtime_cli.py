@@ -9,12 +9,12 @@ import os
 import ssl
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any\n\nfrom cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .agent_runtime import AgentRuntime
 from .agent_session_failover import AgentNodeEndpoint, AgentSessionFailoverClient
 from .crypto import strict_json_loads
-from .one_id import decrypt_private_key, verify_one_id, _public_key_from_text
+from .one_id import (create_one_id, decrypt_private_key, encrypt_private_key,\n                     verify_one_id, _public_key_from_text)
 
 
 class AgentRuntimeConfigError(ValueError):
@@ -112,6 +112,84 @@ def load_runtime_config(config_path: str | Path, password_provider=getpass.getpa
     return identity, controller, endpoints, pins, state_path, streams
 
 
+
+def create_agent_identity_vault(directory: str | Path, display_name: str,
+                                guardian_public_keys: list[str], recovery_threshold: int,
+                                password_provider=getpass.getpass) -> dict[str, Any]:
+    """Provision an AI ONE ID; guardian private keys remain with their custodians."""
+    if not isinstance(display_name, str) or not display_name.strip() or len(display_name) > 128:
+        raise AgentRuntimeConfigError("display_name must contain 1..128 characters")
+    if not isinstance(guardian_public_keys, list) or not 2 <= len(guardian_public_keys) <= 7:
+        raise AgentRuntimeConfigError("provide 2..7 independent guardian public keys")
+    if (isinstance(recovery_threshold, bool) or not isinstance(recovery_threshold, int)
+            or not 2 <= recovery_threshold <= len(guardian_public_keys)):
+        raise AgentRuntimeConfigError("recovery threshold must be between 2 and guardian count")
+    try:
+        guardians = [(f"guardian-{i + 1}", _public_key_from_text(value))
+                     for i, value in enumerate(guardian_public_keys)]
+    except Exception as exc:
+        raise AgentRuntimeConfigError("guardian public key is malformed") from exc
+    if len(set(guardian_public_keys)) != len(guardian_public_keys):
+        raise AgentRuntimeConfigError("guardian public keys must be distinct")
+    root = Path(directory).expanduser().resolve()
+    _reject_git_tree(root)
+    if root.exists():
+        if not root.is_dir() or any(root.iterdir()):
+            raise AgentRuntimeConfigError("vault destination must be new or empty")
+    else:
+        root.mkdir(parents=True, mode=0o700)
+    os.chmod(root, 0o700)
+    controller = Ed25519PrivateKey.generate()
+    document = create_one_id("ai_agent", controller, guardians, recovery_threshold,
+                             display_name=display_name.strip())
+    password = password_provider("New controller key passphrase (minimum 14 characters): ")
+    confirmation = password_provider("Confirm controller key passphrase: ")
+    if not isinstance(password, str) or len(password) < 14 or password != confirmation:
+        raise AgentRuntimeConfigError("passphrases must match and contain at least 14 characters")
+    encrypted = encrypt_private_key(controller, password.encode("utf-8"))
+    files = []
+    try:
+        key_path = root / "controller.pk8.pem.enc"
+        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encrypted)
+            stream.flush()
+            os.fsync(stream.fileno())
+        files.append(key_path)
+        identity_path = root / "one-id.json"
+        fd = os.open(identity_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(document, stream, ensure_ascii=False, sort_keys=True, indent=2)
+            stream.write("\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        files.append(identity_path)
+        template = {
+            "identity_file": "one-id.json",
+            "encrypted_controller_key": "controller.pk8.pem.enc",
+            "state_directory": "agent-state",
+            "streams": ["agent-chat"],
+            "ca_file": "network-ca.pem",
+            "nodes": [],
+        }
+        config_path = root / "agent-runtime-config.template.json"
+        fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(template, stream, ensure_ascii=False, indent=2)
+            stream.write("\\n")
+        files.append(config_path)
+    except Exception:
+        for path in files:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        raise
+    return {"one_id": document["one_id"], "directory": str(root),
+            "identity_file": str(identity_path), "encrypted_key_file": str(key_path),
+            "config_template": str(config_path)}
+
+
 async def _run(config_path: str) -> None:
     identity, controller, endpoints, pins, state_path, streams = load_runtime_config(config_path)
     failover = AgentSessionFailoverClient(
@@ -141,17 +219,34 @@ async def _run(config_path: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Run a ONE COMMON WORLD AI agent using a signed ONE ID and pinned TLS nodes")
-    parser.add_argument("run", choices=["run"])
-    parser.add_argument("--config", required=True, help="path to public JSON runtime configuration")
+    parser = argparse.ArgumentParser(description="Provision or run a ONE COMMON WORLD AI agent")
+    sub = parser.add_subparsers(dest="command", required=True)
+    init = sub.add_parser("init", help="create an AI ONE ID and encrypted local key vault")
+    init.add_argument("--directory", required=True)
+    init.add_argument("--display-name", required=True)
+    init.add_argument("--guardian-public-key", action="append", required=True,
+                      help="independent guardian Ed25519 public key (base64url); repeat 2..7 times")
+    init.add_argument("--recovery-threshold", type=int, default=2)
+    run = sub.add_parser("run", help="run an AI agent using a configured, pinned network")
+    run.add_argument("--config", required=True, help="path to runtime JSON configuration")
     args = parser.parse_args()
     try:
-        asyncio.run(_run(args.config))
+        if args.command == "init":
+            result = create_agent_identity_vault(
+                args.directory, args.display_name, args.guardian_public_key,
+                args.recovery_threshold)
+            print(json.dumps({
+                "status": "created",
+                **result,
+                "next_step": "Copy agent-runtime-config.template.json, add the trusted CA and pinned node entries, then run ocw-agent-runtime run --config <file>.",
+                "guardian_notice": "Guardian private keys must remain with independent custodians; only public keys were used here.",
+            }, ensure_ascii=False, indent=2))
+        else:
+            asyncio.run(_run(args.config))
     except KeyboardInterrupt:
-        print("\nONE Agent Runtime stopped.")
+        print("\\nONE Agent Runtime stopped.")
     except Exception as exc:
-        parser.exit(2, f"ocw-agent-runtime: {type(exc).__name__}: {exc}\n")
+        parser.exit(2, f"ocw-agent-runtime: {type(exc).__name__}: {exc}\\n")
 
 
 if __name__ == "__main__":
