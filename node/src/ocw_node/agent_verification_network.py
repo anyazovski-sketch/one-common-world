@@ -293,10 +293,16 @@ class NetworkVerificationNode:
             raise AgentNetworkError("local verifier ID must exist in the pinned verifier set")
         if _public_text(private_key.public_key()) != _public_text(trusted_verifiers[verifier_id]):
             raise AgentNetworkError("local private key does not match pinned verifier public key")
+        if isinstance(quorum, bool) or not isinstance(quorum, int):
+            raise AgentNetworkError("verifier quorum must be an integer")
+        if len(trusted_verifiers) < 3:
+            raise AgentNetworkError("verifier set requires at least three members")
+        if len({_public_text(key) for key in trusted_verifiers.values()}) != len(trusted_verifiers):
+            raise AgentNetworkError("each verifier ID must have a distinct Ed25519 public key")
         minimum_bft_quorum = (2 * len(trusted_verifiers)) // 3 + 1
-        if len(trusted_verifiers) < 3 or quorum < minimum_bft_quorum or quorum > len(trusted_verifiers):
+        if quorum < minimum_bft_quorum or quorum > len(trusted_verifiers):
             raise AgentNetworkError("verifier quorum must be at least floor(2N/3)+1 for the pinned verifier set")
-        if isinstance(credential_ttl_seconds, bool) or not 60 <= credential_ttl_seconds <= 31_536_000:
+        if isinstance(credential_ttl_seconds, bool) or not isinstance(credential_ttl_seconds, int) or not 60 <= credential_ttl_seconds <= 31_536_000:
             raise AgentNetworkError("credential TTL must be between 60 seconds and one year")
         self.verifier_id = verifier_id
         self.coordinator_id = coordinator_id or sorted(trusted_verifiers)[0]
