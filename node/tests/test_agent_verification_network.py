@@ -77,7 +77,7 @@ def make_cluster(tmp_path, peer_count=3):
 def run_agent(node, identity, controller, trusted):
     client = AgentVerificationClient(identity, controller, trusted["validator-0"])
     transport = LocalAgentTransport(node, identity)
-    return client.run_network(transport, trusted, quorum=3)
+    return client.run_network(transport, trusted, quorum=3, coordinator_id="validator-0")
 
 
 def test_four_verifier_nodes_issue_three_of_four_quorum_credential(tmp_path):
@@ -175,3 +175,11 @@ def test_verifier_node_rejects_private_key_not_matching_pinned_identity(tmp_path
             "validator-0", impostor, str(tmp_path / "impostor.sqlite"),
             trusted, quorum=3,
         )
+
+
+def test_only_pinned_coordinator_can_issue_or_finalize(tmp_path):
+    nodes, _ = make_cluster(tmp_path)
+    with pytest.raises(AgentNetworkError, match="only the pinned coordinator"):
+        nodes[1].issue_challenge({}, {})
+    with pytest.raises(AgentNetworkError, match="only the pinned coordinator"):
+        nodes[1].submit_response({}, {}, {})
