@@ -1,6 +1,13 @@
 import json
+import ipaddress
+import threading
+from datetime import datetime, timedelta
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.x509.oid import NameOID
 import rfc8785
 
 from ocw_node.agent_verification_network import (
@@ -8,10 +15,13 @@ from ocw_node.agent_verification_network import (
     NETWORK_CREDENTIAL_DOMAIN,
     _b64e,
     HttpsJsonClient,
+    HttpsVerifierPeer,
+    AgentVerifierHttpServer,
     NetworkVerificationNode,
     HttpsAgentVerificationTransport,
     make_revocation_request,
     verify_network_credential,
+    connect_agent_to_network,
 )
 from ocw_node.ai_agent_client import AgentVerificationClient
 from ocw_node.crypto import generate_keypair
@@ -183,3 +193,77 @@ def test_only_pinned_coordinator_can_issue_or_finalize(tmp_path):
         nodes[1].issue_challenge({}, {})
     with pytest.raises(AgentNetworkError, match="only the pinned coordinator"):
         nodes[1].submit_response({}, {}, {})
+
+
+def test_real_tls_http_exchange_through_four_verifier_nodes(tmp_path):
+    cert_key = Ed25519PrivateKey.generate()
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.utcnow()
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(cert_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=2))
+        .add_extension(
+            x509.SubjectAlternativeName([
+                x509.DNSName("localhost"),
+                x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+            ]),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(cert_key, algorithm=None)
+    )
+    cert_path = tmp_path / "test-ca.pem"
+    key_path = tmp_path / "test-server-key.pem"
+    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(cert_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ))
+
+    keypairs = [generate_keypair()[0] for _ in range(4)]
+    trusted = {f"validator-{i}": key.public_key() for i, key in enumerate(keypairs)}
+    nodes = [
+        NetworkVerificationNode(
+            f"validator-{i}", keypairs[i], str(tmp_path / f"tls-validator-{i}.sqlite"),
+            trusted, quorum=3, coordinator_id="validator-0",
+        )
+        for i in range(4)
+    ]
+    servers = [AgentVerifierHttpServer(node, "127.0.0.1", 0) for node in nodes]
+    threads = []
+    try:
+        for server in servers:
+            thread = threading.Thread(
+                target=server.serve_forever, args=(str(cert_path), str(key_path)), daemon=True
+            )
+            thread.start()
+            threads.append(thread)
+        peer_client = HttpsJsonClient(str(cert_path))
+        nodes[0].peers = {
+            f"validator-{i}": HttpsVerifierPeer(
+                f"validator-{i}",
+                f"https://localhost:{servers[i].server.server_address[1]}",
+                peer_client,
+            )
+            for i in range(1, 4)
+        }
+        identity, controller = make_identity()
+        credential = connect_agent_to_network(
+            identity, controller, trusted, 3, "validator-0",
+            f"https://localhost:{servers[0].server.server_address[1]}",
+            ca_file=str(cert_path),
+        )
+        assert credential["status"] == "verified_agent"
+        assert len(credential["attestations"]) == 4
+        assert nodes[2].credential_status(identity["one_id"])["status"] == "active"
+    finally:
+        for server in servers:
+            server.close()
+        for thread in threads:
+            thread.join(timeout=2)
