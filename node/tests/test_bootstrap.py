@@ -177,6 +177,7 @@ def _make_bootstrap(node):
         expected_genesis_validator_set_hash=validator_set_hash(node.members),
         expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
         multi_source_verifier=FakeMultiSourceVerifier(),
+        require_tls=False,
     )
 
 
@@ -257,6 +258,7 @@ def test_unified_bootstrap_rejects_missing_multi_source_verifier(tmp_path):
         node, "peer", "127.0.0.1", 9000, 0, 7,
         expected_genesis_validator_set_hash=validator_set_hash(node.members),
         expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
+        require_tls=False,
     )
     with pytest.raises(BootstrapError, match="MultiSourceStateVerifier is mandatory"):
         asyncio.run(bootstrap.run())
@@ -279,6 +281,7 @@ def test_unified_bootstrap_multi_source_failure_keeps_node_quarantined(tmp_path,
         expected_genesis_validator_set_hash=validator_set_hash(node.members),
         expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
         multi_source_verifier=RejectingVerifier(),
+        require_tls=False,
     )
     with pytest.raises(BootstrapError, match="no matching independent"):
         asyncio.run(bootstrap.run())
