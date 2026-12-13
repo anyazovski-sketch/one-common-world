@@ -475,6 +475,13 @@ def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(
         assert result["quorum"] == 3
         assert len(result["matching_validators"]) == 4
 
+        async def divergent_history_request(peer_id, host, port, message_type, payload):
+            return {"tip": local_tip, "certificate": local_certificate,
+                    "epoch_history": {**epoch_history, "history_hash": "f" * 64}}
+        node.request = divergent_history_request
+        with pytest.raises(P2PError, match="behind or cannot prove agreement"):
+            await node.require_fresh_bft_state()
+
     asyncio.run(scenario())
 
 
@@ -514,3 +521,27 @@ def test_agent_session_action_gate_observes_bft_revocation_and_revision_change(t
         with pytest.raises(P2PError, match="revision has changed"):
             await node.authorize_agent_action("one:agent", expected_credential_revision=4)
     asyncio.run(scenario())
+
+
+def test_agent_admission_rejects_incomplete_cross_epoch_transition_chain(tmp_path):
+    from types import SimpleNamespace
+    from ocw_node.epoch_transition import ValidatorSet
+    from ocw_node.p2p import P2PNode, P2PError
+    from ocw_node.distributed_one_id import SQLiteRegistry
+    from ocw_node.crypto import generate_keypair
+
+    keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+    genesis = ValidatorSet(0, {name: key.public_key() for name, key in keys.items()}, 1)
+    active = ValidatorSet(1, {name: key.public_key() for name, key in keys.items()}, 1)
+    class IncompleteEpochStore:
+        genesis_set = genesis
+        latest_set = active
+        def validator_set_for_epoch(self, epoch):
+            return active
+        def export_anchored_chain(self):
+            return []
+    node_key, _ = generate_keypair()
+    node = P2PNode(node_key, {}, SQLiteRegistry(tmp_path / "epoch-chain-registry.sqlite"),
+                   tmp_path / "epoch-chain-p2p.sqlite", epoch_store=IncompleteEpochStore())
+    with pytest.raises(P2PError, match="missing transition"):
+        node._verified_epoch_history_commitment(active)
