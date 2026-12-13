@@ -37,7 +37,8 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 
 - 1 ONE for each confirmed vote in each separate referendum, at most once per ONE ID per referendum.
 - 100 ONE for an accepted initiative, paid to its originally registered author; co-authors are eligible only if registered at submission.
-- The creator reward and its exact trigger must be specified in a separate genesis/reward decision record before implementation.
+- **Creator reward: 1,000,000 ONE, payable exclusively to the original creator of ONE COMMON WORLD.** The beneficiary must be bound to the original creator's ONE ID in an auditable genesis decision record; the reward is not transferable to later developers or a development team.
+- The creator reward trigger, eligibility evidence, payment timing, and genesis reserve funding record remain unapproved. No claim, automatic payout, or production implementation may be activated until those conditions are separately adopted.
 
 ## Reward Engine reference implementation
 
