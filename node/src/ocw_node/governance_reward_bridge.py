@@ -28,7 +28,8 @@ class GovernanceRewardBridge:
     def __init__(self, database: str | Path, wallet_binding_provider,
                  wallet_binding_verifier, interval_seconds: float = 2.0,
                  decision_ledger=None, certificate_store=None,
-                 validator_set_resolver=None, creator_reward_verifier=None, trusted_genesis=None):
+                 validator_set_resolver=None, creator_reward_verifier=None, trusted_genesis=None,
+                 epoch_store=None):
         if not callable(wallet_binding_provider) or not callable(wallet_binding_verifier):
             raise ValueError("trusted wallet binding provider and verifier are required")
         if (isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float))
@@ -40,6 +41,7 @@ class GovernanceRewardBridge:
         self.interval_seconds = float(interval_seconds)
         self.decision_ledger = decision_ledger
         self.certificate_store = certificate_store
+        self.epoch_store = epoch_store
         self.validator_set_resolver = validator_set_resolver
         if creator_reward_verifier is not None and not callable(creator_reward_verifier):
             raise ValueError("creator_reward_verifier must be callable")
@@ -47,6 +49,12 @@ class GovernanceRewardBridge:
         if trusted_genesis is not None and not isinstance(trusted_genesis, Mapping):
             raise ValueError("trusted_genesis must be a locally pinned mapping")
         self.trusted_genesis = dict(trusted_genesis) if trusted_genesis is not None else None
+        if self.trusted_genesis is not None and self.creator_reward_verifier is None:
+            if self.certificate_store is None or self.epoch_store is None:
+                raise ValueError("trusted creator genesis requires certificate_store and epoch_store before Treasury recovery")
+            from .creator_reward_verifier import MainnetCreatorRewardVerifier
+            self.creator_reward_verifier = MainnetCreatorRewardVerifier(
+                self.certificate_store, self.epoch_store, self.trusted_genesis)
         self.governance_store = None
         self.treasury_ledger = None
         self.node = None
@@ -78,12 +86,14 @@ class GovernanceRewardBridge:
             raise ValueError("bridge is bound to another Constitutional Decision Ledger")
         if self.certificate_store is not None and self.certificate_store is not node.certificate_store:
             raise ValueError("bridge is bound to another BFT certificate archive")
-        if self.creator_reward_verifier is None and self.trusted_genesis is not None:
-            if getattr(node, "epoch_store", None) is None or node.certificate_store is None:
-                raise ValueError("creator reward verification requires anchored epoch history and certificate archive")
-            from .creator_reward_verifier import MainnetCreatorRewardVerifier
-            self.creator_reward_verifier = MainnetCreatorRewardVerifier(
-                node.certificate_store, node.epoch_store, self.trusted_genesis)
+        if self.creator_reward_verifier is not None:
+            if (getattr(self.creator_reward_verifier, "certificate_store", node.certificate_store)
+                    is not node.certificate_store
+                    or getattr(self.creator_reward_verifier, "epoch_store", node.epoch_store)
+                    is not node.epoch_store):
+                raise ValueError("creator verifier must use this node's certificate archive and anchored epoch store")
+        if self.trusted_genesis is not None and self.creator_reward_verifier is None:
+            raise ValueError("creator verifier must be initialized before Treasury journal recovery")
         self.node = node
         self.decision_ledger = decision_ledger
         self.certificate_store = node.certificate_store
