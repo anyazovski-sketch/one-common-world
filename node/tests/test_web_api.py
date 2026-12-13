@@ -263,3 +263,17 @@ def test_one_id_registration_rejects_unsigned_or_invalid_document():
         assert False, "tampered document must be rejected"
     except ValueError:
         pass
+
+
+
+def test_one_id_login_refuses_to_issue_challenge_without_fresh_bft_state():
+    document, _ = make_identity()
+    service = IdentityLoginService(
+        FakeIdentityRegistry(document),
+        freshness_provider=lambda: {"fresh": False},
+    )
+    try:
+        service.create_challenge(document["one_id"])
+        assert False, "stale registry must not authenticate a browser login"
+    except RuntimeError:
+        pass
