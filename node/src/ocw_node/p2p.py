@@ -40,7 +40,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import"}
 
 
 class P2PError(ValueError):
@@ -547,6 +547,8 @@ class P2PNode:
         self.state_attestation_service = None
         self._attestation_task = None
         self.state_db = str(state_db)
+        from .agent_reliable_delivery import AgentReliableMessageStore
+        self.agent_delivery = AgentReliableMessageStore(self.state_db + ".agent-delivery.sqlite3")
         self.configure_validator_attestation_service()
         self.server = None
         self._seen_lock = asyncio.Lock()
@@ -1124,6 +1126,23 @@ class P2PNode:
         return members
 
     async def _dispatch(self, message_type: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if message_type == "agent.delivery.export":
+            self._require_bootstrap_ready()
+            one_id, stream_id = payload.get("one_id"), payload.get("stream_id")
+            after, limit = payload.get("after_sequence", 0), payload.get("limit", 100)
+            if not isinstance(one_id, str) or not isinstance(stream_id, str):
+                raise P2PError("agent delivery export requires ONE ID and stream ID")
+            try:
+                return {"messages": self.agent_delivery.export_after(one_id, stream_id, after, limit)}
+            except Exception as exc:
+                raise P2PError("agent delivery export rejected: " + str(exc)) from exc
+        if message_type == "agent.delivery.import":
+            self._require_bootstrap_ready()
+            messages = payload.get("messages")
+            try:
+                return self.agent_delivery.import_batch(messages)
+            except Exception as exc:
+                raise P2PError("agent delivery import rejected: " + str(exc)) from exc
         if message_type == "ping":
             return {"node_id": self.node_id, "protocol_version": PROTOCOL_VERSION}
         if message_type == "consensus.tip.get":
@@ -2713,6 +2732,52 @@ class P2PNode:
                 if isinstance(exc, TreasuryRecoveryError):
                     raise P2PError("snapshot fast recovery rejected: " + str(exc)) from exc
                 raise P2PError("snapshot fast recovery or post-recovery audit failed: " + str(exc)) from exc
+
+
+    def enqueue_agent_message(self, one_id: str, stream_id: str, idempotency_key: str,
+                              payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist a message before attempting network delivery."""
+        try:
+            return self.agent_delivery.enqueue(one_id, stream_id, idempotency_key, payload)
+        except Exception as exc:
+            raise P2PError("agent message enqueue failed: " + str(exc)) from exc
+
+    async def replicate_agent_messages(self, peer_id: str, host: str, port: int,
+                                       one_id: str, stream_id: str,
+                                       after_sequence: int = 0, limit: int = 100) -> dict[str, Any]:
+        """Push ordered pending messages to a pinned peer; response is the delivery ACK."""
+        self._require_bootstrap_ready()
+        messages = self.agent_delivery.pending(one_id, stream_id, after_sequence, limit)
+        if not messages:
+            return {"sent": 0, "acknowledged": 0, "last_sequence": after_sequence}
+        try:
+            result = await self.request(peer_id, host, port, "agent.delivery.import",
+                                        {"messages": messages})
+            if result.get("accepted") != len(messages):
+                raise P2PError("peer did not acknowledge the complete message batch")
+            for message in messages:
+                self.agent_delivery.acknowledge(
+                    one_id, stream_id, message["sequence"], message["payload_hash"])
+            return {"sent": len(messages), "acknowledged": len(messages),
+                    "last_sequence": messages[-1]["sequence"]}
+        except Exception as exc:
+            raise P2PError("agent message replication failed; outbox retained: " + str(exc)) from exc
+
+    async def recover_agent_messages_from_peer(self, peer_id: str, host: str, port: int,
+                                               one_id: str, stream_id: str,
+                                               after_sequence: int = 0,
+                                               limit: int = 100) -> dict[str, Any]:
+        """Recover a peer's replicated stream after failover, preserving sequence and hashes."""
+        self._require_bootstrap_ready()
+        try:
+            result = await self.request(
+                peer_id, host, port, "agent.delivery.export",
+                {"one_id": one_id, "stream_id": stream_id,
+                 "after_sequence": after_sequence, "limit": limit})
+            imported = self.agent_delivery.import_batch(result.get("messages"))
+            return {"peer_id": peer_id, **imported}
+        except Exception as exc:
+            raise P2PError("agent message recovery failed: " + str(exc)) from exc
 
     async def synchronize_from_peer(self, peer_id: str, host: str, port: int,
                                      start_height: int | None = None, limit: int = 100) -> int:
