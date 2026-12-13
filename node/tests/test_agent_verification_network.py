@@ -264,6 +264,17 @@ def test_real_tls_http_exchange_through_four_verifier_nodes(tmp_path):
         assert credential["status"] == "verified_agent"
         assert len(credential["attestations"]) == 4
         assert nodes[2].credential_status(identity["one_id"])["status"] == "active"
+        agent_transport = HttpsAgentVerificationTransport(
+            f"https://localhost:{servers[0].server.server_address[1]}",
+            identity, ca_file=str(cert_path),
+        )
+        signed_revocation = make_revocation_request(
+            identity, controller, credential["challenge_id"]
+        )
+        revoked = agent_transport.revoke_credential(signed_revocation)
+        assert revoked["status"] == "revoked"
+        assert set(revoked["propagated_to"]) == {"validator-1", "validator-2", "validator-3"}
+        assert all(node.credential_status(identity["one_id"])["status"] == "revoked" for node in nodes)
     finally:
         for server in servers:
             server.close()
