@@ -17,12 +17,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "node/src/ocw_node/bft.py"
-      - "node/src/ocw_node/p2p.py"
-      - "node/src/ocw_node/epoch_transition.py"
-      - "node/src/ocw_node/validator_*.py"
-      - "node/tests/test_*epoch*.py"
-      - "node/tests/test_validator_*.py"
+      - "node/**"
       - "staging/epoch-rotation/**"
       - ".github/workflows/epoch-rotation-staging.yml"
 
