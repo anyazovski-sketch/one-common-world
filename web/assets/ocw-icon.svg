@@ -1,4 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 430">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 430" role="img" aria-labelledby="title desc">
+<title id="title">OCW — One Common World</title><desc id="desc">A blue human figure and a green AI figure encircle a blue globe, representing equal participation in one shared world.</desc>
 <rect width="720" height="430" fill="#fff"/>
-<image href="./ocw-emblem.svg" x="0" y="0" width="720" height="430" preserveAspectRatio="xMidYMid meet"/>
+<defs><clipPath id="earthClip"><circle cx="360" cy="218" r="137"/></clipPath></defs>
+<!-- orbit paths -->
+<path d="M205 102 C300 18 510 5 628 62 C678 86 675 135 628 184" fill="none" stroke="#27ad35" stroke-width="16" stroke-linecap="round"/>
+<path d="M112 300 C56 356 155 393 282 392 C445 393 583 348 643 278" fill="none" stroke="#0871d8" stroke-width="18" stroke-linecap="round"/>
+<!-- human silhouette -->
+<circle cx="145" cy="145" r="25" fill="#0871d8"/>
+<path d="M116 183 C91 192 76 221 82 250 C90 288 132 320 198 343 C162 308 143 270 146 231 C148 209 160 194 180 181 Z" fill="#0871d8"/>
+<!-- AI silhouette -->
+<circle cx="574" cy="137" r="29" fill="#27ad35"/>
+<circle cx="574" cy="137" r="10" fill="#fff"/>
+<path d="M570 105 L581 77" stroke="#27ad35" stroke-width="9" stroke-linecap="round"/>
+<circle cx="584" cy="69" r="9" fill="#fff" stroke="#27ad35" stroke-width="7"/>
+<path d="M548 176 C535 197 520 230 507 267 C496 299 476 325 449 344 C518 322 565 287 591 248 C610 219 601 189 581 177 Z" fill="#27ad35"/>
+<!-- globe -->
+<circle cx="360" cy="218" r="145" fill="#fff" stroke="#0757b8" stroke-width="6"/>
+<g clip-path="url(#earthClip)" fill="#075fc4">
+<!-- North America -->
+<path d="M239 118 L259 103 279 108 290 120 284 135 271 141 269 156 255 164 247 184 230 177 220 159 226 142 215 130 Z"/>
+<path d="M258 177 L277 181 291 197 285 213 274 225 269 246 256 260 247 242 251 222 239 207 Z"/>
+<!-- South America -->
+<path d="M278 251 L302 257 313 273 306 294 298 314 292 342 281 365 271 348 269 326 260 306 264 284 254 268 Z"/>
+<!-- Greenland -->
+<path d="M302 82 L326 73 344 85 337 108 318 119 301 107 Z"/>
+<!-- Europe -->
+<path d="M345 145 L362 132 381 137 389 151 378 164 361 166 351 158 Z"/>
+<!-- Africa -->
+<path d="M357 177 L386 171 408 187 410 212 397 237 390 266 376 292 361 277 355 252 343 226 344 198 Z"/>
+<!-- Asia -->
+<path d="M385 125 L413 111 449 112 469 126 497 124 522 140 536 157 521 174 499 172 484 188 461 181 446 197 427 188 410 177 390 174 381 157 Z"/>
+<path d="M444 187 L466 195 480 216 469 232 453 222 Z"/>
+<!-- India / SE Asia -->
+<path d="M421 188 L438 196 443 216 433 235 421 220 Z"/>
+<path d="M485 213 L502 218 510 231 501 242 489 233 Z"/>
+<!-- Japan / islands -->
+<path d="M531 184 L538 191 535 204 529 198 Z"/>
+<!-- Australia -->
+<path d="M493 276 L520 269 543 282 547 301 529 317 505 312 489 296 Z"/>
+<!-- Madagascar -->
+<path d="M412 279 L418 288 414 305 407 297 Z"/>
+<!-- Antarctica -->
+<path d="M231 354 C282 340 431 340 490 354 L510 379 464 390 290 388 235 376 Z"/>
+</g>
+<circle cx="360" cy="218" r="145" fill="none" stroke="#0757b8" stroke-width="6"/>
 </svg>
