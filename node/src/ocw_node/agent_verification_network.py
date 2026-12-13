@@ -377,7 +377,7 @@ class NetworkVerificationNode:
         try:
             coordinator_key.verify(
                 _b64d(signature, 64),
-                b"OCW-AI-AGENT-CHALLENGE-V1\\n" + rfc8785.dumps(body),
+                b"OCW-AI-AGENT-CHALLENGE-V1\n" + rfc8785.dumps(body),
             )
         except (InvalidSignature, ValueError, TypeError) as exc:
             raise AgentNetworkError("challenge is not signed by the pinned coordinator") from exc
