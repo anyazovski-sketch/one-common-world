@@ -296,6 +296,46 @@ def verify_device_credential(credential: Mapping[str, Any],
         return False
 
 
+def create_device_revocation(identity_document: Mapping[str, Any],
+                            controller_key: Ed25519PrivateKey,
+                            device_id: str) -> dict:
+    if not verify_one_id(identity_document):
+        raise RatchetError("valid ONE ID is required")
+    if not isinstance(device_id, str) or not device_id:
+        raise RatchetError("invalid device ID")
+    expected = _public_key_from_text(identity_document["controller"]["public_key"]).public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    actual = controller_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    if expected != actual:
+        raise RatchetError("controller key does not match ONE ID")
+    unsigned = {"protocol": "ocw-one-id-device-revocation", "version": 1,
+                "one_id": identity_document["one_id"], "device_id": device_id,
+                "revoked_at": int(time.time()), "revocation_id": _b64e(secrets.token_bytes(16))}
+    return {**unsigned, "controller_signature": _b64e(
+        controller_key.sign(DEVICE_DOMAIN + b"REVOKE" + rfc8785.dumps(unsigned)))}
+
+
+def verify_device_revocation(revocation: Mapping[str, Any],
+                             identity_document: Mapping[str, Any]) -> bool:
+    required = {"protocol", "version", "one_id", "device_id", "revoked_at",
+                "revocation_id", "controller_signature"}
+    if not isinstance(revocation, Mapping) or set(revocation) != required:
+        return False
+    if not verify_one_id(identity_document) or revocation.get("one_id") != identity_document.get("one_id"):
+        return False
+    if revocation.get("protocol") != "ocw-one-id-device-revocation" or revocation.get("version") != 1:
+        return False
+    try:
+        _public_key_from_text(identity_document["controller"]["public_key"]).verify(
+            _b64d(revocation["controller_signature"]),
+            DEVICE_DOMAIN + b"REVOKE" + rfc8785.dumps(
+                {k: v for k, v in revocation.items() if k != "controller_signature"}))
+        return True
+    except Exception:
+        return False
+
+
 class OneIDDeviceRegistry:
     """Local durable device registry; global revocation needs BFT replication."""
 
@@ -323,10 +363,13 @@ class OneIDDeviceRegistry:
             db.commit()
         return {"one_id": credential["one_id"], "device_id": credential["device_id"], "enrolled": True}
 
-    def revoke(self, one_id: str, device_id: str) -> bool:
+    def revoke(self, revocation: Mapping[str, Any],
+               identity_document: Mapping[str, Any]) -> bool:
+        if not verify_device_revocation(revocation, identity_document):
+            raise RatchetError("invalid controller-signed device revocation")
         with sqlite3.connect(self.path) as db:
             cur = db.execute("UPDATE devices SET revoked=1 WHERE one_id=? AND device_id=?",
-                             (one_id, device_id))
+                             (revocation["one_id"], revocation["device_id"]))
             db.commit()
             return cur.rowcount == 1
 
