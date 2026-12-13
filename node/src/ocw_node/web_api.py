@@ -284,11 +284,43 @@ class IdentityLoginService:
             session = self._sessions.get(digest)
         return session[0] if session else None
 
-    def revoke(self, token: str) -> bool:
+    def revoke(self, token: str, statement: Mapping[str, Any] | None = None,
+               signature: str | None = None) -> bool:
         import hashlib
+        import rfc8785
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         if not isinstance(token, str) or not token:
             return False
+        one_id = self.authenticate(token)
+        if one_id is None:
+            return False
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        if self.session_store is not None and getattr(self.session_store, "consensus_backed", False):
+            if (not isinstance(statement, Mapping)
+                    or set(statement) != {"one_id", "token_hash", "timestamp", "nonce"}
+                    or statement.get("one_id") != one_id
+                    or statement.get("token_hash") != digest
+                    or isinstance(statement.get("timestamp"), bool)
+                    or not isinstance(statement.get("timestamp"), int)
+                    or abs(int(self._time.time()) - statement["timestamp"]) > 60
+                    or not isinstance(statement.get("nonce"), str)
+                    or not 16 <= len(statement["nonce"]) <= 128):
+                raise PermissionError("invalid_session_revocation_proof")
+            document = self.registry.get_current(one_id)
+            from .one_id import _b64d, verify_one_id
+            if not isinstance(document, dict) or not verify_one_id(document, expected_one_id=one_id):
+                raise PermissionError("identity_not_available")
+            try:
+                public_key = Ed25519PublicKey.from_public_bytes(
+                    _b64d(document["controller"]["public_key"], 32))
+                public_key.verify(
+                    self._decode_signature(signature),
+                    self.REVOKE_DOMAIN + rfc8785.dumps(dict(statement)))
+            except (InvalidSignature, ValueError, TypeError, KeyError) as exc:
+                raise PermissionError("invalid_session_revocation_signature") from exc
+            return self.session_store.revoke_session(
+                digest, one_id=one_id, statement=statement, signature=signature)
         if self.session_store is not None:
             return self.session_store.revoke_session(digest)
         with self._lock:
@@ -440,7 +472,8 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     if identity_auth.authenticate(token) is None:
                         self._send(401, {"error": "authentication_required"})
                         return
-                    self._send(200, {"revoked": identity_auth.revoke(token)})
+                    self._send(200, {"revoked": identity_auth.revoke(
+                        token, payload.get("statement"), payload.get("signature"))})
                 elif path == "/v1/identity/request/verify":
                     if identity_auth is None:
                         self._send(503, {"error": "identity_auth_unavailable"})
