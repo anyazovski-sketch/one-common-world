@@ -66,7 +66,7 @@ class DoubleRatchetSession:
                  remote_device_id: str | None = None):
         if role not in {"initiator", "responder"}:
             raise RatchetError("role must be initiator or responder")
-        if not session_id or not local_one_id or not remote_one_id or local_one_id == remote_one_id:
+        if not session_id or not local_one_id or not remote_one_id:
             raise RatchetError("invalid ratchet session identity")
         if any(len(x) != 32 for x in (root_key, send_chain, recv_chain)):
             raise RatchetError("ratchet keys must be 32 bytes")
@@ -80,6 +80,9 @@ class DoubleRatchetSession:
             raise RatchetError("both local and remote device IDs must be supplied together")
         if local_device_id is not None and (not local_device_id or not remote_device_id):
             raise RatchetError("device IDs must be non-empty")
+        if local_one_id == remote_one_id and (
+                local_device_id is None or local_device_id == remote_device_id):
+            raise RatchetError("same-ONE-ID sessions require two distinct certified devices")
         self.local_device_id, self.remote_device_id = local_device_id, remote_device_id
         self.signing_key, self.peer_signing_key = signing_key, peer_signing_key
         self.max_skip = max_skip
