@@ -38,6 +38,11 @@ class BFTIdentitySessionRegistry:
             raise ValueError("identity_registry must expose get_current")
         Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(self.database) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS consensus_applied (
+                epoch INTEGER NOT NULL, height INTEGER NOT NULL,
+                value_hash TEXT NOT NULL, applied_at TEXT NOT NULL,
+                PRIMARY KEY(epoch, height)
+            )""")
             db.execute("""CREATE TABLE IF NOT EXISTS identity_sessions (
                 token_hash TEXT PRIMARY KEY, one_id TEXT NOT NULL,
                 expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
