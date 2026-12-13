@@ -1175,3 +1175,31 @@ The genesis manifest is a trust configuration that must be distributed and
 pinned independently by all validators. This code does not generate or attest
 the actual network Genesis, deploy Mainnet, or supply production validator
 keys.
+
+## Local human ONE ID provisioning
+
+Install the package in a trusted local environment, then create a vault outside
+the repository:
+
+```bash
+python -m pip install -e ".[test]"
+ocw-one-id create --directory "$HOME/ocw-founder-vault" --display-name "Founder"
+```
+
+The command creates a signed human ONE ID document, an encrypted controller
+private key, three separately encrypted guardian private keys (2-of-3 recovery
+by default), and a local vault manifest. Each key gets its own passphrase
+prompt; passphrases are never echoed or written to disk. Files are created
+without overwrite and private files/directories are restricted to owner access
+where supported.
+
+**Do not run this command inside the Git checkout or upload the vault to GitHub.**
+Keep an offline backup of the controller key and distribute guardian key files
+and their passphrases to independent trusted custodians. If all guardians and
+passphrases remain under one person's control on one device, the configured
+threshold does not provide independent recovery security.
+
+This provisions a cryptographic identity locally. It does not yet register the
+identity in a distributed network, bind it to a finalized network Genesis,
+establish real-world uniqueness, or create a production login session. Those
+steps require the production validator set and Genesis ceremony.
