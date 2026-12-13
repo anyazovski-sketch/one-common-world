@@ -334,7 +334,7 @@ async def propose_demo(manifest: str | Path, timeout: float = 15) -> dict[str, A
     command = {"operation": "identity.genesis", "document": identity}
     result = await _rpc(
         client_key, trusted, leader["node_id"], leader["bind_host"], leader["p2p_port"],
-        "consensus.propose", {"height": 2, "value": command}, timeout=timeout,
+        "consensus.propose", {"height": 1, "value": command}, timeout=timeout,
     )
     return {
         "submitted": True, "leader": leader["validator_id"],
@@ -404,7 +404,7 @@ async def propose_recovery_demo(
     command = {"operation": "identity.transition", "document": candidate, "request_id": request_id}
     result = await _rpc(
         requester_key, trusted, leader["node_id"], leader["bind_host"], leader["p2p_port"],
-        "consensus.propose", {"height": 1, "value": command}, timeout=timeout,
+        "consensus.propose", {"height": 2, "value": command}, timeout=timeout,
     )
     return {
         "submitted": True,
