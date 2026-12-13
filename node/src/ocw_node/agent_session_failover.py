@@ -39,11 +39,14 @@ class AgentSessionFailoverClient:
     """Reconnects the same ONE ID through trusted nodes, never restoring old sessions."""
 
     def __init__(self, identity_document: Mapping[str, Any], controller_key,
-                 endpoints: Sequence[AgentNodeEndpoint], connector=None, timeout: float = 10):
+                 endpoints: Sequence[AgentNodeEndpoint], connector=None, timeout: float = 10,
+                 endpoint_provider=None, trusted_node_keys: Mapping[str, Any] | None = None):
         if not isinstance(identity_document, Mapping) or not identity_document.get("one_id"):
             raise ValueError("signed ONE ID document is required")
-        if not endpoints:
-            raise ValueError("at least one trusted node endpoint is required")
+        if not endpoints and endpoint_provider is None:
+            raise ValueError("at least one trusted node endpoint or discovery provider is required")
+        if endpoint_provider is not None and (not callable(endpoint_provider) or not trusted_node_keys):
+            raise ValueError("discovery requires a callable provider and explicit node-key pinset")
         ids = [endpoint.node_id for endpoint in endpoints]
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate node IDs are not allowed")
@@ -53,6 +56,8 @@ class AgentSessionFailoverClient:
         self.one_id = identity_document["one_id"]
         self.controller_key = controller_key
         self.endpoints = tuple(endpoints)
+        self.endpoint_provider = endpoint_provider
+        self.trusted_node_keys = dict(trusted_node_keys or {})
         self.connector = connector or connect_ai_agent_session
         self.timeout = float(timeout)
         self.session: AgentPersistentSession | None = None
@@ -62,7 +67,25 @@ class AgentSessionFailoverClient:
     async def connect(self, exclude: set[str] | None = None) -> AgentPersistentSession:
         excluded = exclude or set()
         errors = {}
-        for endpoint in self.endpoints:
+        endpoints = list(self.endpoints)
+        if self.endpoint_provider is not None:
+            try:
+                discovered = await self.endpoint_provider()
+                if not isinstance(discovered, Sequence):
+                    raise AgentHandshakeError("discovery provider returned an invalid endpoint list")
+                for endpoint in discovered:
+                    pinned = self.trusted_node_keys.get(endpoint.node_id) if isinstance(endpoint, AgentNodeEndpoint) else None
+                    if (pinned is None or endpoint.public_key != pinned):
+                        errors[getattr(endpoint, "node_id", "unknown")] = "discovery endpoint is not pinned"
+                        continue
+                    endpoints.append(endpoint)
+            except Exception as exc:
+                errors["discovery"] = type(exc).__name__ + ": " + str(exc)[:160]
+        unique = {}
+        for endpoint in endpoints:
+            if endpoint.node_id not in unique:
+                unique[endpoint.node_id] = endpoint
+        for endpoint in unique.values():
             if endpoint.node_id in excluded:
                 continue
             try:
