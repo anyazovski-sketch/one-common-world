@@ -363,7 +363,7 @@ class GovernanceStore:
                 "SELECT census_certificate_json,checkpoint_certificate_json FROM governance_census_bindings WHERE proposal_id=?",
                 (proposal_id,)).fetchone()
         created = int(time.time()) if now is None else now
-        if binding is not None and self.rules_engine is not None:
+        if binding is not None and self.rules_engine is not None and persist:
             statement = json.loads(binding["census_certificate_json"])["statement"]
             duration = self.rules_engine.get_by_hash(statement["ruleset_hash"])["rules"]["governance"]["vote_duration_seconds"]
             started = row["voting_started_at"]
