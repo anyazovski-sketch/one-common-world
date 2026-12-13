@@ -1,0 +1,121 @@
+import asyncio
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from ocw_node.multi_process_runtime import init_cluster, _load_manifest, _read_private_key
+from ocw_node.p2p import node_id_for_key
+
+
+def _free_base_port():
+    for base in range(21000, 50000, 7):
+        sockets = []
+        try:
+            for port in range(base, base + 4):
+                sock = socket.socket()
+                sock.bind(("127.0.0.1", port))
+                sockets.append(sock)
+            return base
+        except OSError:
+            pass
+        finally:
+            for sock in sockets:
+                sock.close()
+    raise RuntimeError("no four-port range available")
+
+
+def test_init_creates_four_unique_private_keys_and_refuses_overwrite(tmp_path):
+    manifest = init_cluster(tmp_path / "cluster", _free_base_port())
+    document, summary, root = _load_manifest(manifest)
+    assert summary["validator_count"] == 4
+    ids = set()
+    for node in document["nodes"]:
+        key_path = root / node["private_key_file"]
+        assert key_path.stat().st_mode & 0o777 == 0o600
+        key = _read_private_key(key_path)
+        node_id = node_id_for_key(key.public_key())
+        assert node_id == node["node_id"]
+        ids.add(node_id)
+    assert len(ids) == 4
+    with pytest.raises(Exception, match="not empty"):
+        init_cluster(root, _free_base_port())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signal handling is used by the local node runner")
+def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registries(tmp_path):
+    root = tmp_path / "four-process-cluster"
+    manifest = init_cluster(root, _free_base_port())
+    document, _, _ = _load_manifest(manifest)
+    env = dict(os.environ)
+    source_root = str(Path(__file__).resolve().parents[1] / "src")
+    env["PYTHONPATH"] = source_root + os.pathsep + env.get("PYTHONPATH", "")
+    processes = []
+    try:
+        for node in document["nodes"]:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "ocw_node.multi_process_runtime",
+                 "run-validator", "--manifest", str(manifest),
+                 "--validator-id", node["validator_id"]],
+                cwd=str(Path(__file__).resolve().parents[2]),
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            processes.append(process)
+
+        deadline = time.monotonic() + 15
+        for node in document["nodes"]:
+            address = ("127.0.0.1", node["p2p_port"])
+            while time.monotonic() < deadline:
+                if any(p.poll() is not None for p in processes):
+                    errors = [p.stderr.read() for p in processes if p.poll() is not None]
+                    pytest.fail("validator process exited during startup: " + "\n".join(errors))
+                try:
+                    with socket.create_connection(address, timeout=0.2):
+                        break
+                except OSError:
+                    time.sleep(0.05)
+            else:
+                pytest.fail("validator did not open P2P listener: " + str(address))
+
+        from ocw_node.multi_process_runtime import propose_demo
+        result = asyncio.run(propose_demo(manifest, timeout=20))
+        one_id = result["one_id"]
+        committed = set()
+        commit_deadline = time.monotonic() + 20
+        while time.monotonic() < commit_deadline:
+            committed.clear()
+            for node in document["nodes"]:
+                db_path = root / document["data_root"] / node["state_dir"] / "registry.sqlite3"
+                if db_path.exists():
+                    with sqlite3.connect(db_path) as db:
+                        exists = db.execute(
+                            "SELECT 1 FROM identities WHERE one_id=?", (one_id,)
+                        ).fetchone()
+                    if exists:
+                        committed.add(node["validator_id"])
+            if len(committed) == 4:
+                break
+            if any(p.poll() is not None for p in processes):
+                errors = [p.stderr.read() for p in processes if p.poll() is not None]
+                pytest.fail("validator process exited during consensus: " + "\n".join(errors))
+            time.sleep(0.1)
+        assert len(committed) == 4, "BFT commit did not reach all four independent registry databases"
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+        for process in processes:
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
