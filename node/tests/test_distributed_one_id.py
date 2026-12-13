@@ -194,8 +194,9 @@ def test_consensus_prevote_validation_accepts_valid_rotation_and_rejects_stale_r
     command = {"operation": "identity.transition", "document": rotated}
     registry.validate_consensus_command(3, 1, command, value_digest(command))
     assert registry.get_current(doc["one_id"]) == doc
+    registry.commit_transition(rotated)
     with pytest.raises(DistributedOneIDError, match="stale or skips"):
-        registry.validate_consensus_command(3, 1, command, value_digest(command))
+        registry.validate_consensus_command(3, 2, command, value_digest(command))
 
 
 def test_consensus_prevote_validation_rejects_transition_without_registered_identity(tmp_path):
