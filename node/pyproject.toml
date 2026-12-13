@@ -17,6 +17,9 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=8.0"]
 
+[project.scripts]
+ocw-node = "ocw_node.runtime_config:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
