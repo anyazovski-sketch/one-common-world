@@ -719,6 +719,10 @@ class P2PNode:
     def _require_bootstrap_ready(self) -> None:
         if self.bootstrap_required and not self.bootstrap_ready:
             raise P2PError("node is quarantined: Unified Node Bootstrap has not completed")
+        try:
+            self.epoch_activation_journal.require_no_pending()
+        except Exception as exc:
+            raise P2PError("node is quarantined: validator epoch activation requires recovery: " + str(exc)) from exc
 
     def _require_ruleset_ready(self) -> None:
         if self.rules_engine is None:
