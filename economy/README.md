@@ -38,7 +38,7 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 
 - 1 ONE for each confirmed vote in each separate referendum, at most once per ONE ID per referendum.
 - 100 ONE for an accepted initiative, paid to its originally registered author; co-authors are eligible only if registered at submission.
-- **Creator reward: 1,000,000 ONE, payable exclusively to the original creator of ONE COMMON WORLD.** The beneficiary must be bound to the original creator's ONE ID in an auditable genesis decision record; the reward is not transferable to later developers or a development team.
+- **Creator reward: 100,000,000,000 ONE, payable exclusively to the original creator of ONE COMMON WORLD.** The beneficiary must be bound to the original creator's ONE ID in an auditable genesis decision record; the reward is not transferable to later developers or a development team.
 - **Trigger approved:** successful launch of the ONE COMMON WORLD Mainnet. The launch must be evidenced by a BFT-finalized `network.mainnet.activated` record bound to the network genesis and validator epoch. The one-time reward is payable after that finality, to the original creator's genesis-bound ONE ID, from explicitly funded existing Reward Reserve funds. See [ONE Creator Reward Decision](ONE-CREATOR-REWARD-DECISION.md).
 
 ## Reward Engine reference implementation
