@@ -66,3 +66,29 @@ def test_proposal_writer_refuses_overwrite(tmp_path):
     write_proposal(output, proposal)
     with pytest.raises(GenesisPreparationError, match="refusing to overwrite"):
         write_proposal(output, proposal)
+
+
+def test_prepared_proposal_is_exactly_signable_by_every_initial_validator(tmp_path):
+    identity = _identity(tmp_path)
+    entries = []
+    private_keys = {}
+    for index in range(4):
+        private, public = generate_keypair()
+        raw = public.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        validator_id = f"validator-{index + 1}"
+        private_keys[validator_id] = private
+        entries.append({
+            "validator_id": validator_id,
+            "public_key": base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii"),
+        })
+    validators_path = tmp_path / "signing-validators.json"
+    validators_path.write_text(json.dumps({"validators": entries}))
+    proposal = prepare_genesis_proposal(
+        identity, validators_path, "one-common-world-mainnet", "c" * 64, 1
+    )
+    approvals = [
+        sign_genesis_proposal(proposal, validator_id, private_key)
+        for validator_id, private_key in private_keys.items()
+    ]
+    certificate = finalize_genesis_ceremony(proposal, approvals)
+    assert verify_genesis_ceremony_certificate(certificate)["proposal_digest"] == proposal["proposal_digest"]
