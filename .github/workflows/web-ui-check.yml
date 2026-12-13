@@ -23,6 +23,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check JavaScript syntax
-        run: node --check web/app.js
+        run: node --check web/identity.js && node --check web/app.js
       - name: Check HTML structure and local assets
         run: python web/check_ui.py
