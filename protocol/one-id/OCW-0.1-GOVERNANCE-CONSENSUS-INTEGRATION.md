@@ -101,3 +101,14 @@ The scheduler:
 A quorum of active validators reporting the same (epoch, tip, state_root) permits a final state-root comparison after replay. If no such quorum is available, a single peer can still be used as a certificate source, but its claimed state root is not treated as authoritative and the report marks state_root_verified=false. A peer can never cause unverified commands to be applied.
 
 The worker does not add discovered peers to the trust pinset. Addresses in consensus_peers are not sufficient by themselves: the corresponding active validator public key must already be pinned. Historical epochs still require the verified epoch resolver. The legacy governance.sync bundle endpoint is retained only for compatibility/bootstrap and is no longer the implementation of synchronize_governance_from_peer.
+
+
+## Historical validator-epoch recovery
+
+When an EpochTransitionStore is supplied to GovernanceConsensusRecovery, peer synchronization first requests the peer's anchored transition chain through the consensus.epoch.get endpoint. Each transition is appended only after verification against the locally trusted genesis validator set and the previous transition. Its BFT anchor is checked with the source epoch's validator set; the constitutional governance authorization is checked when Governance is configured. Missing, skipped, conflicting, or unauthorized transitions fail closed.
+
+After the chain reaches the local active BFT epoch, the receiver downloads each completed historical epoch in contiguous pages through treasury.recovery.history.get. Every certificate is independently verified against the validator set resolved for that exact epoch and archived as historical evidence. Historical Governance application commands are replayed through the configured application handler; identity/registry commands use historical replay mode. Historical certificates are not installed as the active BFT engine's current-epoch state.
+
+The current epoch is then synchronized through the existing active-epoch certificate path. The peer remains only a transport/data source; its asserted epoch list, state root, or validator keys are never accepted without the locally verifiable transition and BFT proofs.
+
+Coverage added in this stage: sequential epoch transition import, historical certificate verification under the old set, and rejection of a tampered historical quorum proof. The reference tests do not establish physical multi-host reliability, automatic recovery of unavailable genesis trust anchors, or production liveness. Nodes must still be provisioned with the same trusted genesis validator set and compatible constitutional Governance verification configuration.
