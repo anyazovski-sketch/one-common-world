@@ -373,56 +373,45 @@ class P2PNode:
         self.certificate_store = certificate_store
         if self.consensus_engine is not None:
             def apply_synced_application_command(epoch, height, value, digest):
-                if value.get("operation") == "governance.proposal.submit":
+                operation = value.get("operation")
+                if operation == "network.genesis":
+                    if self.genesis_finalization_store is None:
+                        raise P2PError("Genesis finalization store is not configured")
+                    return self.genesis_finalization_store.apply_finalized(
+                        epoch, height, value, digest, self.consensus_engine.members)
+                if operation == "governance.proposal.submit":
                     scheduler = self.governance_lifecycle_scheduler
                     integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
                     if integration is None:
                         raise P2PError("BFT Governance Consensus Integration is not configured")
                     return integration.apply_proposal_command(epoch, height, value, digest)
-                if value.get("operation") == "governance.ballot.submit":
+                if operation == "governance.ballot.submit":
                     scheduler = self.governance_lifecycle_scheduler
                     integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
                     if integration is None:
                         raise P2PError("BFT Governance Consensus Integration is not configured")
                     return integration.apply_ballot_command(epoch, height, value, digest)
-                if value.get("operation") == "governance.lifecycle.transition":
+                if operation == "governance.lifecycle.transition":
                     if self.governance_lifecycle_scheduler is None:
                         raise P2PError("Governance Lifecycle Scheduler is not configured")
                     if getattr(self.governance_lifecycle_scheduler, "consensus", None) is not None:
                         return self.governance_lifecycle_scheduler.apply_consensus_command(
                             epoch, height, value, digest)
                     return self.governance_lifecycle_scheduler.apply_command(epoch, height, value, digest)
-                if value.get("operation") == "governance.decision":
+                if operation == "governance.decision":
                     if self.decision_ledger is None:
                         raise P2PError("governance decision ledger is not configured")
                     return self.decision_ledger.apply_consensus_command(epoch, height, value, digest)
-                if value.get("operation") == "network.genesis":
-                if self.genesis_finalization_store is None:
-                    raise P2PError("Genesis finalization store is not configured")
-                try:
-                    self.genesis_finalization_store.validate_command(
-                        value, self.consensus_engine.members.epoch, height,
-                        self.consensus_engine.members)
-                except Exception as exc:
-                    raise P2PError("Genesis proposal rejected: " + str(exc)) from exc
-            elif (self.genesis_finalization_store is not None
-                  and not self.genesis_finalization_store.is_finalized):
-                raise P2PError("network Genesis must be finalized before other BFT commands")
-            if value.get("operation") == "governance.ruleset.activate":
+                if operation == "governance.ruleset.activate":
                     if self.rules_engine is None:
                         raise P2PError("Constitutional Rules Engine is not configured")
                     if value_digest(value) != digest:
                         raise P2PError("ruleset activation command hash mismatch")
                     return self.rules_engine.apply_consensus_command(epoch, height, value)
-                if value.get("operation") == "treasury.ledger_event":
+                if operation == "treasury.ledger_event":
                     if self.treasury_ledger is None:
                         raise P2PError("Treasury Ledger is not configured")
                     return self.treasury_ledger.apply_consensus_command(epoch, height, value, digest)
-                if value.get("operation") == "network.genesis":
-                    if self.genesis_finalization_store is None:
-                        raise P2PError("Genesis finalization store is not configured")
-                    return self.genesis_finalization_store.apply_finalized(
-                        epoch, height, value, digest, self.consensus_engine.members)
                 return None
 
             if self.certificate_store is None:
