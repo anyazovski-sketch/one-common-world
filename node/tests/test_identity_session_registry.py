@@ -161,6 +161,46 @@ def test_session_commands_reject_bad_digest_and_unregistered_identity(tmp_path):
         replica.validate_consensus_command(1, 1, command, value_digest(command))
 
 
+def test_bft_registry_verifies_login_and_signed_request_signatures(tmp_path):
+    document, controller, _guardians = make_document()
+    registry = BFTIdentitySessionRegistry(
+        tmp_path / "proof-registry.sqlite3", Registry(document))
+    now = int(time.time())
+    challenge, login_signature = login_proof(document, controller, now)
+    login_command = {
+        "operation": "identity.session.create",
+        "command_id": "forged-login-proof-command-0001",
+        "one_id": document["one_id"],
+        "token_hash": "b" * 64,
+        "controller_public_key": document["controller"]["public_key"],
+        "challenge": challenge,
+        "controller_signature": login_signature,
+        "issued_at": now,
+        "expires_at": now + 900,
+    }
+    forged_login = {**login_command, "controller_signature": base64.urlsafe_b64encode(
+        b"\\x00" * 64).rstrip(b"=").decode("ascii")}
+    with pytest.raises(IdentitySessionRegistryError, match="signature is invalid"):
+        registry.validate_consensus_command(1, 1, forged_login, value_digest(forged_login))
+
+    request, request_signature = signed_request_proof(
+        document, controller, "forged-request-nonce-012345", now)
+    request_command = {
+        "operation": "identity.session.nonce.consume",
+        "command_id": "forged-request-proof-command-0001",
+        "one_id": document["one_id"],
+        "nonce": request["nonce"],
+        "request": request,
+        "signature": request_signature,
+        "issued_at": now,
+        "expires_at": now + 120,
+    }
+    forged_request = {**request_command, "signature": base64.urlsafe_b64encode(
+        b"\\x00" * 64).rstrip(b"=").decode("ascii")}
+    with pytest.raises(IdentitySessionRegistryError, match="signature is invalid"):
+        registry.validate_consensus_command(1, 2, forged_request, value_digest(forged_request))
+
+
 def test_session_store_fails_closed_without_bft_submitter(tmp_path):
     document = make_document()
     replica = BFTIdentitySessionRegistry(tmp_path / "node.sqlite3", Registry(document))
