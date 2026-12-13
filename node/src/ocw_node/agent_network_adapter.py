@@ -81,8 +81,10 @@ class AgentSessionNetworkAdapter:
         if stream not in self.streams:
             raise AgentNetworkAdapterError("outgoing stream is not enabled")
         result = await self._session().replicate_messages([message], min_replicas=2)
-        if result.get("accepted") != 1 or result.get("replica_acks", 0) < 2:
-            raise AgentNetworkAdapterError("two-node replication quorum did not durably accept the message")
+        if (result.get("accepted") != 1 or result.get("replica_acks", 0) < 2
+                or result.get("durable") is not True
+                or result.get("last_sequence") != message.get("sequence")):
+            raise AgentNetworkAdapterError("two-node replication quorum did not durably accept the exact message sequence")
         # The node's SQLite inbox has accepted the exact message. Echo the
         # sequence/hash receipt so the local outbox can safely acknowledge it.
         return {"ack": {"sequence": message["sequence"],
