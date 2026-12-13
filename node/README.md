@@ -1203,3 +1203,37 @@ This provisions a cryptographic identity locally. It does not yet register the
 identity in a distributed network, bind it to a finalized network Genesis,
 establish real-world uniqueness, or create a production login session. Those
 steps require the production validator set and Genesis ceremony.
+
+## Preparing a real Genesis proposal
+
+After creating and independently backing up the creator's human ONE ID, prepare
+an initial-validator public-key file (no private keys) and run:
+
+```bash
+ocw-genesis prepare \
+  --identity "$HOME/ocw-founder-vault/one-id.json" \
+  --validators ./initial-validators.json \
+  --network-id one-common-world-mainnet \
+  --ruleset-hash <reviewed-64-character-sha256> \
+  --fault-tolerance 1 \
+  --output "$HOME/ocw-genesis-proposal"
+```
+
+The validator file has this shape:
+
+```json
+{
+  "validators": [
+    {"validator_id": "validator-a", "public_key": "<base64url-ed25519-public-key>"},
+    {"validator_id": "validator-b", "public_key": "<base64url-ed25519-public-key>"},
+    {"validator_id": "validator-c", "public_key": "<base64url-ed25519-public-key>"},
+    {"validator_id": "validator-d", "public_key": "<base64url-ed25519-public-key>"}
+  ]
+}
+```
+
+For fault tolerance `f=1`, at least four distinct validator public keys are
+required. The tool verifies the creator document, key encodings, unique
+validator IDs/keys, and computes the canonical validator-set and Genesis hashes.
+It creates an unsigned proposal only. It does not generate validator keys,
+collect signatures, finalize BFT height zero, or deploy Mainnet.
