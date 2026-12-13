@@ -49,7 +49,8 @@ class GovernanceConsensusRecovery:
         with sqlite3.connect(self.store.database) as db:
             proposals = db.execute(
                 "SELECT proposal_id,proposal_json,state,created_at,voting_started_at,closed_at,decision_json "
-                "FROM governance_proposals ORDER BY proposal_id").fetchall()
+                "FROM governance_proposals p INNER JOIN governance_bft_anchors a "
+                "ON a.proposal_id=p.proposal_id ORDER BY p.proposal_id").fetchall()
             anchors = db.execute(
                 "SELECT proposal_id,created_epoch,created_height,created_tick,discussion_deadline_tick,"
                 "voting_epoch,voting_height,voting_tick,voting_deadline_tick,closed_epoch,closed_height,"
