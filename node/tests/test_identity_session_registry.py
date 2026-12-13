@@ -13,7 +13,8 @@ from ocw_node.bft import value_digest
 from ocw_node.identity_session_registry import (
     BFTIdentitySessionRegistry, IdentitySessionRegistryError,
 )
-from ocw_node.one_id import create_one_id
+from ocw_node.one_id import create_one_id, create_recovery_approvals, recover_one_id
+from ocw_node.distributed_one_id import SQLiteRegistry
 from ocw_node.web_api import IdentityLoginService
 
 
@@ -195,3 +196,55 @@ def test_browser_login_logout_and_signed_nonce_use_replicated_bft_store(tmp_path
     assert all(replica.get_session(
         hashlib.sha256(session["access_token"].encode()).hexdigest(), int(time.time())
     ) is None for replica in replicas)
+
+
+
+def test_controller_transition_revokes_sessions_and_rejects_stale_login_challenge(tmp_path):
+    controller = Ed25519PrivateKey.generate()
+    guardians = [Ed25519PrivateKey.generate() for _ in range(3)]
+    document = create_one_id(
+        "human", controller,
+        [(f"guardian-{i+1}", key.public_key()) for i, key in enumerate(guardians)],
+        recovery_threshold=2,
+    )
+    registry = SQLiteRegistry(tmp_path / "transition-registry.sqlite3")
+    registry.register_genesis(document)
+    session_store = BFTIdentitySessionRegistry(registry.database, registry)
+    now = int(time.time())
+    token_hash = hashlib.sha256(b"controller-bound-session").hexdigest()
+    create_command = {
+        "operation": "identity.session.create",
+        "command_id": "controller-bound-session-create-0001",
+        "one_id": document["one_id"],
+        "token_hash": token_hash,
+        "controller_public_key": document["controller"]["public_key"],
+        "issued_at": now,
+        "expires_at": now + 900,
+    }
+    session_store.apply_consensus_command(7, 0, create_command, value_digest(create_command))
+
+    auth = IdentityLoginService(registry, session_store=session_store)
+    challenge = auth.create_challenge(document["one_id"])
+    replacement_controller = Ed25519PrivateKey.generate()
+    request_id = "recovery-transition-request-012345"
+    issued_at = document["created_at"]
+    approvals = create_recovery_approvals(
+        document, replacement_controller.public_key(),
+        {"guardian-1": guardians[0], "guardian-3": guardians[2]},
+        request_id, issued_at,
+    )
+    recovered = recover_one_id(
+        document, replacement_controller, approvals, request_id, issued_at)
+    transition = {
+        "operation": "identity.transition",
+        "document": recovered,
+        "request_id": request_id,
+    }
+    registry.apply_consensus_command(7, 1, transition, value_digest(transition))
+
+    assert session_store.get_session(token_hash, now) is None
+    stale_signature = base64.urlsafe_b64encode(
+        controller.sign(IdentityLoginService.DOMAIN + rfc8785.dumps(challenge["challenge"]))
+    ).rstrip(b"=").decode("ascii")
+    with pytest.raises(PermissionError, match="identity_controller_changed"):
+        auth.verify_challenge(challenge["challenge_id"], stale_signature)
