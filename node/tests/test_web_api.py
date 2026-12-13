@@ -277,3 +277,63 @@ def test_one_id_login_refuses_to_issue_challenge_without_fresh_bft_state():
         assert False, "stale registry must not authenticate a browser login"
     except RuntimeError:
         pass
+
+
+
+def request_signature(private_key, one_id, method, path, body, timestamp, nonce):
+    body_hash = base64.urlsafe_b64encode(
+        hashlib.sha256(rfc8785.dumps(body)).digest()).rstrip(b"=").decode("ascii")
+    signed = {
+        "one_id": one_id, "method": method, "path": path,
+        "body_sha256": body_hash, "timestamp": timestamp, "nonce": nonce,
+    }
+    message = IdentityLoginService.REQUEST_DOMAIN + rfc8785.dumps(signed)
+    return base64.urlsafe_b64encode(private_key.sign(message)).rstrip(b"=").decode("ascii")
+
+
+def test_one_id_signed_request_is_verified_and_replay_is_rejected():
+    import time
+    document, controller = make_identity()
+    auth = IdentityLoginService(FakeIdentityRegistry(document))
+    server = create_server(port=0, identity_auth=auth)
+    thread = serve(server)
+    try:
+        def post(path, payload, headers=None):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", **(headers or {})},
+                method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=2) as response:
+                    return response.status, json.loads(response.read())
+            except urllib.error.HTTPError as error:
+                return error.code, json.loads(error.read())
+
+        _, challenge = post("/v1/identity/login/challenge", {"one_id": document["one_id"]})
+        _, session = post("/v1/identity/login/verify", {
+            "challenge_id": challenge["challenge_id"],
+            "signature": signature_text(controller, challenge["challenge"]),
+        })
+        body = {"operation": "profile.read"}
+        timestamp = int(time.time())
+        nonce = base64.urlsafe_b64encode(b"unique-request-nonce-123").rstrip(b"=").decode()
+        signature = request_signature(
+            controller, document["one_id"], "POST", "/v1/identity/request/verify",
+            body, timestamp, nonce)
+        headers = {
+            "Authorization": "Bearer " + session["access_token"],
+            "X-OCW-Request-Method": "POST",
+            "X-OCW-Request-Path": "/v1/identity/request/verify",
+            "X-OCW-Request-Timestamp": str(timestamp),
+            "X-OCW-Request-Nonce": nonce,
+            "X-OCW-Request-Signature": signature,
+        }
+        status, result = post("/v1/identity/request/verify", body, headers)
+        assert status == 200 and result["accepted"] is True
+        status, result = post("/v1/identity/request/verify", body, headers)
+        assert status == 401 and result["error"] == "identity_proof_rejected"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
