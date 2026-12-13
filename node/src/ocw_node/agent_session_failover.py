@@ -9,6 +9,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
+from .crypto import raw_public_key_bytes
 from .agent_p2p_handshake import (
     AgentHandshakeError,
     AgentPersistentSession,
@@ -75,10 +76,10 @@ class AgentSessionFailoverClient:
                     raise AgentHandshakeError("discovery provider returned an invalid endpoint list")
                 for endpoint in discovered:
                     pinned = self.trusted_node_keys.get(endpoint.node_id) if isinstance(endpoint, AgentNodeEndpoint) else None
-                    if (pinned is None or endpoint.public_key != pinned):
+                    if (pinned is None or raw_public_key_bytes(endpoint.public_key) != raw_public_key_bytes(pinned)):
                         errors[getattr(endpoint, "node_id", "unknown")] = "discovery endpoint is not pinned"
                         continue
-                    endpoints.append(endpoint)
+                    endpoints.insert(0, endpoint)
             except Exception as exc:
                 errors["discovery"] = type(exc).__name__ + ": " + str(exc)[:160]
         unique = {}
