@@ -31,7 +31,7 @@ class FakeSession:
         return {"accepted": len(messages), "replica_acks": min_replicas,
                 "replicas": ["node-b", "node-c"], "durable": True}
 
-    async def export_messages(self, stream_id, after_sequence=0, limit=100):
+    async def export_messages(self, stream_id, after_sequence=0, limit=100, **kwargs):
         return [item for item in self.exported
                 if item["stream_id"] == stream_id and item["sequence"] > after_sequence][:limit]
 
@@ -99,7 +99,7 @@ def test_adapter_discovery_is_observational_without_explicit_verifier(tmp_path):
 def test_device_history_requires_bft_identity_and_device_credential(tmp_path):
     store = AgentReliableMessageStore(tmp_path / "delivery.sqlite3")
     session = FakeSession()
-    client = type("C", (), {"session": session})()
+    client = FakeClient(session)
     with pytest.raises(AgentNetworkAdapterError, match="device-history"):
         AgentSessionNetworkAdapter(one_id="agent-1", streams=["device-history:phone"],
                                    store=store, session_client=client)
