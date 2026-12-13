@@ -180,20 +180,19 @@ class NetworkStore:
                 "SELECT status,credential_json,updated_at FROM agent_credentials WHERE one_id=?",
                 (one_id,),
             ).fetchone()
-        if row:
-            credential = json.loads(row[1])
-            with closing(self.connect()) as db:
-                revoked = db.execute(
-                    "SELECT revoked_at FROM agent_revocations WHERE one_id=? AND credential_id=?",
-                    (one_id, credential.get("challenge_id")),
-                ).fetchone()
-            if revoked:
-                return {"one_id": one_id, "status": "revoked", "updated_at": revoked[0]}
-        else:
-            revoked = None
+            latest_revocation = db.execute(
+                "SELECT credential_id,revoked_at FROM agent_revocations WHERE one_id=? "
+                "ORDER BY revoked_at DESC LIMIT 1", (one_id,),
+            ).fetchone()
         if row is None:
+            if latest_revocation:
+                return {"one_id": one_id, "status": "revoked", "updated_at": latest_revocation[1]}
             return {"one_id": one_id, "status": "unknown"}
-        return {"one_id": one_id, "status": row[0], "credential": json.loads(row[1]), "updated_at": row[2]}
+        credential = json.loads(row[1])
+        if latest_revocation:
+            if latest_revocation[0] == credential.get("challenge_id") or latest_revocation[1] >= row[2]:
+                return {"one_id": one_id, "status": "revoked", "updated_at": latest_revocation[1]}
+        return {"one_id": one_id, "status": row[0], "credential": credential, "updated_at": row[2]}
 
 
 class HttpsJsonClient:
