@@ -23,9 +23,7 @@ Then open `http://localhost:8000`.
 
 ## Important boundaries
 
-This is a front-end prototype. Demo posts remain in the current browser page and are not sent to a server. Participant cards and network indicators are sample content, not live registry or BFT data. The wallet does not hold funds or sign transactions. No private keys, passwords, or recovery phrases should be entered.
-
-The UI uses a small set of explicit API contracts for network status and ONE ID registration. Production login sessions, browser key custody, social posting, and wallet operations remain unavailable until their security and distributed-state contracts are complete.
+This remains a staged front-end. Demo posts remain in the current browser page and are not sent to a server. Participant cards and network indicators are sample content, not live registry or BFT data. The wallet does not hold funds or sign transactions. ONE ID browser custody, registration and login are implemented as client/API reference flows, but require a configured live HTTPS node before they can authenticate a real network participant.
 
 ## Подключение к API узла
 
@@ -43,8 +41,28 @@ window.OCW_CONFIG = {
 BFT-gated ONE ID registration. Социальные публикации и кошелёк пока не подключены.
 
 
-## ONE ID registration from the browser
+## ONE ID browser vault, registration and login
 
-Configure `apiBaseUrl` to an HTTPS endpoint for a running P2P node with its BFT registry and certificate archive. Use the local ONE ID provisioning tool to create an encrypted identity vault, then select only its public `one-id.json` document in the registration screen. The browser sends the public signed document to `POST /v1/identity/register`; the node verifies it, submits `identity.genesis` to the active BFT leader, and returns success only after the matching commit certificate is archived and the local registry reflects that exact document. Never upload the encrypted key vault, controller key, guardian keys, or passphrases.
+The browser supports Ed25519 ONE ID creation and local key custody on a secure origin (HTTPS, or localhost for development) in a browser with Web Crypto Ed25519 support.
 
-The login API uses a short-lived challenge signed by the registered controller key. The server-side challenge/verify endpoints exist, but browser-side access to the encrypted local key vault is not implemented yet; therefore the web login button remains informational and does not request secrets.
+### Key custody
+
+- A new controller key and three recovery guardian keys are generated locally using Web Crypto.
+- The controller PKCS#8 private key is encrypted before persistence with PBKDF2-HMAC-SHA-256 (310,000 iterations) and AES-256-GCM. The salt, IV and ciphertext are stored in IndexedDB; authenticated additional data binds the encrypted blob to the ONE ID and key role.
+- On unlock, the controller key is decrypted only in browser memory and imported as a non-extractable Ed25519 CryptoKey for signing. The password and private key are never sent to the node.
+- Each guardian private key is separately encrypted with a different passphrase and downloaded as its own recovery file. The owner must deliver each file and its passphrase to a different trusted custodian. Keeping all guardian files and passwords together defeats the intended 2-of-3 separation.
+- Only the signed public ONE ID document is sent to `POST /v1/identity/register`. The API returns success only after the BFT node confirms the exact identity document is finalized.
+
+The browser vault format is currently separate from the local CLI's encrypted PEM vault format; direct import/export interoperability is not yet implemented. Browser storage is not a hardware security module: malware, malicious extensions, compromised browser code, XSS, or a compromised device can still attack keys while they are unlocked. This implementation has not undergone an independent security audit.
+
+### Login and signed requests
+
+Login requests a one-time challenge from `POST /v1/identity/login/challenge`, signs the RFC 8785 canonical challenge bytes with the locally unlocked non-extractable key, and submits the signature to `POST /v1/identity/login/verify`. The returned bearer token stays in JavaScript memory only; it is not written to localStorage, sessionStorage, cookies, or IndexedDB. A reload or node restart requires a new login.
+
+Authenticated requests are signed over ONE ID, HTTP method, exact API path, SHA-256 digest of the canonical JSON body, timestamp and a random nonce. The node verifies the signature against the current BFT registry document, requires fresh BFT state, enforces a 60-second timestamp window and rejects replayed nonces. The browser runs a signed proof request after login. Future state-changing API handlers must call the same signed-request verifier before applying side effects; this stage does not yet add social-post or wallet endpoints.
+
+### Configure the node
+
+Set `apiBaseUrl` in `config.js` to the HTTPS origin of a running P2P node with a fresh BFT quorum, registry, certificate archive and allowed CORS origin. Leave it empty until such a node exists. GitHub Pages currently serves only the static UI; it is not a backend or a BFT validator.
+
+Never commit private key files, guardian files, passphrases, API bearer tokens or a populated local vault to Git.
