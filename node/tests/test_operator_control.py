@@ -13,7 +13,7 @@ from ocw_node.operator_control import (
 
 def config(tmp_path, peers=None):
     state = tmp_path / "state"
-    state.mkdir()
+    state.mkdir(exist_ok=True)
     key = tmp_path / "validator.key"
     key.write_text("test-only-placeholder")
     os.chmod(key, 0o600)
