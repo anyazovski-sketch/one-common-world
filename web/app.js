@@ -118,6 +118,7 @@
     createForm.hidden = !register;
     loginForm.hidden = register;
     sessionPanel.hidden = true;
+    pendingRegistrationButton.hidden = register;
     document.getElementById("identity-action-title")?.remove();
     identityNotice.textContent = register
       ? "Создайте локальный ключ, сохраните файлы восстановления у независимых хранителей и дождитесь подтверждения BFT-регистрации."
