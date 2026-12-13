@@ -366,17 +366,25 @@ class CommitCertificateStore:
             highest = max(highest, anchor["height"])
         return highest + 1
 
-    def latest_finalized_tip(self) -> dict[str, Any]:
-        """Return the newest locally archived BFT commit for the active epoch."""
+    def latest_finalized_certificate(self) -> dict[str, Any]:
+        """Return and cryptographically re-verify the newest archived BFT certificate."""
         epoch = self.engine.members.epoch
         with self._connect() as db:
             row = db.execute(
-                "SELECT height,value_hash FROM commit_certificates WHERE epoch=? ORDER BY height DESC LIMIT 1",
+                "SELECT certificate_json FROM commit_certificates WHERE epoch=? ORDER BY height DESC LIMIT 1",
                 (epoch,),
             ).fetchone()
         if row is None:
             raise CommitCertificateError("no locally archived BFT commit certificate")
-        return {"epoch": epoch, "height": row["height"], "value_hash": row["value_hash"]}
+        certificate = json.loads(row["certificate_json"])
+        self.verify(certificate)
+        return certificate
+
+    def latest_finalized_tip(self) -> dict[str, Any]:
+        """Return the newest locally archived BFT commit for the active epoch."""
+        certificate = self.latest_finalized_certificate()
+        return {"epoch": certificate["epoch"], "height": certificate["height"],
+                "value_hash": certificate["value_hash"]}
 
     def sync_from_peer(self, p2p_node, peer_id: str, host: str, port: int,
                        start_height: int | None = None, limit: int = 100) -> int:
