@@ -1289,9 +1289,20 @@ class P2PNode:
         from .one_id_recovery import OneIDHistoryRecovery, OneIDHistoryRecoveryError
         recovery = OneIDHistoryRecovery(
             self.certificate_store, self.epoch_store, self.registry, self.governance_store)
+        sources = []
+        for validator_id, address in self.consensus_peers.items():
+            public_key = self.consensus_engine.members.validators.get(validator_id)
+            if (public_key is None or not isinstance(address, (tuple, list)) or len(address) != 2):
+                continue
+            pinned_id = node_id_for_key(public_key)
+            if pinned_id == self.node_id or pinned_id not in self.trusted_peers:
+                continue
+            sources.append((pinned_id, address[0], address[1]))
+        if peer_id in self.trusted_peers and not any(item[0] == peer_id for item in sources):
+            sources.append((peer_id, host, port))
         try:
-            return await recovery.synchronize_from_peer(
-                self, peer_id, host, port, limit=limit)
+            return await recovery.synchronize_from_peers(
+                self, sources, quorum=self.consensus_engine.members.quorum_size, limit=limit)
         except OneIDHistoryRecoveryError as exc:
             raise P2PError(str(exc)) from exc
 
