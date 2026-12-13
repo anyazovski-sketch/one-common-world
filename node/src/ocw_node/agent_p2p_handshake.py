@@ -172,6 +172,54 @@ class AgentPersistentSession:
             raise AgentHandshakeError("persistent session heartbeat was rejected")
         return dict(payload)
 
+    async def request(self, action: str, payload: Mapping[str, Any] | None = None,
+                      timeout: float = 10) -> dict[str, Any]:
+        """Call an allowlisted agent-scoped API over the admitted persistent session."""
+        allowed = {"network.discovery.get", "agent.delivery.export", "agent.delivery.import"}
+        if self.closed or action not in allowed:
+            raise AgentHandshakeError("session is closed or action is not allowed")
+        frame = {"protocol": "ocw-agent-session", "session_id": self.session_id,
+                 "action": action, "payload": dict(payload or {})}
+        raw = rfc8785.dumps(frame)
+        self.writer.write(len(raw).to_bytes(4, "big") + raw)
+        await asyncio.wait_for(self.writer.drain(), timeout=timeout)
+        header = await asyncio.wait_for(self.reader.readexactly(4), timeout=timeout)
+        size = int.from_bytes(header, "big")
+        if size <= 0 or size > MAX_FRAME_BYTES:
+            raise AgentHandshakeError("invalid agent API response frame")
+        import json
+        envelope = json.loads(await asyncio.wait_for(self.reader.readexactly(size), timeout=timeout))
+        verify_envelope(envelope, {self.node_id: self.node_public_key})
+        result = envelope.get("payload", {})
+        if result.get("ok") is not True or result.get("session_id") != self.session_id:
+            raise AgentHandshakeError("agent API request was rejected")
+        value = result.get("result")
+        if not isinstance(value, Mapping):
+            raise AgentHandshakeError("agent API returned a malformed result")
+        return dict(value)
+
+    async def discover_nodes(self, timeout: float = 10) -> list[dict[str, Any]]:
+        result = await self.request("network.discovery.get", timeout=timeout)
+        nodes = result.get("nodes")
+        if not isinstance(nodes, list):
+            raise AgentHandshakeError("discovery response is malformed")
+        return nodes
+
+    async def export_messages(self, stream_id: str, after_sequence: int = 0,
+                              limit: int = 100, timeout: float = 10) -> list[dict[str, Any]]:
+        result = await self.request("agent.delivery.export", {
+            "one_id": self.admission.get("one_id"), "stream_id": stream_id,
+            "after_sequence": after_sequence, "limit": limit}, timeout)
+        messages = result.get("messages")
+        if not isinstance(messages, list):
+            raise AgentHandshakeError("message export response is malformed")
+        return messages
+
+    async def import_messages(self, messages: list[Mapping[str, Any]],
+                              timeout: float = 10) -> dict[str, Any]:
+        return await self.request("agent.delivery.import", {
+            "one_id": self.admission.get("one_id"), "messages": [dict(item) for item in messages]}, timeout)
+
     async def close(self, timeout: float = 5) -> None:
         if self.closed:
             return
