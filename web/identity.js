@@ -189,8 +189,11 @@
     const controllerPair = await crypto.subtle.generateKey({name: "Ed25519"}, true, ["sign", "verify"]);
     const controllerPkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", controllerPair.privateKey));
     const controllerEncrypted = await encryptPkcs8(controllerPkcs8, options.controllerPassword);
+    const controllerSigningKey = await crypto.subtle.importKey(
+      "pkcs8", controllerPkcs8, {name: "Ed25519"}, false, ["sign"]);
     controllerPkcs8.fill(0);
     const controllerPublic = await publicKeyText(controllerPair.publicKey);
+    const oneId = "one:" + base32(randomBytes(32));
 
     const guardianRecords = [];
     const guardianDownloads = [];
@@ -207,7 +210,7 @@
         payload: {
           format: "ocw-one-id-guardian-custody",
           version: 1,
-          one_id_pending: true,
+          one_id: oneId,
           guardian_id: guardianId,
           public_key: publicText,
           encrypted_private_key: encryptedKey,
@@ -220,7 +223,7 @@
     const document = {
       protocol: "ocw",
       protocol_version: "0.1.0",
-      one_id: "one:" + base32(randomBytes(32)),
+      one_id: oneId,
       revision: 1,
       participant_type: options.participantType,
       created_at: timestamp,
@@ -235,7 +238,7 @@
       display_name: options.displayName.trim()
     };
     const signature = new Uint8Array(await crypto.subtle.sign(
-      {name: "Ed25519"}, controllerPair.privateKey,
+      {name: "Ed25519"}, controllerSigningKey,
       encoder.encode(DOC_DOMAIN + canonical(document))));
     document.signature = {
       algorithm: "Ed25519",
@@ -253,6 +256,11 @@
 
     guardianDownloads.forEach(item => downloadJson(item.filename, item.payload));
     return {document, guardianFiles: guardianDownloads.length};
+  }
+
+  async function getLocalIdentity(oneId) {
+    const record = await dbGet(oneId);
+    return record ? record.document : null;
   }
 
   async function registerIdentity(apiBase, document) {
@@ -373,6 +381,7 @@
   window.OCWIdentity = Object.freeze({
     createIdentity,
     registerIdentity,
+    getLocalIdentity,
     login,
     logout,
     signedFetch,
