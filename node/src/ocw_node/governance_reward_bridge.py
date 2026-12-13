@@ -28,7 +28,7 @@ class GovernanceRewardBridge:
     def __init__(self, database: str | Path, wallet_binding_provider,
                  wallet_binding_verifier, interval_seconds: float = 2.0,
                  decision_ledger=None, certificate_store=None,
-                 validator_set_resolver=None):
+                 validator_set_resolver=None, creator_reward_verifier=None):
         if not callable(wallet_binding_provider) or not callable(wallet_binding_verifier):
             raise ValueError("trusted wallet binding provider and verifier are required")
         if (isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float))
@@ -41,6 +41,9 @@ class GovernanceRewardBridge:
         self.decision_ledger = decision_ledger
         self.certificate_store = certificate_store
         self.validator_set_resolver = validator_set_resolver
+        if creator_reward_verifier is not None and not callable(creator_reward_verifier):
+            raise ValueError("creator_reward_verifier must be callable")
+        self.creator_reward_verifier = creator_reward_verifier
         self.governance_store = None
         self.treasury_ledger = None
         self.node = None
@@ -131,9 +134,26 @@ class GovernanceRewardBridge:
         try:
             if not isinstance(payload, Mapping):
                 return False
+            reward_type = payload.get("reward_type")
+            if reward_type == "ORIGINAL_CREATOR_MAINNET":
+                if (self.creator_reward_verifier is None
+                        or payload.get("source_id") != "one-common-world:mainnet-creator-reward:v1"
+                        or payload.get("beneficiary_role") != "ORIGINAL_CREATOR"
+                        or payload.get("amount_atomic") != "100000000"
+                        or payload.get("registered_coauthor_one_ids") != []
+                        or self.creator_reward_verifier(dict(payload)) is not True):
+                    return False
+                binding = {
+                    "one_id": payload.get("beneficiary_one_id"),
+                    "wallet_id": payload.get("destination_wallet"),
+                    "identity_binding_digest": payload.get("identity_binding_digest"),
+                    "authorization_proof": payload.get("authorization_proof"),
+                }
+                if not all(isinstance(binding[key], str) and binding[key] for key in binding):
+                    return False
+                return self.wallet_binding_verifier(binding) is True
             if self.decision_ledger is None:
                 return False
-            reward_type = payload.get("reward_type")
             source_id = payload.get("source_id")
             beneficiary = payload.get("beneficiary_one_id")
             finalized = self.decision_ledger.get(source_id)
