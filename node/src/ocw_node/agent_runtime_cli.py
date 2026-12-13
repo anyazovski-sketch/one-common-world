@@ -16,7 +16,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from .agent_runtime import AgentRuntime
 from .one_id import (create_one_id, decrypt_private_key, encrypt_private_key,
                      verify_one_id, _public_key_from_text)
-from .one_id import (create_one_id, decrypt_private_key, encrypt_private_key,\n                     verify_one_id, _public_key_from_text)
 
 
 class AgentRuntimeConfigError(ValueError):
