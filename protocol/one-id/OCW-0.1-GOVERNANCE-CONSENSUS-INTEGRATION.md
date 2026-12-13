@@ -161,3 +161,6 @@ New tests cover external signer signature verification, rejection of malformed s
 - Back up and monitor the activation journal together with the BFT database; quarantine any node whose latest epoch marker is `PREPARED`.
 - Test signer outage, timeout, invalid signature, key revocation, key rotation, KMS failover, database restore, and crash points on physical staging infrastructure.
 - Do not activate a validator set until all validators have verified the same transition chain, BFT anchor, operator attestations, and key-public-key binding.
+
+
+The recovery API `P2PNode.recover_pending_validator_epoch_activation()` exposes operator-controlled reconciliation of a durable `PREPARED` marker. It resolves every intermediate validator set from the locally verified epoch chain, re-runs the configured key and operator-attestation checks, rebinds the BFT engine and dependent references, and clears the pending marker only after activation completes. Until this method succeeds, the BFT admission gate rejects proposal, receive, PREPARE, COMMIT, and view-change operations. This is fail-closed recovery, not an automatic distributed transaction; startup orchestration must call the recovery API and keep the node quarantined if it fails.
