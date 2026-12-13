@@ -273,6 +273,12 @@ class P2PNode:
             def validate_application_value(value):
                 if previous_value_validator is not None:
                     previous_value_validator(value)
+                if isinstance(value, Mapping) and value.get("operation") in {"identity.genesis", "identity.transition"}:
+                    try:
+                        self.registry.validate_consensus_command(
+                            self.consensus_engine.members.epoch, 0, value, value_digest(value))
+                    except Exception as exc:
+                        raise P2PError("ONE ID command rejected before BFT voting: " + str(exc)) from exc
                 if isinstance(value, Mapping) and value.get("operation") in {
                     "governance.proposal.submit", "governance.ballot.submit"
                 }:
