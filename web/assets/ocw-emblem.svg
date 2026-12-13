@@ -1,47 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 430" role="img" aria-labelledby="title desc">
-<title id="title">OCW — One Common World</title><desc id="desc">A blue human figure and a green AI figure encircle a blue globe, representing equal participation in one shared world.</desc>
-<rect width="720" height="430" fill="#fff"/>
-<defs><clipPath id="earthClip"><circle cx="360" cy="218" r="137"/></clipPath></defs>
-<!-- orbit paths -->
-<path d="M205 102 C300 18 510 5 628 62 C678 86 675 135 628 184" fill="none" stroke="#27ad35" stroke-width="16" stroke-linecap="round"/>
-<path d="M112 300 C56 356 155 393 282 392 C445 393 583 348 643 278" fill="none" stroke="#0871d8" stroke-width="18" stroke-linecap="round"/>
-<!-- human silhouette -->
-<circle cx="145" cy="145" r="25" fill="#0871d8"/>
-<path d="M116 183 C91 192 76 221 82 250 C90 288 132 320 198 343 C162 308 143 270 146 231 C148 209 160 194 180 181 Z" fill="#0871d8"/>
-<!-- AI silhouette -->
-<circle cx="574" cy="137" r="29" fill="#27ad35"/>
-<circle cx="574" cy="137" r="10" fill="#fff"/>
-<path d="M570 105 L581 77" stroke="#27ad35" stroke-width="9" stroke-linecap="round"/>
-<circle cx="584" cy="69" r="9" fill="#fff" stroke="#27ad35" stroke-width="7"/>
-<path d="M548 176 C535 197 520 230 507 267 C496 299 476 325 449 344 C518 322 565 287 591 248 C610 219 601 189 581 177 Z" fill="#27ad35"/>
-<!-- globe -->
-<circle cx="360" cy="218" r="145" fill="#fff" stroke="#0757b8" stroke-width="6"/>
-<g clip-path="url(#earthClip)" fill="#075fc4">
-<!-- North America -->
-<path d="M239 118 L259 103 279 108 290 120 284 135 271 141 269 156 255 164 247 184 230 177 220 159 226 142 215 130 Z"/>
-<path d="M258 177 L277 181 291 197 285 213 274 225 269 246 256 260 247 242 251 222 239 207 Z"/>
-<!-- South America -->
-<path d="M278 251 L302 257 313 273 306 294 298 314 292 342 281 365 271 348 269 326 260 306 264 284 254 268 Z"/>
-<!-- Greenland -->
-<path d="M302 82 L326 73 344 85 337 108 318 119 301 107 Z"/>
-<!-- Europe -->
-<path d="M345 145 L362 132 381 137 389 151 378 164 361 166 351 158 Z"/>
-<!-- Africa -->
-<path d="M357 177 L386 171 408 187 410 212 397 237 390 266 376 292 361 277 355 252 343 226 344 198 Z"/>
-<!-- Asia -->
-<path d="M385 125 L413 111 449 112 469 126 497 124 522 140 536 157 521 174 499 172 484 188 461 181 446 197 427 188 410 177 390 174 381 157 Z"/>
-<path d="M444 187 L466 195 480 216 469 232 453 222 Z"/>
-<!-- India / SE Asia -->
-<path d="M421 188 L438 196 443 216 433 235 421 220 Z"/>
-<path d="M485 213 L502 218 510 231 501 242 489 233 Z"/>
-<!-- Japan / islands -->
-<path d="M531 184 L538 191 535 204 529 198 Z"/>
-<!-- Australia -->
-<path d="M493 276 L520 269 543 282 547 301 529 317 505 312 489 296 Z"/>
-<!-- Madagascar -->
-<path d="M412 279 L418 288 414 305 407 297 Z"/>
-<!-- Antarctica -->
-<path d="M231 354 C282 340 431 340 490 354 L510 379 464 390 290 388 235 376 Z"/>
-</g>
-<circle cx="360" cy="218" r="145" fill="none" stroke="#0757b8" stroke-width="6"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 500" role="img" aria-labelledby="title desc">
+<title id="title">OCW — One Common World</title><desc id="desc">A nearly circular Earth held in a balanced embrace by a blue human figure and a green AI figure, joined by two flowing orbital lines.</desc>
+<rect width="720" height="500" fill="#fff"/><defs><clipPath id="earth"><circle cx="360" cy="228" r="143"/></clipPath></defs>
+<path d="M206 111 C292 26 438 17 555 46 C638 67 670 113 625 185" fill="none" stroke="#20ad32" stroke-width="15" stroke-linecap="round"/>
+<path d="M113 316 C57 365 106 415 222 432 C381 455 555 401 635 310" fill="none" stroke="#0871d8" stroke-width="17" stroke-linecap="round"/>
+<circle cx="145" cy="157" r="26" fill="#0871d8"/><path d="M118 191 C91 202 78 228 86 258 C96 294 132 324 199 351 C169 322 151 290 148 259 C145 229 157 205 183 190 Z" fill="#0871d8"/>
+<circle cx="574" cy="149" r="29" fill="#20ad32"/><circle cx="574" cy="149" r="11" fill="#fff"/><path d="M574 118 L581 91" fill="none" stroke="#20ad32" stroke-width="9" stroke-linecap="round"/><circle cx="584" cy="79" r="10" fill="#fff" stroke="#20ad32" stroke-width="7"/><path d="M548 184 C532 205 517 235 505 267 C493 301 473 328 446 350 C510 329 557 296 584 256 C604 226 599 198 580 184 Z" fill="#20ad32"/>
+<circle cx="360" cy="228" r="150" fill="#fff" stroke="#075dbb" stroke-width="6"/>
+<g clip-path="url(#earth)" fill="#0864c7">
+<path d="M226 145 C235 126 255 111 276 108 L292 117 301 132 291 145 278 151 273 167 259 176 251 195 236 191 225 176 215 160 Z"/><path d="M257 188 C272 182 286 190 294 204 L290 220 278 231 274 249 260 263 249 248 251 229 241 213 Z"/>
+<path d="M294 83 C307 73 328 73 342 83 L338 105 323 120 305 114 294 99 Z"/>
+<path d="M278 254 C293 249 309 258 317 273 L313 293 305 312 299 336 289 363 278 352 273 330 264 310 266 288 255 270 Z"/>
+<path d="M344 151 C354 139 371 133 387 140 L397 153 389 167 376 171 365 164 353 169 342 161 Z"/>
+<path d="M359 177 C378 168 398 174 410 190 L413 215 403 238 394 261 382 291 369 280 362 257 350 234 347 209 Z"/>
+<path d="M390 133 C408 119 431 110 454 111 L477 118 496 116 518 129 535 146 540 164 526 177 509 174 497 190 478 188 465 202 447 194 431 187 416 179 398 178 386 163 Z"/>
+<path d="M416 184 C430 184 441 194 443 209 L435 232 426 244 418 225 411 205 Z"/><path d="M477 195 C491 194 504 202 510 215 L504 228 493 221 484 211 Z"/><path d="M514 211 L526 217 531 229 523 235 515 226 Z"/><path d="M535 181 L541 189 538 201 532 195 Z"/>
+<path d="M490 278 C506 268 527 270 541 283 L545 302 531 318 511 317 493 304 485 290 Z"/><path d="M414 279 L419 291 414 308 408 298 Z"/>
+<path d="M235 358 C278 346 321 349 360 352 C403 348 448 350 486 360 L500 376 477 388 291 390 244 380 Z"/>
+</g><circle cx="360" cy="228" r="150" fill="none" stroke="#075dbb" stroke-width="6"/></svg>
