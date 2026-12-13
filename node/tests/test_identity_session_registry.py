@@ -58,6 +58,7 @@ def test_session_create_and_revoke_replicate_to_independent_node_databases(tmp_p
         "command_id": "create-session-command-000001",
         "one_id": document["one_id"],
         "token_hash": token_hash,
+        "controller_public_key": document["controller"]["public_key"],
         "issued_at": now,
         "expires_at": now + 900,
     }
@@ -107,6 +108,7 @@ def test_session_commands_reject_bad_digest_and_unregistered_identity(tmp_path):
         "command_id": "create-session-command-000002",
         "one_id": document["one_id"],
         "token_hash": "a" * 64,
+        "controller_public_key": document["controller"]["public_key"],
         "issued_at": now,
         "expires_at": now + 900,
     }
