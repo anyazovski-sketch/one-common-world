@@ -185,3 +185,14 @@ class EpochActivationJournal:
         if row is None:
             return None
         return {"epoch": epoch, "validator_set_hash": row[0], "phase": row[1]}
+
+    def require_no_pending(self) -> None:
+        import sqlite3
+        with sqlite3.connect(self.database) as db:
+            row = db.execute(
+                "SELECT epoch FROM validator_epoch_activation WHERE phase='PREPARED' ORDER BY epoch LIMIT 1"
+            ).fetchone()
+        if row is not None:
+            raise ValidatorSecurityError(
+                f"validator epoch {row[0]} activation is incomplete; node must remain quarantined"
+            )
