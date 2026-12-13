@@ -150,6 +150,15 @@
         controllerConfirmation,
         guardianPasswords
       });
+      const downloadContainer = document.getElementById("guardian-download-links");
+      downloadContainer.replaceChildren();
+      created.guardianFiles.forEach(file => {
+        const link = document.createElement("a");
+        link.href = file.url;
+        link.download = file.filename;
+        link.textContent = "Скачать " + file.filename;
+        downloadContainer.appendChild(link);
+      });
       pendingIdentityId = created.document.one_id;
       document.getElementById("identity-login-one-id").value = pendingIdentityId;
       createForm.reset();
