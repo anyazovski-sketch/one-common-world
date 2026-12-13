@@ -95,11 +95,6 @@ def prepare_genesis_proposal(
         proposal = build_genesis_proposal(genesis, validators)
     except (ValueError, KeyError, TypeError) as exc:
         raise GenesisPreparationError("Genesis proposal validation failed: " + str(exc)) from exc
-    proposal["preparation_status"] = "unsigned_proposal"
-    proposal["warning"] = (
-        "Not a Genesis Ceremony certificate and not BFT-finalized. Every initial validator "
-        "must independently review and sign the exact proposal."
-    )
     return proposal
 
 
