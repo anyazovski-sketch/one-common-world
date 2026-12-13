@@ -211,7 +211,7 @@ class BFTIdentitySessionRegistry:
             import rfc8785
             self._verify_controller_signature(
                 document, command["signature"],
-                b"OCW-ONE-ID-SESSION-REVOKE-V1\\n" + rfc8785.dumps(dict(statement)))
+                b"OCW-ONE-ID-SESSION-REVOKE-V1\n" + rfc8785.dumps(dict(statement)))
         else:
             required = common | {
                 "one_id", "nonce", "request", "signature", "issued_at", "expires_at",
