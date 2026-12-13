@@ -36,16 +36,23 @@ A testnet, local development cluster, staging deployment, or unfinalized activat
 
 ## 4. Implementation boundary
 
-This document records the adopted reward policy and trigger. It does not claim that Mainnet has launched, that the reserve has been funded, or that an automatic creator-reward claim is implemented.
+This document records the adopted reward policy and trigger. The reference code now includes the `ORIGINAL_CREATOR_MAINNET` claim path, a network-global deterministic claim scope, and an independent BFT proof verifier. It does not claim that Mainnet has launched, that the reserve has been funded, or that production launch configuration is complete.
 
-Before activation, implementation must add:
-- the `ORIGINAL_CREATOR_MAINNET` reward type in the shared BFT Treasury claim path, with a fixed amount of 100,000,000 atomic units and a network-global deterministic claim scope;
-- a deployment-supplied `creator_reward_verifier` that independently verifies the finalized Mainnet activation certificate, genesis-bound creator ONE ID, and activation/genesis relationship on every validator;
-- the existing trusted wallet-binding verifier to confirm the destination wallet;
-- an auditable reserve-funding and custody record;
-- conformance tests for duplicate activation, invalid certificates, wrong beneficiary, insufficient reserve, durable restart, snapshot restore, and historical replay.
+Implemented controls:
+- the creator claim is submitted as `economy.reward.claimed.v1` through the BFT Treasury path for 100,000,000 atomic units;
+- the deterministic claim scope is global to the creator entitlement, not beneficiary-specific;
+- `MainnetCreatorRewardVerifier` checks the pinned Genesis command and the Mainnet activation certificate against the local, anchored historical validator-set chain;
+- P2P validators check the Genesis and activation command schemas before voting;
+- the existing wallet-binding verifier confirms the destination wallet;
+- tests cover historical validator rotation, wrong beneficiaries, mismatched genesis, tampered certificates, duplicate activation, reserve sufficiency, replay, restart, and snapshot restoration.
 
-Until those controls exist and pass the project's conformance tests, no creator reward payment may be issued.
+Remaining launch prerequisites:
+- establish the real Genesis command and identical out-of-band pinned manifest on every validator;
+- deploy the independent validator set, archive and trusted wallet-binding provider;
+- fund and audit `REWARD_RESERVE_AVAILABLE` through an authorized supply-conserving allocation;
+- complete multi-host production qualification and key custody.
+
+Until these launch prerequisites are satisfied and Mainnet activation is BFT-finalized, no creator reward payment may be issued.
 
 ## 5. Supply and accounting
 
