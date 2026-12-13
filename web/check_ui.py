@@ -1,0 +1,69 @@
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parent
+HTML = ROOT / "index.html"
+CSS = ROOT / "styles.css"
+JS = ROOT / "app.js"
+
+
+class InterfaceParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = []
+        self.view_ids = set()
+        self.nav_targets = []
+        self.assets = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        element_id = values.get("id")
+        if element_id:
+            self.ids.append(element_id)
+            if element_id.startswith("view-"):
+                self.view_ids.add(element_id)
+        if "data-view" in values:
+            self.nav_targets.append("view-" + values["data-view"])
+        if tag == "link" and values.get("rel") == "stylesheet":
+            self.assets.append(values.get("href", ""))
+        if tag == "script" and values.get("src"):
+            self.assets.append(values["src"])
+
+
+def main():
+    for path in (HTML, CSS, JS):
+        if not path.is_file() or path.stat().st_size == 0:
+            raise SystemExit(f"Missing or empty UI asset: {path.name}")
+
+    parser = InterfaceParser()
+    parser.feed(HTML.read_text(encoding="utf-8"))
+
+    duplicates = sorted({item for item in parser.ids if parser.ids.count(item) > 1})
+    if duplicates:
+        raise SystemExit(f"Duplicate HTML IDs: {duplicates}")
+
+    missing_views = sorted(set(parser.nav_targets) - parser.view_ids)
+    if missing_views:
+        raise SystemExit(f"Navigation points to missing views: {missing_views}")
+
+    for asset in parser.assets:
+        if asset.startswith(("http://", "https://")):
+            continue
+        if not (ROOT / asset).is_file():
+            raise SystemExit(f"Missing local asset referenced by index.html: {asset}")
+
+    js = JS.read_text(encoding="utf-8")
+    required_hooks = ("post-form", "feed-post-form", "proposal-button", "participants-grid")
+    for hook in required_hooks:
+        if hook not in js or hook not in HTML.read_text(encoding="utf-8"):
+            raise SystemExit(f"Expected UI interaction hook is missing: {hook}")
+
+    if re.search(r'on(?:click|load|error)\s*=', HTML.read_text(encoding="utf-8"), re.I):
+        raise SystemExit("Inline event handlers are not allowed; use app.js")
+
+    print("ONE COMMON WORLD web UI integrity checks passed.")
+
+
+if __name__ == "__main__":
+    main()
