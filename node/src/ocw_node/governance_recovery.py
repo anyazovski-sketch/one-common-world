@@ -239,7 +239,7 @@ class GovernancePeerRecoveryScheduler:
 
         # Highest reported certified tip is only a retrieval target. The imported
         # certificate chain, not the peer's claim, is the authority.
-        candidates = sorted(valid, key=lambda item: (-item[1]["tip_height"], item[0][1]))
+        candidates = sorted(valid, key=lambda item: (-item[1]["tip_height"], item[0][0]))
         failures = []
         for peer, state in candidates:
             validator_id, peer_id, host, port = peer
