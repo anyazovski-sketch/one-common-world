@@ -215,6 +215,7 @@ def test_peer_sync_replays_bft_one_id_session_commands(tmp_path):
             "command_id": "sync-session-create-command-000001",
             "one_id": document["one_id"],
             "token_hash": token_hash,
+            "controller_public_key": document["controller"]["public_key"],
             "issued_at": now,
             "expires_at": now + 900,
         }
