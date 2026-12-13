@@ -10,3 +10,8 @@ Genesis-anchored bootstrap manifest preparation and verification, plus signed no
 ## Public Join Gateway
 
 The TLS-only node onboarding gateway, durable request/replay store, validator approval quorum, and BFT-finalized observer admission registry are documented in [OCW-0.1 Public Join Gateway](protocol/OCW-0.1-PUBLIC-JOIN-GATEWAY.md). It never promotes a joining node to validator automatically.
+
+
+## Official visual identity
+
+The approved OCW emblem, application icon, usage rules and asset locations are documented in [OCW Brand Identity](docs/OCW-BRAND-IDENTITY.md).
