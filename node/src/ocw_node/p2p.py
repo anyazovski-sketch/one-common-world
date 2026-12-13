@@ -1477,16 +1477,47 @@ class P2PNode:
         return imported
 
     async def synchronize_governance_from_peer(self, peer_id: str, host: str, port: int,
-                                               limit: int = 100) -> dict[str, Any]:
-        """Synchronize Governance exclusively by replaying certified BFT history."""
+                                               limit: int = 100):
+        """Use certified BFT recovery; retain bundle bootstrap only for legacy non-BFT nodes."""
         self._require_bootstrap_ready()
-        if self.governance_recovery is None:
+        if self.governance_recovery is not None:
+            try:
+                return await self.governance_recovery.synchronize_from_peer(
+                    self, peer_id, host, port, limit=limit)
+            except GovernanceRecoveryError as exc:
+                raise P2PError("certified Governance synchronization failed: " + str(exc)) from exc
+        if self.consensus_engine is not None or self.governance_store is None:
             raise P2PError("BFT Governance recovery is not configured")
-        try:
-            return await self.governance_recovery.synchronize_from_peer(
-                self, peer_id, host, port, limit=limit)
-        except GovernanceRecoveryError as exc:
-            raise P2PError("certified Governance synchronization failed: " + str(exc)) from exc
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise P2PError("governance page size must be between 1 and 100")
+        imported, offset, total, state_hash = 0, 0, None, None
+        while total is None or offset < total:
+            response = await self.request(peer_id, host, port, "governance.sync",
+                                          {"limit": limit, "offset": offset})
+            bundles, page_total = response.get("proposals"), response.get("total_count")
+            if (not isinstance(bundles, list) or len(bundles) > limit
+                    or isinstance(page_total, bool) or not isinstance(page_total, int)
+                    or page_total < 0 or response.get("offset") != offset):
+                raise P2PError("peer returned an invalid Governance page")
+            page_hash = response.get("state_hash")
+            if not isinstance(page_hash, str) or len(page_hash) != 64:
+                raise P2PError("Governance page has no valid state commitment")
+            if total is None:
+                total, state_hash = page_total, page_hash
+            elif page_total != total or page_hash != state_hash:
+                raise P2PError("Governance state changed during bootstrap pagination")
+            if len(bundles) != min(limit, max(0, total - offset)):
+                raise P2PError("Governance page has a gap or is incomplete")
+            for bundle in bundles:
+                try:
+                    if self.governance_store.import_proposal_bundle(bundle):
+                        imported += 1
+                except GovernanceError as exc:
+                    raise P2PError("peer supplied invalid governance data: " + str(exc)) from exc
+            offset += len(bundles)
+            if not bundles:
+                break
+        return imported
 
     async def broadcast_governance_proposal(self, proposal_id: str,
                                             peer_addresses: Mapping[str, tuple[str, int]]) -> int:
