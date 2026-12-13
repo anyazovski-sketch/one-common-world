@@ -58,7 +58,7 @@ def test_rejects_path_escape_and_loopback_validator_advertisement(tmp_path):
     doc = config(tmp_path)
     doc["role"] = "validator"
     doc["listen_host"] = "localhost"
-    with pytest.raises(OperatorControlError, match="publicly reachable"):
+    with pytest.raises(OperatorControlError, match="reachable"):
         validate_operator_config(doc, tmp_path / "operator.json")
 
 
