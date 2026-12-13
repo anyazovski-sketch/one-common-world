@@ -159,3 +159,19 @@ def test_creator_verifier_rejects_duplicate_mainnet_activation_events(tmp_path):
     archive.store_historical(duplicate, members)
     with pytest.raises(CreatorRewardVerificationError, match="exactly one"):
         verifier.activation_certificate_digest()
+
+
+def test_creator_verifier_validates_genesis_and_pre_activation_bft_gate(tmp_path):
+    verifier, _, archive, activation, _, _ = _scenario(tmp_path)
+    genesis_command = {
+        "operation": "network.genesis",
+        "network_id": verifier.trusted_genesis["network_id"],
+        "genesis_hash": verifier.trusted_genesis["genesis_hash"],
+        "original_creator_one_id": verifier.trusted_genesis["original_creator_one_id"],
+    }
+    assert verifier.validate_genesis_command(genesis_command, 0, 0) is True
+    assert verifier.validate_genesis_command(genesis_command, 0, 1) is False
+    with sqlite3.connect(archive.database) as db:
+        db.execute("DELETE FROM commit_certificates WHERE epoch=? AND height=?",
+                   (activation["epoch"], activation["height"]))
+    assert verifier.validate_activation_command(activation["value"]) is True
