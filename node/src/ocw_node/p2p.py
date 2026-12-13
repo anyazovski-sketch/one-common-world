@@ -40,7 +40,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.device.status"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.device.status", "network.discovery.get"}
 
 
 class P2PError(ValueError):
@@ -164,10 +164,16 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None, genesis_finalization_store=None, agent_admission_registry=None, agent_device_registry=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None, genesis_finalization_store=None, agent_admission_registry=None, agent_device_registry=None, discovery_records=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
+        self.discovery_records = list(discovery_records or [])
+        if len(self.discovery_records) > 256 or any(
+                not isinstance(item, Mapping)
+                or set(item) != {"advertisement", "bft_tip"}
+                for item in self.discovery_records):
+            raise P2PError("discovery_records must contain at most 256 advertisement/tip pairs")
         self.registry = registry
         self.agent_admission_registry = agent_admission_registry
         from .agent_device_registry import BFTDeviceRegistry
@@ -1206,6 +1212,9 @@ class P2PNode:
                 raise P2PError("agent delivery import rejected: " + str(exc)) from exc
         if message_type == "ping":
             return {"node_id": self.node_id, "protocol_version": PROTOCOL_VERSION}
+        if message_type == "network.discovery.get":
+            self._require_bootstrap_ready()
+            return {"nodes": list(self.discovery_records)}
         if message_type == "consensus.tip.get":
             self._require_bootstrap_ready()
             if self.certificate_store is None:
