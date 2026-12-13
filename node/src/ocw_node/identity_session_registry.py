@@ -49,8 +49,12 @@ class BFTIdentitySessionRegistry:
             )""")
             db.execute("""CREATE TABLE IF NOT EXISTS identity_session_commands (
                 command_id TEXT PRIMARY KEY, command_hash TEXT NOT NULL,
-                epoch INTEGER NOT NULL, height INTEGER NOT NULL
+                epoch INTEGER NOT NULL, height INTEGER NOT NULL,
+                result TEXT NOT NULL DEFAULT 'applied'
             )""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(identity_session_commands)")}
+            if "result" not in columns:
+                db.execute("ALTER TABLE identity_session_commands ADD COLUMN result TEXT NOT NULL DEFAULT 'applied'")
             db.execute("CREATE INDEX IF NOT EXISTS identity_sessions_expiry ON identity_sessions(expires_at)")
             db.execute("CREATE INDEX IF NOT EXISTS identity_session_nonces_expiry ON identity_session_nonces(expires_at)")
 
@@ -125,11 +129,7 @@ class BFTIdentitySessionRegistry:
             if not isinstance(document, dict) or not verify_one_id(
                     document, expected_one_id=command["one_id"]):
                 raise IdentitySessionRegistryError("request identity is not in the BFT ONE ID registry")
-            with self._connect() as db:
-                if db.execute(
-                        "SELECT 1 FROM identity_session_nonces WHERE one_id=? AND nonce=?",
-                        (command["one_id"], nonce)).fetchone():
-                    raise IdentitySessionRegistryError("signed request nonce already consumed")
+
         return True
 
     def apply_consensus_command(self, epoch: int, height: int,
@@ -165,17 +165,24 @@ class BFTIdentitySessionRegistry:
                         db.rollback()
                         raise IdentitySessionRegistryError("session disappeared during revocation")
             else:
-                try:
+                duplicate = db.execute(
+                    "SELECT 1 FROM identity_session_nonces WHERE one_id=? AND nonce=?",
+                    (command["one_id"], command["nonce"])).fetchone()
+                if duplicate:
                     db.execute(
-                        "INSERT INTO identity_session_nonces(one_id,nonce,expires_at,created_epoch,created_height) "
+                        "INSERT INTO identity_session_commands(command_id,command_hash,epoch,height,result) "
                         "VALUES(?,?,?,?,?)",
-                        (command["one_id"], command["nonce"], command["expires_at"], epoch, height))
-                except sqlite3.IntegrityError as exc:
-                    db.rollback()
-                    raise IdentitySessionRegistryError("signed request nonce already consumed") from exc
+                        (command_id, digest, epoch, height, "rejected_replay"))
+                    db.commit()
+                    return False
+                db.execute(
+                    "INSERT INTO identity_session_nonces(one_id,nonce,expires_at,created_epoch,created_height) "
+                    "VALUES(?,?,?,?,?)",
+                    (command["one_id"], command["nonce"], command["expires_at"], epoch, height))
             db.execute(
-                "INSERT INTO identity_session_commands(command_id,command_hash,epoch,height) VALUES(?,?,?,?)",
-                (command_id, digest, epoch, height))
+                "INSERT INTO identity_session_commands(command_id,command_hash,epoch,height,result) "
+                "VALUES(?,?,?,?,?)",
+                (command_id, digest, epoch, height, "applied"))
             db.commit()
             return True
 
@@ -183,6 +190,12 @@ class BFTIdentitySessionRegistry:
         with self._connect() as db:
             return db.execute("SELECT 1 FROM identity_session_commands WHERE command_id=?",
                               (command_id,)).fetchone() is not None
+
+    def command_result(self, command_id: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute("SELECT result FROM identity_session_commands WHERE command_id=?",
+                             (command_id,)).fetchone()
+        return row["result"] if row else None
 
     def get_session(self, token_hash: str, now: int) -> str | None:
         if not self._valid_hash(token_hash):
@@ -230,13 +243,8 @@ class BFTIdentitySessionRegistry:
             "issued_at": now,
             "expires_at": expires_at,
         }
-        try:
-            self._submit(command)
-            return True
-        except IdentitySessionRegistryError as exc:
-            if "already consumed" in str(exc):
-                return False
-            raise
+        self._submit(command)
+        return self.command_result(command["command_id"]) == "applied"
 
     def _submit(self, command: dict[str, Any]) -> None:
         if not callable(self.submitter):
