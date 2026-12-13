@@ -1,0 +1,44 @@
+{
+  "protocol": "ocw-portable-cluster",
+  "protocol_version": "0.1.0",
+  "network_id": "ocw-local-qualification",
+  "data_root": "data",
+  "nodes": [
+    {
+      "node_id": "REPLACE_WITH_DERIVED_NODE_ID_0",
+      "validator_id": "validator-0",
+      "public_key": "REPLACE_WITH_BASE64URL_ED25519_PUBLIC_KEY",
+      "private_key_file": "keys/validator-0.key",
+      "p2p_port": 8765,
+      "state_dir": "validator-0",
+      "bind_host": "127.0.0.1"
+    },
+    {
+      "node_id": "REPLACE_WITH_DERIVED_NODE_ID_1",
+      "validator_id": "validator-1",
+      "public_key": "REPLACE_WITH_BASE64URL_ED25519_PUBLIC_KEY",
+      "private_key_file": "keys/validator-1.key",
+      "p2p_port": 8766,
+      "state_dir": "validator-1",
+      "bind_host": "127.0.0.1"
+    },
+    {
+      "node_id": "REPLACE_WITH_DERIVED_NODE_ID_2",
+      "validator_id": "validator-2",
+      "public_key": "REPLACE_WITH_BASE64URL_ED25519_PUBLIC_KEY",
+      "private_key_file": "keys/validator-2.key",
+      "p2p_port": 8767,
+      "state_dir": "validator-2",
+      "bind_host": "127.0.0.1"
+    },
+    {
+      "node_id": "REPLACE_WITH_DERIVED_NODE_ID_3",
+      "validator_id": "validator-3",
+      "public_key": "REPLACE_WITH_BASE64URL_ED25519_PUBLIC_KEY",
+      "private_key_file": "keys/validator-3.key",
+      "p2p_port": 8768,
+      "state_dir": "validator-3",
+      "bind_host": "127.0.0.1"
+    }
+  ]
+}
