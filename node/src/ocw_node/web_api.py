@@ -310,7 +310,7 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Accept, Content-Type, Authorization")
+            self.send_header("Access-Control-Allow-Headers", "Accept, Content-Type, Authorization, X-OCW-Request-Method, X-OCW-Request-Path, X-OCW-Request-Timestamp, X-OCW-Request-Nonce, X-OCW-Request-Signature")
             self.send_header("Vary", "Origin")
             self.end_headers()
 
