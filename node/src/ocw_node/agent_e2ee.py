@@ -239,3 +239,57 @@ def decrypt_private_key_backup(backup: Mapping[str, Any], passphrase: str) -> X2
         raise
     except Exception as exc:
         raise AgentMessagingError("invalid key backup") from exc
+
+
+class AgentMessagingKeyDirectory:
+    """Durable public-key bundle directory with monotonic revisions per ONE ID."""
+
+    def __init__(self, path):
+        import json
+        import sqlite3
+        from pathlib import Path
+        self.path = str(path)
+        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("""CREATE TABLE IF NOT EXISTS messaging_key_bundles(
+                one_id TEXT PRIMARY KEY, revision INTEGER NOT NULL,
+                bundle_json TEXT NOT NULL, identity_json TEXT NOT NULL)""")
+
+    def publish(self, bundle: Mapping[str, Any], identity_document: Mapping[str, Any]) -> dict:
+        import json
+        import sqlite3
+        if not verify_messaging_key_bundle(bundle, identity_document):
+            raise AgentMessagingError("invalid signed messaging key bundle")
+        one_id, revision = bundle["one_id"], bundle["revision"]
+        bundle_json = rfc8785.dumps(dict(bundle)).decode("utf-8")
+        identity_json = rfc8785.dumps(dict(identity_document)).decode("utf-8")
+        with sqlite3.connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT revision,bundle_json FROM messaging_key_bundles WHERE one_id=?",
+                             (one_id,)).fetchone()
+            if row:
+                if revision < row[0]:
+                    raise AgentMessagingError("stale messaging key bundle revision")
+                if revision == row[0] and bundle_json != row[1]:
+                    raise AgentMessagingError("conflicting bundle at the same revision")
+            db.execute("""INSERT INTO messaging_key_bundles VALUES(?,?,?,?)
+                ON CONFLICT(one_id) DO UPDATE SET revision=excluded.revision,
+                bundle_json=excluded.bundle_json, identity_json=excluded.identity_json""",
+                (one_id, revision, bundle_json, identity_json))
+            db.commit()
+        return {"one_id": one_id, "revision": revision, "published": True}
+
+    def get(self, one_id: str) -> dict | None:
+        import json
+        import sqlite3
+        with sqlite3.connect(self.path) as db:
+            row = db.execute("""SELECT bundle_json,identity_json FROM messaging_key_bundles
+                WHERE one_id=?""", (one_id,)).fetchone()
+        if row is None:
+            return None
+        bundle, identity = json.loads(row[0]), json.loads(row[1])
+        if not verify_messaging_key_bundle(bundle, identity):
+            raise AgentMessagingError("stored messaging key bundle failed verification")
+        return {"bundle": bundle, "identity_document": identity}
