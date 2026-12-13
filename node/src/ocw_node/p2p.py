@@ -170,6 +170,12 @@ class P2PNode:
         self.trusted_peers = dict(trusted_peers)
         self.registry = registry
         self.agent_admission_registry = agent_admission_registry
+        if agent_admission_registry is not None and (
+            getattr(agent_admission_registry, "one_id_registry", None) is not registry
+            or not callable(getattr(agent_admission_registry, "require_admitted", None))
+            or not callable(getattr(agent_admission_registry, "status", None))
+        ):
+            raise P2PError("Agent Admission Registry must use this node's exact ONE ID registry")
         self.treasury_ledger = treasury_ledger
         self.treasury_snapshot_path = Path(treasury_snapshot_path) if treasury_snapshot_path is not None else None
         if treasury_snapshot_anchor_verifier is not None and not callable(treasury_snapshot_anchor_verifier):
