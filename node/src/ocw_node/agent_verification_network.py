@@ -265,6 +265,12 @@ class HttpsAgentVerificationTransport:
             {"identity": self.identity, "challenge": dict(challenge), "response": dict(response)},
         )
 
+    def credential_status(self):
+        return self.client.request(self.base_url, "GET", "/v1/credentials/" + quote(self.identity["one_id"], safe=""))
+
+    def revoke_credential(self, signed_request):
+        return self.client.request(self.base_url, "POST", "/v1/revocations", signed_request)
+
 
 class NetworkVerificationNode:
     """One independent verifier node. Each instance must use its own key and database."""
@@ -465,7 +471,7 @@ class NetworkVerificationNode:
             raise AgentNetworkError("network credential has been revoked")
         return True
 
-    def revoke(self, identity, statement, signature):
+    def revoke(self, identity, statement, signature, *, propagate=True):
         if not verify_one_id(identity):
             raise AgentNetworkError("invalid ONE ID document")
         required = {"one_id", "credential_id", "reason_code", "issued_at", "nonce"}
@@ -489,24 +495,26 @@ class NetworkVerificationNode:
         self.store.revoke(identity["one_id"], statement, signature, _stamp(_now()))
         propagated, failed = [], []
         request = {"identity": dict(identity), "statement": dict(statement), "signature": signature}
-        for verifier_id, peer in self.peers.items():
-            try:
-                peer.revoke(request)
-                propagated.append(verifier_id)
-            except AgentNetworkError:
-                failed.append(verifier_id)
+        if propagate:
+            for verifier_id, peer in self.peers.items():
+                try:
+                    peer.revoke(request)
+                    propagated.append(verifier_id)
+                except AgentNetworkError:
+                    failed.append(verifier_id)
         return {"one_id": identity["one_id"], "status": "revoked",
                 "propagated_to": sorted(propagated), "propagation_pending": sorted(failed)}
 
     def credential_status(self, one_id):
         status = self.store.credential_status(one_id)
         if status.get("status") == "active":
+            credential = status["credential"]
+            if _now() >= _parse_stamp(credential["expires_at"]):
+                return {"one_id": one_id, "status": "expired"}
             try:
-                self.verify_credential(status["credential"])
+                self.verify_credential(credential)
             except AgentNetworkError as exc:
                 return {"one_id": one_id, "status": "invalid", "reason": str(exc)}
-        elif status.get("status") == "active":
-            return {"one_id": one_id, "status": "expired"}
         return {key: value for key, value in status.items() if key != "credential"}
 
 
@@ -561,7 +569,7 @@ class AgentVerifierHttpServer:
                     elif self.path == "/v1/attestations":
                         result = node.attest(body["identity"], body["challenge"], body["response"])
                     elif self.path == "/v1/revocations":
-                        result = node.revoke(body["identity"], body["statement"], body["signature"])
+                        result = node.revoke(body["identity"], body["statement"], body["signature"], propagate=False)
                     else:
                         self._send(404, {"error": "not found"})
                         return
@@ -626,7 +634,8 @@ def verify_network_credential(credential, trusted_verifiers, quorum, *, now=None
                 "issued_at", "expires_at", "status", "credential_revision"}
     if set(body) != required or body["protocol"] != "ocw-agent-network-credential":
         raise AgentNetworkError("invalid network credential")
-    if body["verifier_set"] != sorted(trusted_verifiers) or body["quorum"] != quorum:
+    minimum_bft_quorum = (2 * len(trusted_verifiers)) // 3 + 1
+    if quorum < minimum_bft_quorum or body["verifier_set"] != sorted(trusted_verifiers) or body["quorum"] != quorum:
         raise AgentNetworkError("credential trust configuration mismatch")
     coordinator_id = body["coordinator_id"]
     coordinator_key = trusted_verifiers.get(coordinator_id)
