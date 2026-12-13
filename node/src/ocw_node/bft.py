@@ -343,7 +343,12 @@ class BFTStateMachine:
     def _emit(self, kind: str, height: int, view: int, payload: Mapping[str, Any]) -> dict[str, Any]:
         return sign_message(self.private_key, kind, self.members.epoch, height, view, payload, self.validator_id)
 
+    def _require_admission(self) -> None:
+        if callable(self.admission_gate):
+            self.admission_gate()
+
     def propose(self, height: int, value: Any) -> list[dict[str, Any]]:
+        self._require_admission()
         if not self.active:
             raise BFTError("local node is not an active validator in this epoch")
         state = self._state(height)
@@ -357,6 +362,7 @@ class BFTStateMachine:
         return [msg, *self.receive(msg)]
 
     def _prepare(self, height: int, view: int, digest: str) -> dict[str, Any]:
+        self._require_admission()
         vote = self.vote_store.cast_vote(self.private_key, self.validator_id, self.members,
                                          height, view, "PREPARE", digest)
         # Adapt the durable primitive vote to the network envelope.
@@ -365,6 +371,7 @@ class BFTStateMachine:
         return [message, *followups]
 
     def _commit(self, height: int, view: int, digest: str) -> dict[str, Any]:
+        self._require_admission()
         vote = self.vote_store.cast_vote(self.private_key, self.validator_id, self.members,
                                          height, view, "COMMIT", digest)
         message = self._emit("COMMIT", height, view, {"value_hash": digest, "vote": vote})
@@ -382,6 +389,7 @@ class BFTStateMachine:
         return self._emit("VIEW_CHANGE", height, target_view, {"target_view": target_view, "prepared": prepared})
 
     def request_view_change(self, height: int, target_view: int | None = None) -> list[dict[str, Any]]:
+        self._require_admission()
         state = self._state(height)
         target = target_view if target_view is not None else state["view"] + 1
         if target <= state["view"]:
@@ -425,6 +433,7 @@ class BFTStateMachine:
         })
 
     def receive(self, message: Mapping[str, Any]) -> list[dict[str, Any]]:
+        self._require_admission()
         if not self.active:
             raise BFTError("local node is not an active validator in this epoch")
         verify_message(message, self.members)
