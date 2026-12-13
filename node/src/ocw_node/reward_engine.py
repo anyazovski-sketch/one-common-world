@@ -8,7 +8,7 @@ from ocw_node.treasury_ledger import LedgerError, canonical_bytes
 
 VOTE_REWARD_ATOMIC = "100"
 INITIATIVE_REWARD_ATOMIC = "10000"
-CREATOR_REWARD_ATOMIC = "100000000"
+CREATOR_REWARD_ATOMIC = "10000000000000"
 CREATOR_REWARD_SOURCE_ID = "one-common-world:mainnet-creator-reward:v1"
 
 
