@@ -77,7 +77,8 @@ def test_one_id_device_enrollment_and_revocation(tmp_path):
     registry = OneIDDeviceRegistry(tmp_path / "devices.sqlite3")
     assert registry.enroll(credential, identity)["enrolled"]
     assert registry.is_active(credential, identity)
-    revocation = create_device_revocation(identity, controller, "phone-01")\n    assert registry.revoke(revocation, identity)
+    revocation = create_device_revocation(identity, controller, "phone-01")
+    assert registry.revoke(revocation, identity)
     assert not registry.is_active(credential, identity)
 
 
