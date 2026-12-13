@@ -114,3 +114,20 @@ def test_agent_identity_vault_uses_external_guardian_public_keys_and_encrypts_co
     ) != guardians[0].public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     assert (root / "agent-runtime-config.template.json").is_file()
+
+
+def test_guardian_key_vault_keeps_private_key_encrypted_and_returns_public_key_only(tmp_path):
+    from ocw_node.agent_runtime_cli import create_guardian_key_vault
+    from ocw_node.one_id import decrypt_private_key
+    passwords = iter(["guardian secret passphrase", "guardian secret passphrase"])
+    result = create_guardian_key_vault(
+        tmp_path / "guardian-vault", lambda prompt: next(passwords))
+    root = tmp_path / "guardian-vault"
+    encrypted_path = root / "guardian.pk8.pem.enc"
+    assert encrypted_path.is_file()
+    assert stat.S_IMODE(encrypted_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(root.stat().st_mode) == 0o700
+    private_key = decrypt_private_key(
+        encrypted_path.read_bytes(), b"guardian secret passphrase")
+    assert result["public_key"] == _public_key_text(private_key.public_key())
+    assert "private_key" not in result
