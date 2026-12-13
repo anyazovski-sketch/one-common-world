@@ -425,8 +425,11 @@ def test_native_agent_handshake_nonce_is_durably_single_use(tmp_path):
     asyncio.run(scenario())
 
 
-def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(tmp_path):
+def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(tmp_path, monkeypatch):
     from types import SimpleNamespace
+    import ocw_node.p2p as p2p_module
+    monkeypatch.setattr(p2p_module, "verify_commit_certificate_for_members",
+                        lambda certificate, members: True)
 
     key, _ = generate_keypair()
     node = P2PNode(key, {}, SQLiteRegistry(tmp_path / "freshness-registry.sqlite"),
@@ -446,11 +449,16 @@ def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(
         for validator in validator_keys.values()
     }
     local_tip = {"epoch": 44, "height": 90, "value_hash": "a" * 64}
-    node.certificate_store = SimpleNamespace(latest_finalized_tip=lambda: local_tip)
+    local_certificate = {**local_tip, "proof": "test"}
+    node.certificate_store = SimpleNamespace(
+        latest_finalized_tip=lambda: local_tip,
+        latest_finalized_certificate=lambda: local_certificate,
+    )
     node.consensus_peers = {f"v{i}": ("127.0.0.1", 9000 + i) for i in range(1, 4)}
 
     async def stale_request(peer_id, host, port, message_type, payload):
-        return {"tip": {"epoch": 44, "height": 91, "value_hash": "b" * 64}}
+        tip = {"epoch": 44, "height": 91, "value_hash": "b" * 64}
+        return {"tip": tip, "certificate": {**tip, "proof": "test"}}
     node.request = stale_request
 
     async def scenario():
@@ -458,7 +466,7 @@ def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(
             await node.require_fresh_bft_state()
 
         async def matching_request(peer_id, host, port, message_type, payload):
-            return {"tip": local_tip}
+            return {"tip": local_tip, "certificate": local_certificate}
         node.request = matching_request
         result = await node.require_fresh_bft_state()
         assert result["fresh"] is True
