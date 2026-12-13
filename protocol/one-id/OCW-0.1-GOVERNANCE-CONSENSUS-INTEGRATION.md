@@ -1,0 +1,63 @@
+# ONE Governance Consensus Integration
+
+**Implementation status:** BFT application commands, logical deadline checks and certified ballot-set closure are wired into the node reference implementation. The feature is opt-in: each validator must construct the same integration with the same verified epoch-offset table and approved policy provider/verifier, then pass it to GovernanceLifecycleScheduler.
+
+## 1. Configuration contract
+
+Construct `GovernanceConsensusIntegration` with:
+- the node's exact GovernanceStore instance;
+- `epoch_offsets`, derived from the verified validator-epoch transition chain;
+- a policy provider returning `discussion_duration_ticks`, `vote_duration_ticks`, and the required certified Census attachments/electorate;
+- a policy verifier that validates the policy proof and its constitutional authorization.
+
+The scheduler receives this instance as `consensus_integration`. P2PNode must receive that scheduler. A validator missing this integration rejects the new proposal, ballot and lifecycle BFT commands. Unknown epochs fail closed.
+
+All validators must use byte-for-byte equivalent epoch-offset semantics and the same ratified policy version. Do not copy offsets from an unauthenticated peer or derive them from UTC timestamps.
+
+## 2. Proposal submission
+
+The application creates a signed proposal using GovernanceStore, then submits it with:
+
+`await node.submit_governance_proposal(proposal, height)`
+
+The BFT value contains the signed proposal and approved discussion policy. Validators verify the proposal signature, proposal type, policy proof and positive logical discussion duration before PREPARE. Only after BFT commit is the proposal imported/admitted and its creation position `(epoch,height)` anchored. The deadline is computed from the committed position, not `proposal.created_at`.
+
+The old local proposal-creation method remains available for compatibility/draft preparation; a proposal without a BFT creation anchor is ignored by the consensus lifecycle scheduler.
+
+## 3. Ballot preparation and submission
+
+Prepare a ballot without inserting it into the local accepted ballot table:
+
+`ballot = governance_store.prepare_consensus_vote(proposal_id, one_id, private_key, choice)`
+
+Then submit it:
+
+`await node.submit_governance_ballot(ballot, height)`
+
+Validators verify the signed ONE ID action, frozen electorate eligibility, optional certified Census membership proof, and that the BFT position lies inside the logical voting interval. The ballot is inserted into the certified ballot table only after BFT finality. A second ballot for the same ONE ID is rejected; replay of the exact committed ballot is idempotent.
+
+The legacy `cast_vote(...)` default remains local persistence for compatibility. Applications using consensus mode must use `prepare_consensus_vote` and submit the result through P2P; local-only ballots are not included in the certified closure root.
+
+## 4. Logical lifecycle
+
+The scheduler reads the next missing BFT height and maps it through the verified epoch offsets. It does not read local time when consensus integration is enabled.
+
+- Discussion closes when the candidate BFT position reaches the BFT-anchored discussion deadline.
+- Voting opens only after the `discussion_to_voting` command commits. The command carries approved policy and certified electorate evidence.
+- Voting deadline is anchored to the committed voting-start position plus the ratified `vote_duration_ticks`.
+- Ballots at or after the deadline are rejected by BFT value validation.
+- Closing references the order-independent ballot root and count computed only from BFT-finalized ballots.
+- Each validator independently recomputes that root/count before PREPARE. Missing or divergent ballot data causes fail-closed rejection.
+
+## 5. Decision and reward handoff
+
+After the lifecycle close command commits, GovernanceStore computes the decision from the certified ballot set. The existing GovernanceRewardBridge observes the closed bundle, submits it to the Constitutional Decision Ledger through BFT, verifies its commit certificate and then queues eligible Treasury reward events. A local tally alone remains ineligible for rewards.
+
+## 6. Important boundaries
+
+- Logical ticks advance with finalized BFT heights, not elapsed wall-clock seconds. A stalled chain means stalled governance deadlines. This protocol does not claim real-time liveness.
+- The epoch-offset map must be authenticated by the epoch-transition chain and configured identically on every validator. The implementation accepts the verified map as configuration; it does not yet auto-derive the map from every historical EpochStore format.
+- Ratified durations must be expressed in logical ticks. Existing `vote_duration_seconds` configuration is not automatically converted.
+- The P2P application methods provide proposal/ballot submission; user-facing application/API routes still need to call them. Legacy local methods remain for compatibility and must not be used by a production consensus-mode client.
+- The automatic Reward Bridge worker remains responsible for decision submission and reward processing after closure. Its retry and deployment configuration requirements still apply.
+- Multi-validator network testing, crash/rejoin ballot anti-entropy, epoch rotation integration and a full multi-validator governance-to-reward E2E test remain required before production rollout.
