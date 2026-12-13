@@ -56,3 +56,11 @@ def test_provisioning_rejects_password_mismatch(tmp_path):
     calls = iter(["a-strong-passphrase-1", "a-strong-passphrase-2"])
     with pytest.raises(ProvisioningError, match="do not match"):
         provision_human_one_id(tmp_path / "mismatch", "Founder", lambda _: next(calls))
+
+
+def test_provisioning_refuses_git_worktree(tmp_path):
+    repo = tmp_path / "checkout"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+    with pytest.raises(ProvisioningError, match="outside every Git"):
+        provision_human_one_id(repo / "private-vault", "Founder", lambda _: "long-enough-passphrase")
