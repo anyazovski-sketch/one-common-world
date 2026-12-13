@@ -24,3 +24,17 @@
 @media(max-width:760px){.identity-form{padding:15px}.guardian-setup{padding:11px}}
 
 .guardian-download-links{display:grid;gap:8px;margin-top:8px}.guardian-download-links a{font-size:11px;color:var(--green);font-weight:700;overflow-wrap:anywhere}
+
+
+/* Approved OCW identity */
+.brand-mark-image{width:44px;height:44px;object-fit:contain;display:block;border-radius:10px;background:#fff}
+.hero-emblem-wrap{width:100%;max-width:510px;justify-self:center;display:grid;place-items:center}
+.hero-emblem{display:block;width:100%;height:auto;max-height:350px;object-fit:contain}
+.page-intro-with-mark{display:flex;align-items:center;gap:22px;max-width:900px}
+.page-intro-with-mark>div{min-width:0}
+.section-emblem{width:170px;max-width:28%;height:auto;object-fit:contain;flex:none}
+.identity-emblem{width:150px}
+.participant-card{position:relative}
+.participant-emblem{width:30px;height:30px;object-fit:contain;align-self:flex-end;margin-bottom:-28px;border-radius:50%;background:#fff}
+.profile-emblem{width:84px;height:84px;object-fit:contain;flex:none;background:#fff;border-radius:50%;border:1px solid var(--line)}
+@media(max-width:760px){.hero-emblem-wrap{margin:28px auto 8px;max-width:390px}.page-intro-with-mark{align-items:flex-start;gap:12px}.section-emblem{width:92px;max-width:26%}.identity-emblem{width:82px}.profile-emblem{width:62px;height:62px}}
