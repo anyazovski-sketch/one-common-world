@@ -268,8 +268,17 @@ class GovernanceConsensusIntegration:
             if self.policy_verifier(dict(bundle["proposal"]), dict(policy)) is not True:
                 raise GovernanceConsensusError("discussion policy proof rejected")
             duration = policy.get("discussion_duration_ticks")
-            if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
-                raise GovernanceConsensusError("invalid discussion duration")
+            if (isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0
+                    or anchor["discussion_deadline_tick"] - anchor["created_tick"] != duration):
+                raise GovernanceConsensusError("discussion policy does not match the BFT-anchored deadline")
+            vote_duration = policy.get("vote_duration_ticks")
+            if isinstance(vote_duration, bool) or not isinstance(vote_duration, int) or vote_duration <= 0:
+                raise GovernanceConsensusError("vote_duration_ticks must be ratified and positive")
+            if self.store.census_manager is not None:
+                self.store.census_manager.verify_certificate(
+                    policy.get("census_certificate"), policy.get("checkpoint_certificate"))
+            elif not self.store.allow_legacy_electorate:
+                raise GovernanceConsensusError("certified Census evidence is required")
             return True
         if bundle["state"] != "voting" or anchor["voting_deadline_tick"] != command["deadline_tick"]:
             raise GovernanceConsensusError("proposal is not due for closure")
