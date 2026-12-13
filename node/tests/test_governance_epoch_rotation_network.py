@@ -105,9 +105,9 @@ def test_four_node_quorum_rotates_epoch_and_offline_node_rejoins_as_observer(tmp
     # The offline node obtains the certificate from a peer, verifies it locally,
     # persists the old-epoch commit, and then applies the same verified transition.
     offline_archive = CommitCertificateStore(
-        tmp_path / "offline-certificates.sqlite", engines["old3"]
+        tmp_path / "offline-certificates.sqlite", engines["old3"], registry=object()
     )
-    assert offline_archive.store(anchor) is True
+    assert offline_archive.import_and_apply(anchor) is False
     assert engines["old3"]._state(0)["committed_hash"] == anchor["value_hash"]
     assert epoch_store.record_commit_anchor(1, anchor, old_set) is False
     assert engines["old3"].activate_validator_set(
@@ -167,7 +167,10 @@ def test_restart_after_old_epoch_commit_can_finish_verified_activation(tmp_path)
 
     database = tmp_path / "restartable-validator.sqlite"
     engines = {
-        name: BFTStateMachine(name, key, old_set, tmp_path / f"peer-{name}.sqlite")
+        name: BFTStateMachine(
+            name, key, old_set,
+            database if name == "old0" else tmp_path / f"peer-{name}.sqlite"
+        )
         for name, key in old_keys.items()
     }
     command = {
