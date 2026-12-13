@@ -65,6 +65,7 @@ class BootstrapReport:
     treasury_audit_validators: list[str] = field(default_factory=list)
     treasury_state_commitment: dict[str, Any] | None = None
     treasury_audit_height: int | None = None
+    genesis_trust_digest: str | None = None
 
 
 class UnifiedNodeBootstrap:
@@ -101,6 +102,8 @@ class UnifiedNodeBootstrap:
         certificate_batch_size: int = 100,
         multi_source_verifier=None,
         treasury_audit_timeout: float = 10.0,
+        genesis_trust_manifest: Mapping[str, Any] | None = None,
+        genesis_trust_public_key: str | None = None,
     ):
         self.node = node
         self.peer_id = peer_id
@@ -116,6 +119,8 @@ class UnifiedNodeBootstrap:
         self.certificate_batch_size = certificate_batch_size
         self.multi_source_verifier = multi_source_verifier
         self.treasury_audit_timeout = treasury_audit_timeout
+        self.genesis_trust_manifest = genesis_trust_manifest
+        self.genesis_trust_public_key = genesis_trust_public_key
         self.report = BootstrapReport(
             BOOTSTRAP_PROTOCOL, BOOTSTRAP_VERSION, "quarantined",
             checkpoint_epoch=checkpoint_epoch, checkpoint_height=checkpoint_height,
@@ -158,6 +163,11 @@ class UnifiedNodeBootstrap:
             if (not isinstance(digest, str) or len(digest) != 64
                     or any(char not in "0123456789abcdef" for char in digest)):
                 raise BootstrapError("operator-pinned " + label + " hash is mandatory and must be lowercase SHA-256")
+        if self.require_tls and (
+            not isinstance(self.genesis_trust_manifest, Mapping)
+            or not isinstance(self.genesis_trust_public_key, str)
+        ):
+            raise BootstrapError("production bootstrap requires a signed Genesis Trust manifest and an out-of-band pinned authority public key")
         if self.require_tls and (
             node.client_ssl_context is None or node.server_ssl_context is None
         ):
@@ -375,6 +385,20 @@ class UnifiedNodeBootstrap:
             self._require_configuration()
 
             self._stage("trust_anchor")
+            if self.genesis_trust_manifest is not None or self.genesis_trust_public_key is not None:
+                from .genesis_trust import GenesisTrustError, verify_genesis_trust
+                try:
+                    trusted = verify_genesis_trust(
+                        self.genesis_trust_manifest, self.genesis_trust_public_key
+                    )
+                except (GenesisTrustError, TypeError, ValueError) as exc:
+                    raise BootstrapError("signed Genesis Trust verification failed: " + str(exc)) from exc
+                if (trusted.validator_set_hash != self.expected_genesis_validator_set_hash
+                        or trusted.ruleset_hash != self.expected_genesis_ruleset_hash):
+                    raise BootstrapError("signed Genesis Trust hashes do not match local operator-pinned configuration")
+                self.report.genesis_trust_digest = trusted.manifest_digest
+            elif self.require_tls:
+                raise BootstrapError("production bootstrap cannot proceed without Genesis Trust")
             genesis_hash = validator_set_hash(node.epoch_store.genesis_set)
             if genesis_hash != self.expected_genesis_validator_set_hash:
                 raise BootstrapError("operator-pinned genesis validator-set hash mismatch")
