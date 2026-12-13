@@ -99,12 +99,14 @@ class BFTIdentitySessionRegistry:
                 r"[A-Za-z0-9_-]{20,128}", command["command_id"]):
             raise IdentitySessionRegistryError("invalid identity session command ID")
         if operation == "identity.session.create":
-            if set(command) != common | {"one_id", "token_hash", "issued_at", "expires_at"}:
+            if set(command) != common | {"one_id", "token_hash", "controller_public_key", "issued_at", "expires_at"}:
                 raise IdentitySessionRegistryError("malformed identity session create command")
             if not isinstance(command["one_id"], str) or not command["one_id"].startswith("one:"):
                 raise IdentitySessionRegistryError("invalid ONE ID")
             if not self._valid_hash(command["token_hash"]):
                 raise IdentitySessionRegistryError("invalid session token hash")
+            if not isinstance(command["controller_public_key"], str) or not command["controller_public_key"]:
+                raise IdentitySessionRegistryError("invalid session controller public key")
             if not self._valid_int(command["issued_at"]) or not self._valid_int(command["expires_at"]):
                 raise IdentitySessionRegistryError("invalid session timestamps")
             if not 1 <= command["expires_at"] - command["issued_at"] <= 900:
@@ -114,6 +116,8 @@ class BFTIdentitySessionRegistry:
             if not isinstance(document, dict) or not verify_one_id(
                     document, expected_one_id=command["one_id"]):
                 raise IdentitySessionRegistryError("session identity is not in the BFT ONE ID registry")
+            if document.get("controller", {}).get("public_key") != command["controller_public_key"]:
+                raise IdentitySessionRegistryError("session controller key is no longer current")
             with self._connect() as db:
                 if db.execute("SELECT 1 FROM identity_sessions WHERE token_hash=?",
                               (command["token_hash"],)).fetchone():
@@ -231,13 +235,15 @@ class BFTIdentitySessionRegistry:
                 (token_hash, now)).fetchone()
         return row["one_id"] if row else None
 
-    def create_session(self, token_hash: str, one_id: str, expires_at: int) -> None:
+    def create_session(self, token_hash: str, one_id: str, expires_at: int,
+                       controller_public_key: str | None = None) -> None:
         now = int(time.time())
         command = {
             "operation": "identity.session.create",
             "command_id": secrets.token_urlsafe(24),
             "one_id": one_id,
             "token_hash": token_hash,
+            "controller_public_key": controller_public_key,
             "issued_at": now,
             "expires_at": expires_at,
         }
