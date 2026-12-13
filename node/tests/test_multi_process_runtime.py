@@ -109,13 +109,18 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
             time.sleep(0.1)
         assert len(committed) == 4, "BFT commit did not reach all four independent registry databases"
 
-        # Simulate one unavailable guardian; the threshold must be met by other guardians.
-        unavailable = processes[1]
+        # Simulate an unavailable non-leader guardian; consensus leadership remains reachable.
+        leader_id = min(node["validator_id"] for node in document["nodes"])
+        offline_index = next(
+            index for index, node in enumerate(document["nodes"])
+            if node["validator_id"] != leader_id
+        )
+        unavailable = processes[offline_index]
         unavailable.terminate()
         unavailable.wait(timeout=5)
         recovery = asyncio.run(propose_recovery_demo(manifest, result["document"], timeout=20))
         assert recovery["revision"] == 2
-        assert document["nodes"][1]["validator_id"] not in recovery["guardian_approvals"]
+        assert document["nodes"][offline_index]["validator_id"] not in recovery["guardian_approvals"]
         assert len(set(recovery["guardian_approvals"])) == 2
         recovered = set()
         recovery_deadline = time.monotonic() + 20
@@ -134,14 +139,14 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
                 break
             unexpected_exits = [
                 p for index, p in enumerate(processes)
-                if index != 1 and p.poll() is not None
+                if index != offline_index and p.poll() is not None
             ]
             if unexpected_exits:
                 errors = [p.stderr.read() for p in unexpected_exits]
                 pytest.fail("validator process exited during ONE ID recovery: " + "\n".join(errors))
             time.sleep(0.1)
         assert len(recovered) == 3, "threshold recovery was not committed to all three live validator registries"
-        offline_db = root / document["data_root"] / document["nodes"][1]["state_dir"] / "registry.sqlite3"
+        offline_db = root / document["data_root"] / document["nodes"][offline_index]["state_dir"] / "registry.sqlite3"
         with sqlite3.connect(offline_db) as db:
             offline_row = db.execute(
                 "SELECT revision FROM identities WHERE one_id=?", (one_id,)
@@ -149,7 +154,7 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
         assert offline_row and offline_row[0] == 1, "offline validator should remain unchanged until certified catch-up"
         # The offline replica is expected to remain stale until it rejoins.
         for index, node in enumerate(document["nodes"]):
-            if index == 1:
+            if index == offline_index:
                 continue
             db_path = root / document["data_root"] / node["state_dir"] / "registry.sqlite3"
             with sqlite3.connect(db_path) as db:
@@ -160,7 +165,7 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
 
         # Restart the returning guardian with its original durable state. Startup
         # must pull and verify the missing BFT certificate before applying revision 2.
-        processes[1] = subprocess.Popen(
+        processes[offline_index] = subprocess.Popen(
             [sys.executable, "-m", "ocw_node.multi_process_runtime",
              "run-validator", "--manifest", str(manifest),
              "--validator-id", document["nodes"][1]["validator_id"]],
@@ -181,8 +186,8 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
                 ).fetchone()
             if row and row[0] == 2 and consumed:
                 break
-            if processes[1].poll() is not None:
-                pytest.fail("returning validator exited during certified catch-up: " + processes[1].stderr.read())
+            if processes[offline_index].poll() is not None:
+                pytest.fail("returning validator exited during certified catch-up: " + processes[offline_index].stderr.read())
             time.sleep(0.1)
         assert row and row[0] == 2, "returning guardian did not apply the missed certified ONE ID revision"
         assert consumed, "returning guardian did not restore the recovery replay marker"
