@@ -1335,6 +1335,7 @@ Use the resulting public key in the pinned verifier inventory. Repeat independen
 ```json
 {
   "verifier_id": "validator-a",
+  "coordinator_id": "validator-a",
   "encrypted_private_key": "/secure/validator-a/validator.pk8.pem.enc",
   "database": "/var/lib/ocw/agent-verifier.sqlite",
   "trusted_verifiers": {
@@ -1357,7 +1358,7 @@ Use the resulting public key in the pinned verifier inventory. Repeat independen
 }
 ```
 
-Each operator must substitute its own key path, database path, TLS certificate/key, address and the other three peer URLs. All nodes must pin exactly the same four-member verifier inventory and quorum. TLS certificates must be valid for the configured peer hostnames; for a private verifier CA, distribute the CA certificate independently. The server refuses plaintext HTTP and the client validates TLS certificates and hostnames.
+Each operator must substitute its own key path, database path, TLS certificate/key, address and the other three peer URLs. All nodes must pin exactly the same four-member verifier inventory, quorum and coordinator ID. Only the designated coordinator may issue challenges or finalize credentials; the other nodes act as independent attestors and replicate verified credentials. Changing the coordinator requires a coordinated trust-configuration change on every node. TLS certificates must be valid for the configured peer hostnames; for a private verifier CA, distribute the CA certificate independently. The server refuses plaintext HTTP and the client validates TLS certificates and hostnames.
 
 Start the node:
 
