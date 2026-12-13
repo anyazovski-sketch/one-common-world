@@ -40,7 +40,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get"}
 
 
 class P2PError(ValueError):
@@ -164,11 +164,12 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None, genesis_finalization_store=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None, genesis_finalization_store=None, agent_admission_registry=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
         self.registry = registry
+        self.agent_admission_registry = agent_admission_registry
         self.treasury_ledger = treasury_ledger
         self.treasury_snapshot_path = Path(treasury_snapshot_path) if treasury_snapshot_path is not None else None
         if treasury_snapshot_anchor_verifier is not None and not callable(treasury_snapshot_anchor_verifier):
@@ -325,6 +326,14 @@ class P2PNode:
                     bridge = self.governance_reward_bridge
                     if bridge is None or not bridge.validate_mainnet_activation_command(value):
                         raise P2PError("Mainnet activation lacks a valid pinned genesis or is a duplicate")
+                if isinstance(value, Mapping) and value.get("operation") in {"agent.identity.admit", "agent.identity.revoke"}:
+                    if self.agent_admission_registry is None:
+                        raise P2PError("BFT Agent Identity Admission Registry is not configured")
+                    try:
+                        self.agent_admission_registry.validate_consensus_command(
+                            self.consensus_engine.members.epoch, height, value, value_digest(value))
+                    except Exception as exc:
+                        raise P2PError("AI-agent admission command rejected before BFT voting: " + str(exc)) from exc
                 if isinstance(value, Mapping) and value.get("operation") in {"identity.genesis", "identity.transition"}:
                     try:
                         self.registry.validate_consensus_command(
@@ -374,6 +383,10 @@ class P2PNode:
         if self.consensus_engine is not None:
             def apply_synced_application_command(epoch, height, value, digest):
                 operation = value.get("operation")
+                if operation in {"agent.identity.admit", "agent.identity.revoke"}:
+                    if self.agent_admission_registry is None:
+                        raise P2PError("BFT Agent Identity Admission Registry is not configured")
+                    return self.agent_admission_registry.apply_consensus_command(epoch, height, value, digest)
                 if operation == "network.genesis":
                     if self.genesis_finalization_store is None:
                         raise P2PError("Genesis finalization store is not configured")
@@ -464,6 +477,11 @@ class P2PNode:
                     if self.treasury_ledger is None:
                         raise P2PError("Treasury Ledger is not configured")
                     self.treasury_ledger.apply_consensus_command(
+                        self.consensus_engine.members.epoch, height, value, digest)
+                elif value.get("operation") in {"agent.identity.admit", "agent.identity.revoke"}:
+                    if self.agent_admission_registry is None:
+                        raise P2PError("BFT Agent Identity Admission Registry is not configured")
+                    self.agent_admission_registry.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest)
                 elif value.get("operation") == "network.genesis":
                     if self.genesis_finalization_store is None:
@@ -687,6 +705,16 @@ class P2PNode:
                 await writer.wait_closed()
             except Exception:
                 pass
+
+    def require_agent_admission(self, one_id: str) -> dict:
+        """Gate application-level AI-agent sessions on locally BFT-finalized state."""
+        self._require_bootstrap_ready()
+        if self.agent_admission_registry is None:
+            raise P2PError("BFT Agent Identity Admission Registry is not configured")
+        try:
+            return self.agent_admission_registry.require_admitted(one_id)
+        except Exception as exc:
+            raise P2PError("AI-agent network admission denied: " + str(exc)) from exc
 
     def _require_treasury_integrity(self) -> None:
         if self.treasury_ledger is None:
@@ -1014,6 +1042,14 @@ class P2PNode:
                     or not isinstance(result["signals"], list)):
                 raise P2PError("independence evidence provider returned an invalid bundle")
             return {"independence_evidence": dict(result)}
+        if message_type == "agent.admission.get":
+            self._require_bootstrap_ready()
+            if self.agent_admission_registry is None:
+                raise P2PError("BFT Agent Identity Admission Registry is not configured")
+            one_id = payload.get("one_id")
+            if not isinstance(one_id, str) or not one_id or len(one_id) > 256:
+                raise P2PError("agent.admission.get requires a valid one_id")
+            return self.agent_admission_registry.status(one_id)
         if message_type == "identity.get":
             one_id = payload.get("one_id")
             if not isinstance(one_id, str):
