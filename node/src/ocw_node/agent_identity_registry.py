@@ -175,6 +175,15 @@ class AgentIdentityAdmissionRegistry:
 
     def apply_consensus_command(self, epoch: int, height: int,
                                 command: Mapping[str, Any], value_hash: str) -> bool:
+        with closing(self._connect()) as db:
+            prior = db.execute(
+                "SELECT value_hash FROM agent_admission_history WHERE bft_epoch=? AND bft_height=?",
+                (epoch, height),
+            ).fetchone()
+        if prior is not None:
+            if prior[0] != value_hash:
+                raise AgentAdmissionError("conflicting BFT command at an occupied registry height")
+            return False
         self.validate_consensus_command(epoch, height, command, value_hash)
         one_id = command["identity_document"]["one_id"]
         now = _utc_now().isoformat(timespec="microseconds").replace("+00:00", "Z")
