@@ -280,16 +280,30 @@ async def propose_recovery_demo(
     validate_recovery_request(request, now=issued)
     approvals = []
     guardian_nodes = [item for item in ordered if item["validator_id"] != requester["validator_id"]]
-    for guardian in guardian_nodes[:2]:
-        response = await _rpc(
-            requester_key, trusted, guardian["node_id"], guardian["bind_host"], guardian["p2p_port"],
-            "recovery.request", {"previous_document": previous_document, "request": request},
-            timeout=timeout,
-        )
+    guardian_errors = []
+    for guardian in guardian_nodes:
+        if len(approvals) >= previous_document["recovery"]["threshold"]:
+            break
+        try:
+            response = await _rpc(
+                requester_key, trusted, guardian["node_id"], guardian["bind_host"], guardian["p2p_port"],
+                "recovery.request", {"previous_document": previous_document, "request": request},
+                timeout=timeout,
+            )
+        except (OSError, asyncio.TimeoutError, MultiProcessRuntimeError) as exc:
+            guardian_errors.append(f"{guardian['validator_id']}: {exc}")
+            continue
         approval = response.get("approval")
         if not isinstance(approval, dict) or approval.get("guardian_id") != guardian["validator_id"]:
-            raise MultiProcessRuntimeError("guardian returned an invalid approval")
+            guardian_errors.append(f"{guardian['validator_id']}: invalid approval response")
+            continue
+        if any(item.get("guardian_id") == approval["guardian_id"] for item in approvals):
+            continue
         approvals.append(approval)
+    if len(approvals) < previous_document["recovery"]["threshold"]:
+        raise MultiProcessRuntimeError(
+            "recovery threshold not met; unavailable/rejected guardians: " + "; ".join(guardian_errors)
+        )
     candidate = recover_one_id(previous_document, new_controller, approvals, request_id, issued_at)
     command = {"operation": "identity.transition", "document": candidate, "request_id": request_id}
     result = await _rpc(
