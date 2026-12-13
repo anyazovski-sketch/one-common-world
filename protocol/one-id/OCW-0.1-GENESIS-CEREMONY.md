@@ -38,4 +38,7 @@ The ceremony produces a unanimous, signed pre-genesis artifact. It does not
 by itself prove that four processes are independently operated, persist the
 artifact across independent infrastructure, or constitute a live BFT network.
 Production activation must additionally commit the Genesis trust digest in
-the BFT state machine and verify it on recovery.
+the BFT state machine and verify it on recovery. Bootstrap now requires the
+complete unanimous certificate plus the same independently pinned ceremony
+digest on every production node, and checks that its Genesis fields match the
+signed Genesis Trust manifest.
