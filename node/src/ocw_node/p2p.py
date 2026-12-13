@@ -164,7 +164,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None, genesis_finalization_store=None, agent_admission_registry=None, agent_device_registry=None, discovery_records=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None, genesis_finalization_store=None, agent_admission_registry=None, agent_device_registry=None, discovery_records=None, network_node_registry=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -176,6 +176,10 @@ class P2PNode:
             raise P2PError("discovery_records must contain at most 256 advertisement/tip pairs")
         self.registry = registry
         self.agent_admission_registry = agent_admission_registry
+        self.network_node_registry = network_node_registry
+        if network_node_registry is not None and not all(callable(getattr(network_node_registry, name, None))
+                for name in ("validate_consensus_command", "apply_consensus_command", "status")):
+            raise P2PError("Network Node Admission Registry does not implement the BFT registry interface")
         from .agent_device_registry import BFTDeviceRegistry
         self.agent_device_registry = agent_device_registry or BFTDeviceRegistry(
             str(state_db) + ".agent-device-bft.sqlite3", registry)
@@ -355,6 +359,14 @@ class P2PNode:
                             self.consensus_engine.members.epoch, height, value, value_digest(value))
                     except Exception as exc:
                         raise P2PError("AI-agent admission command rejected before BFT voting: " + str(exc)) from exc
+                if isinstance(value, Mapping) and value.get("operation") == "network.node.admit":
+                    if self.network_node_registry is None:
+                        raise P2PError("BFT Network Node Admission Registry is not configured")
+                    try:
+                        self.network_node_registry.validate_consensus_command(
+                            self.consensus_engine.members.epoch, height, value, value_digest(value))
+                    except Exception as exc:
+                        raise P2PError("network node admission rejected before BFT voting: " + str(exc)) from exc
                 if isinstance(value, Mapping) and value.get("operation") in {"identity.device.enroll", "identity.device.revoke"}:
                     try:
                         self.agent_device_registry.validate_consensus_command(
@@ -414,6 +426,10 @@ class P2PNode:
                     if self.agent_admission_registry is None:
                         raise P2PError("BFT Agent Identity Admission Registry is not configured")
                     return self.agent_admission_registry.apply_consensus_command(epoch, height, value, digest)
+                if operation == "network.node.admit":
+                    if self.network_node_registry is None:
+                        raise P2PError("BFT Network Node Admission Registry is not configured")
+                    return self.network_node_registry.apply_consensus_command(epoch, height, value, digest)
                 if operation in {"identity.device.enroll", "identity.device.revoke"}:
                     return self.agent_device_registry.apply_consensus_command(epoch, height, value, digest)
                 if operation == "network.genesis":
@@ -1445,7 +1461,7 @@ class P2PNode:
                     "identity.genesis", "identity.transition", "validator.epoch_transition",
                     "governance.decision", "governance.ruleset.activate", "treasury.ledger_event",
                     "treasury.snapshot.checkpoint", "network.genesis",
-                    "identity.device.enroll", "identity.device.revoke"}:
+                    "identity.device.enroll", "identity.device.revoke", "network.node.admit"}:
                 raise P2PError("unsupported consensus command")
             if value.get("operation") in {"identity.device.enroll", "identity.device.revoke"}:
                 try:
@@ -1453,6 +1469,14 @@ class P2PNode:
                         self.consensus_engine.members.epoch, height, value, value_digest(value))
                 except Exception as exc:
                     raise P2PError("ONE ID device command rejected before BFT proposal: " + str(exc)) from exc
+            if value.get("operation") == "network.node.admit":
+                if self.network_node_registry is None:
+                    raise P2PError("BFT Network Node Admission Registry is not configured")
+                try:
+                    self.network_node_registry.validate_consensus_command(
+                        self.consensus_engine.members.epoch, height, value, value_digest(value))
+                except Exception as exc:
+                    raise P2PError("network node admission rejected before BFT proposal: " + str(exc)) from exc
             if value.get("operation") == "governance.ruleset.activate":
                 if self.rules_engine is None:
                     raise P2PError("Constitutional Rules Engine is not configured")
