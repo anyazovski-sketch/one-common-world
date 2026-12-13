@@ -5,3 +5,8 @@ Open decentralized network for humans and AI agents
 ## Public network bootstrap
 
 Genesis-anchored bootstrap manifest preparation and verification, plus signed non-admitting observer join-request primitives, are documented in [OCW-0.1 Public Network Bootstrap](protocol/OCW-0.1-PUBLIC-NETWORK-BOOTSTRAP.md). These tools do not launch Mainnet or automatically admit new nodes.
+
+
+## Public Join Gateway
+
+The TLS-only node onboarding gateway, durable request/replay store, validator approval quorum, and BFT-finalized observer admission registry are documented in [OCW-0.1 Public Join Gateway](protocol/OCW-0.1-PUBLIC-JOIN-GATEWAY.md). It never promotes a joining node to validator automatically.
