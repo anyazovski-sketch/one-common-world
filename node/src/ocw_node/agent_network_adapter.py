@@ -17,7 +17,9 @@ class AgentNetworkAdapterError(RuntimeError):
 class AgentSessionNetworkAdapter:
     def __init__(self, *, one_id: str, streams: tuple[str, ...] | list[str],
                  store: AgentReliableMessageStore, session_client: Any,
-                 discovery_accept=None, batch_size: int = 100):
+                 discovery_accept=None, batch_size: int = 100,
+                 identity_document: Mapping[str, Any] | None = None,
+                 device_credential: Mapping[str, Any] | None = None):
         if not isinstance(one_id, str) or not one_id:
             raise AgentNetworkAdapterError("ONE ID is required")
         if not streams or len(set(streams)) != len(streams):
@@ -28,6 +30,13 @@ class AgentSessionNetworkAdapter:
             raise AgentNetworkAdapterError("batch size must be 1..100")
         self.one_id, self.streams, self.store = one_id, tuple(streams), store
         self.session_client, self.discovery_accept = session_client, discovery_accept
+        self.identity_document = dict(identity_document) if identity_document is not None else None
+        self.device_credential = dict(device_credential) if device_credential is not None else None
+        if any(stream.startswith("device-history:") for stream in self.streams):
+            if (self.identity_document is None or self.identity_document.get("one_id") != one_id
+                    or self.device_credential is None
+                    or self.device_credential.get("one_id") != one_id):
+                raise AgentNetworkAdapterError("device-history streams require the current ONE ID document and device credential")
         self.batch_size = batch_size
         self.last_discovery_count = 0
 
@@ -87,8 +96,10 @@ class AgentSessionNetworkAdapter:
         for stream in self.streams:
             existing = self.store.inbox(self.one_id, stream, limit=500)
             after = max((item["sequence"] for item in existing), default=0)
-            messages = await session.export_messages(stream, after_sequence=after,
-                                                     limit=self.batch_size)
+            messages = await session.export_messages(
+                stream, after_sequence=after, limit=self.batch_size,
+                identity_document=self.identity_document if stream.startswith("device-history:") else None,
+                device_credential=self.device_credential if stream.startswith("device-history:") else None)
             if not messages:
                 continue
             if any(item.get("one_id") != self.one_id or item.get("stream_id") != stream
