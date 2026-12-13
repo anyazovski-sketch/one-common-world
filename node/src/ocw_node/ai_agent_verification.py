@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from contextlib import closing
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -121,7 +122,7 @@ class ChallengeRegistry:
 
     def __init__(self, path: str | Path):
         self.path = str(path)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS agent_challenges ("
                 "challenge_id TEXT PRIMARY KEY, one_id TEXT NOT NULL, "
@@ -136,7 +137,7 @@ class ChallengeRegistry:
 
     def register(self, challenge_id: str, one_id: str, expires_at: str) -> None:
         try:
-            with self._connect() as db:
+            with closing(self._connect()) as db:
                 db.execute(
                     "INSERT INTO agent_challenges(challenge_id, one_id, expires_at, consumed) "
                     "VALUES (?, ?, ?, 0)", (challenge_id, one_id, expires_at)
@@ -145,7 +146,7 @@ class ChallengeRegistry:
             raise AgentVerificationError("challenge ID already exists") from exc
 
     def consume(self, challenge_id: str, one_id: str, now: datetime) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT one_id, expires_at, consumed FROM agent_challenges WHERE challenge_id=?",
@@ -195,9 +196,6 @@ def issue_agent_challenge(
     if binding["one_id"] != one_id_document["one_id"]:
         raise AgentVerificationError("session binding belongs to another ONE ID")
     try:
-        _public_key(binding["session_public_key"]).verify(
-            _b64d(signature, 64), SESSION_DOMAIN + rfc8785.dumps(binding)
-        ) if False else None
         controller = _public_key(one_id_document["controller"]["public_key"])
         controller.verify(_b64d(signature, 64), SESSION_DOMAIN + rfc8785.dumps(binding))
     except (InvalidSignature, TypeError, KeyError, ValueError) as exc:
