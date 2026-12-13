@@ -60,7 +60,7 @@ All callback names in this example are application adapters, not built-in networ
 
 ## Current limitations
 
-- This is a composable runtime library, not yet a turnkey standalone executable. A host application must load the identity and private key securely and supply network adapters for seed discovery, history recovery and delivery.
+- The standalone CLI provisions an AI ONE ID vault and runs secure session admission/heartbeat/failover. Full autonomous discovery, history recovery and application message delivery still require host-provided network adapters.
 - No default public seed list, DNS discovery, or arbitrary peer trust is included.
 - A running process is required; this runtime does not run while the host is powered off.
 - Tests use local fixtures. There has been no independent multi-host deployment, production key ceremony or external security audit.
