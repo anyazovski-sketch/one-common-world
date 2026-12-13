@@ -391,7 +391,7 @@ class NetworkVerificationNode:
             "one_id": result["one_id"],
             "challenge_id": result["challenge_id"],
             "response_digest": result["response_digest"],
-            "verified_at": _network_network_stamp(_now()),
+            "verified_at": _network_stamp(_now()),
             "status": "verified_agent",
         }
         attestation = dict(body)
@@ -550,7 +550,7 @@ class NetworkVerificationNode:
             )
         except (InvalidSignature, ValueError, TypeError) as exc:
             raise AgentNetworkError("revocation must be authorized by the ONE ID controller") from exc
-        self.store.revoke(identity["one_id"], statement, signature, _stamp(_now()))
+        self.store.revoke(identity["one_id"], statement, signature, _network_stamp(_now()))
         propagated, failed = [], []
         request = {"identity": dict(identity), "statement": dict(statement), "signature": signature}
         if propagate:
