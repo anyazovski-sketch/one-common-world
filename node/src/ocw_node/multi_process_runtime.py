@@ -168,6 +168,18 @@ async def run_validator(manifest: str | Path, validator_id: str) -> None:
         guardian=GuardianNode(validator_id, private_key, state_root / "guardian.sqlite3"),
     )
     address = await node.start(selected["bind_host"], selected["p2p_port"])
+    # A returning validator first catches up from a pinned peer. Network absence is
+    # tolerated during initial cluster formation; invalid certified history is not.
+    sync_errors = []
+    for peer_validator_id, (peer_host, peer_port) in consensus_peers.items():
+        try:
+            sync_result = await node.synchronize_one_id_from_peer(
+                peer_validator_id, peer_host, peer_port, limit=100)
+            if sync_result["certificates_imported"]:
+                print(json.dumps({"event": "certified_history_synced", **sync_result}), flush=True)
+            break
+        except (OSError, asyncio.TimeoutError) as exc:
+            sync_errors.append(f"{peer_validator_id}: {exc}")
     print(json.dumps({
         "event": "validator_started",
         "network_id": document["network_id"],
