@@ -420,7 +420,7 @@ class TreasuryLedger:
             rules = {
                 "REFERENDUM_VOTE": ("VOTER", "100"),
                 "ACCEPTED_INITIATIVE": ("ORIGINAL_AUTHOR", "10000"),
-                "ORIGINAL_CREATOR_MAINNET": ("ORIGINAL_CREATOR", "100000000"),
+                "ORIGINAL_CREATOR_MAINNET": ("ORIGINAL_CREATOR", "10000000000000"),
             }
             if rules.get(payload["reward_type"]) != (
                     payload["beneficiary_role"], payload["amount_atomic"]):
@@ -627,7 +627,7 @@ class TreasuryLedger:
         reward_rules = {
             "REFERENDUM_VOTE": ("VOTER", "100"),
             "ACCEPTED_INITIATIVE": ("ORIGINAL_AUTHOR", "10000"),
-            "ORIGINAL_CREATOR_MAINNET": ("ORIGINAL_CREATOR", "100000000"),
+            "ORIGINAL_CREATOR_MAINNET": ("ORIGINAL_CREATOR", "10000000000000"),
         }
         rule = reward_rules.get(payload["reward_type"])
         if rule is None or (payload["beneficiary_role"], payload["amount_atomic"]) != rule:
