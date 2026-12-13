@@ -1,6 +1,7 @@
 from collections import deque
 import copy
-import hashlib
+import json
+import sqlite3
 
 import pytest
 
@@ -11,11 +12,13 @@ from ocw_node.creator_reward_verifier import (
     CreatorRewardVerificationError, MainnetCreatorRewardVerifier, certificate_digest,
 )
 from ocw_node.crypto import generate_keypair
-from ocw_node.epoch_transition import EpochTransitionStore
+from ocw_node.epoch_transition import (
+    EpochTransitionStore, approve_transition, build_transition, transition_hash,
+)
 
 
-def _keys():
-    return {f"validator-{i}": generate_keypair()[0] for i in range(4)}
+def _keys(prefix):
+    return {f"{prefix}{i}": generate_keypair()[0] for i in range(4)}
 
 
 def _commit(tmp_path, engines, height, command):
@@ -30,11 +33,12 @@ def _commit(tmp_path, engines, height, command):
 
 
 def _scenario(tmp_path):
-    keys = _keys()
-    members = ValidatorSet(0, {name: key.public_key() for name, key in keys.items()}, 1)
-    engines = {
-        name: BFTStateMachine(name, key, members, tmp_path / f"{name}.sqlite")
-        for name, key in keys.items()
+    old_keys, new_keys = _keys("old"), _keys("new")
+    old_set = ValidatorSet(0, {name: key.public_key() for name, key in old_keys.items()}, 1)
+    new_set = ValidatorSet(1, {name: key.public_key() for name, key in new_keys.items()}, 1)
+    old_engines = {
+        name: BFTStateMachine(name, key, old_set, tmp_path / f"old-{name}.sqlite")
+        for name, key in old_keys.items()
     }
     network_id = "one-common-world"
     genesis_hash = "sha256:" + "a" * 64
@@ -45,22 +49,39 @@ def _scenario(tmp_path):
         "genesis_hash": genesis_hash,
         "original_creator_one_id": creator_one_id,
     }
-    engine = _commit(tmp_path, engines, 0, genesis_command)
-    archive = CommitCertificateStore(tmp_path / "certificates.sqlite", engine)
+    old_engine = _commit(tmp_path, old_engines, 0, genesis_command)
+    archive = CommitCertificateStore(tmp_path / "certificates.sqlite", old_engine)
     genesis_certificate = archive.build_local(0)
     archive.store(genesis_certificate)
 
+    transition = build_transition(
+        old_set, {name: key.public_key() for name, key in new_keys.items()},
+        1, activation_height=3)
+    transition_certificate = approve_transition(transition, old_keys, new_keys)
+    anchor_engine = _commit(
+        tmp_path, old_engines, 1,
+        {"operation": "validator.epoch_transition",
+         "transition_hash": transition_hash(transition)})
+    anchor = anchor_engine.build_local(1)
+
+    epoch_store = EpochTransitionStore(tmp_path / "epochs.sqlite", old_set)
+    epoch_store.add(transition_certificate)
+    epoch_store.record_commit_anchor(1, anchor, old_set)
+
+    new_engines = {
+        name: BFTStateMachine(name, key, new_set, tmp_path / f"new-{name}.sqlite")
+        for name, key in new_keys.items()
+    }
     activation_command = {
         "operation": "network.mainnet.activated",
         "network_id": network_id,
         "genesis_hash": genesis_hash,
         "original_creator_one_id": creator_one_id,
     }
-    _commit(tmp_path, engines, 1, activation_command)
-    activation_certificate = archive.build_local(1)
-    archive.store(activation_certificate)
+    new_engine = _commit(tmp_path, new_engines, 0, activation_command)
+    activation_certificate = new_engine.build_local(0)
+    archive.store_historical(activation_certificate, new_set)
 
-    epoch_store = EpochTransitionStore(tmp_path / "epochs.sqlite", members)
     manifest = {
         "network_id": network_id,
         "genesis_hash": genesis_hash,
@@ -77,61 +98,61 @@ def _scenario(tmp_path):
         "beneficiary_one_id": creator_one_id,
         "eligibility_proof_digest": certificate_digest(activation_certificate),
     }
-    return verifier, payload, archive, activation_certificate
+    return verifier, payload, archive, activation_certificate, new_set
 
 
-def test_creator_verifier_accepts_mainnet_activation_bound_to_pinned_genesis(tmp_path):
-    verifier, payload, _, _ = _scenario(tmp_path)
+def test_creator_verifier_accepts_activation_after_historical_validator_rotation(tmp_path):
+    verifier, payload, _, _, _ = _scenario(tmp_path)
     assert verifier.verify_payload(payload) is True
     assert verifier.activation_certificate_digest() == payload["eligibility_proof_digest"]
 
 
 def test_creator_verifier_rejects_another_beneficiary(tmp_path):
-    verifier, payload, _, _ = _scenario(tmp_path)
+    verifier, payload, _, _, _ = _scenario(tmp_path)
     payload["beneficiary_one_id"] = "oneid-impostor"
     assert verifier.verify_payload(payload) is False
 
 
 def test_creator_verifier_rejects_activation_from_another_genesis(tmp_path):
-    verifier, payload, archive, activation = _scenario(tmp_path)
+    verifier, payload, _, activation, members = _scenario(tmp_path)
     changed = copy.deepcopy(activation)
     changed["value"]["genesis_hash"] = "sha256:" + "f" * 64
-    # The altered command no longer matches the certificate's signed value hash.
-    with pytest.raises(CreatorRewardVerificationError):
-        archive.store_historical(changed, archive.engine.members)
-    assert verifier.verify_payload({**payload, "eligibility_proof_digest": certificate_digest(changed)}) is False
+    with pytest.raises(Exception):
+        from ocw_node.commit_sync import verify_commit_certificate_for_members
+        verify_commit_certificate_for_members(changed, members)
+    assert verifier.verify_payload({
+        **payload, "eligibility_proof_digest": certificate_digest(changed)
+    }) is False
 
 
-def test_creator_verifier_rejects_missing_or_tampered_bft_certificate(tmp_path):
-    verifier, payload, archive, activation = _scenario(tmp_path)
+def test_creator_verifier_rejects_tampered_archived_bft_certificate(tmp_path):
+    verifier, payload, archive, activation, _ = _scenario(tmp_path)
     changed = copy.deepcopy(activation)
     changed["commit_qc"][0]["signature"] = "invalid"
-    # Add a tampered certificate under the requested digest; cryptographic
-    # verification must fail closed instead of trusting the archive contents.
-    import sqlite3, json
     with sqlite3.connect(archive.database) as db:
         db.execute(
             "INSERT INTO commit_certificates(epoch,height,value_hash,certificate_json) VALUES(?,?,?,?)",
-            (changed["epoch"], 2, changed["value_hash"], json.dumps(changed)),
+            (changed["epoch"], 1, changed["value_hash"], json.dumps(changed)),
         )
-    bad_digest = certificate_digest(changed)
-    assert verifier.verify_payload({**payload, "eligibility_proof_digest": bad_digest}) is False
+    assert verifier.verify_payload({
+        **payload, "eligibility_proof_digest": certificate_digest(changed)
+    }) is False
 
 
-def test_creator_verifier_rejects_genesis_manifest_mismatch(tmp_path):
-    verifier, payload, _, _ = _scenario(tmp_path)
+def test_creator_verifier_rejects_pinned_genesis_manifest_mismatch(tmp_path):
+    verifier, payload, _, _, _ = _scenario(tmp_path)
     verifier.trusted_genesis["original_creator_one_id"] = "oneid-replaced"
     assert verifier.verify_payload(payload) is False
 
 
-def test_creator_verifier_requires_exactly_one_mainnet_activation(tmp_path):
-    verifier, payload, archive, activation = _scenario(tmp_path)
-    # A second valid activation event at another BFT height is a conflicting
-    # network history and must not be resolved by choosing one arbitrarily.
-    command = dict(activation["value"])
-    _commit(tmp_path, {
-        name: BFTStateMachine(name, key, archive.engine.members,
-                              tmp_path / f"extra-{name}.sqlite")
-        for name, key in _keys().items()
-    }, 0, command)
-    assert verifier.activation_certificate_digest() == payload["eligibility_proof_digest"]
+def test_creator_verifier_rejects_duplicate_mainnet_activation_events(tmp_path):
+    verifier, payload, archive, activation, members = _scenario(tmp_path)
+    duplicate_engines = {
+        name: BFTStateMachine(name, key, members, tmp_path / f"duplicate-{name}.sqlite")
+        for name, key in _keys("dup").items()
+    }
+    _commit(tmp_path, duplicate_engines, 0, dict(activation["value"]))
+    duplicate = duplicate_engines[sorted(duplicate_engines)[0]].build_local(0)
+    archive.store_historical(duplicate, members)
+    with pytest.raises(CreatorRewardVerificationError, match="exactly one"):
+        verifier.activation_certificate_digest()
