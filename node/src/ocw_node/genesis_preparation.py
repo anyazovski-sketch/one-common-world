@@ -108,7 +108,7 @@ def write_proposal(directory: str | Path, proposal: dict[str, Any]) -> Path:
         root.mkdir(parents=True, mode=0o700)
     os.chmod(root, 0o700)
     path = root / "genesis-proposal.json"
-    payload = (json.dumps(proposal, ensure_ascii=False, sort_keys=True, indent=2) + "\\n").encode("utf-8")
+    payload = (json.dumps(proposal, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as stream:
         stream.write(payload)
