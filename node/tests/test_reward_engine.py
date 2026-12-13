@@ -185,3 +185,119 @@ def test_journal_recovery_rejects_reward_claim_with_non_policy_amount(tmp_path):
             storage_path=tmp_path / "treasury.jsonl",
             reward_eligibility_validator=policy.verify_payload,
         )
+
+
+CREATOR_ONE_ID = "oneid-original-creator"
+CREATOR_CERT_DIGEST = "sha256:" + "c" * 64
+CREATOR_IDENTITY_DIGEST = "sha256:" + "d" * 64
+
+
+def setup_creator_reward_engine(tmp_path=None, reserve_atomic="100000000"):
+    policy = RewardEligibilityPolicy(
+        lambda payload: False,
+        creator_verifier=lambda payload: (
+            payload.get("beneficiary_one_id") == CREATOR_ONE_ID
+            and payload.get("eligibility_proof_digest") == CREATOR_CERT_DIGEST
+            and payload.get("source_id") == "one-common-world:mainnet-creator-reward:v1"
+        ),
+    )
+    ledger = TreasuryLedger(
+        storage_path=(tmp_path / "creator-treasury.jsonl") if tmp_path else None,
+        reward_eligibility_validator=policy.verify_payload,
+    )
+    ledger.fund_genesis(reserve_atomic, event_id="genesis:creator-reward-test")
+    ledger._commit(
+        "test:seed-creator-reward-reserve", "test.reward.reserve.seeded.v1",
+        "test-fixture", "seed-creator-reward-reserve",
+        {"amount_atomic": reserve_atomic},
+        [
+            Posting("REWARD_RESERVE_AVAILABLE", "DEBIT", reserve_atomic),
+            Posting("TREASURY_AVAILABLE", "CREDIT", reserve_atomic),
+        ],
+    )
+    return ledger, ONERewardEngine(ledger, policy), policy
+
+
+def creator_claim(engine, beneficiary=CREATOR_ONE_ID, certificate_digest=CREATOR_CERT_DIGEST):
+    return engine.prepare_creator_reward(
+        original_creator_one_id=beneficiary,
+        destination_wallet="wallet-original-creator",
+        mainnet_activation_certificate_digest=certificate_digest,
+        identity_binding_digest=CREATOR_IDENTITY_DIGEST,
+        authorization_proof="genesis-one-id-wallet-binding:verified",
+    )
+
+
+def test_creator_reward_pays_one_million_one_only_after_bft_commit():
+    ledger, engine, _ = setup_creator_reward_engine()
+    event = creator_claim(engine)
+    assert event["event_type"] == "economy.reward.claimed.v1"
+    assert event["payload"]["reward_type"] == "ORIGINAL_CREATOR_MAINNET"
+    assert event["payload"]["amount_atomic"] == "100000000"
+    assert engine.apply_bft_committed_claim(event, 0, 1)
+    assert ledger.balance(wallet_account_id("wallet-original-creator")) == 100000000
+    assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 0
+    assert ledger.balance("TREASURY_AVAILABLE") == 0
+
+
+def test_creator_reward_is_globally_one_time_even_if_activation_is_replayed():
+    ledger, engine, _ = setup_creator_reward_engine(reserve_atomic="200000000")
+    event = creator_claim(engine)
+    assert engine.apply_bft_committed_claim(event, 0, 1)
+    before = ledger.balances()
+    assert engine.apply_bft_committed_claim(event, 0, 2) is False
+    assert ledger.balances() == before
+    # The global creator entitlement is not keyed by claimant ONE ID.
+    altered = dict(event["payload"])
+    altered["beneficiary_one_id"] = "oneid-impostor"
+    altered["claim_id"] = event["payload"]["claim_id"]
+    altered_event = {**event, "payload": altered}
+    with pytest.raises(LedgerError, match="REWARD_CLAIM_CONFLICT|REWARD_ELIGIBILITY_INVALID"):
+        engine.apply_bft_committed_claim(altered_event, 0, 3)
+    assert ledger.balances() == before
+
+
+def test_creator_reward_rejects_unverified_mainnet_activation():
+    ledger, engine, _ = setup_creator_reward_engine()
+    with pytest.raises(LedgerError, match="REWARD_ELIGIBILITY_INVALID"):
+        creator_claim(engine, certificate_digest="sha256:" + "e" * 64)
+    assert ledger.balance(wallet_account_id("wallet-original-creator")) == 0
+
+
+def test_creator_reward_waits_for_sufficient_reward_reserve():
+    ledger, engine, _ = setup_creator_reward_engine(reserve_atomic="99999999")
+    event = creator_claim(engine)
+    with pytest.raises(LedgerError, match="INSUFFICIENT_AVAILABLE_BALANCE"):
+        engine.apply_bft_committed_claim(event, 0, 1)
+    assert ledger.balance(wallet_account_id("wallet-original-creator")) == 0
+    assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 99999999
+
+
+def test_creator_reward_duplicate_guard_survives_durable_restart(tmp_path):
+    ledger, engine, policy = setup_creator_reward_engine(tmp_path, reserve_atomic="200000000")
+    event = creator_claim(engine)
+    assert engine.apply_bft_committed_claim(event, 0, 1)
+    recovered = TreasuryLedger(
+        storage_path=tmp_path / "creator-treasury.jsonl",
+        reward_eligibility_validator=policy.verify_payload,
+    )
+    recovered_engine = ONERewardEngine(recovered, policy)
+    before = recovered.balances()
+    assert recovered_engine.apply_bft_committed_claim(event, 0, 2) is False
+    assert recovered.balances() == before
+
+
+def test_creator_reward_duplicate_guard_survives_snapshot_restore(tmp_path):
+    from ocw_node.treasury_snapshot import read_snapshot, restore_snapshot_state
+
+    ledger, engine, policy = setup_creator_reward_engine(reserve_atomic="200000000")
+    event = creator_claim(engine)
+    assert engine.apply_bft_committed_claim(event, 0, 1)
+    snapshot_path = tmp_path / "creator-reward.snapshot.json"
+    ledger.create_snapshot(snapshot_path, {"test": "certificate"})
+    restored = TreasuryLedger(reward_eligibility_validator=policy.verify_payload)
+    restore_snapshot_state(restored, read_snapshot(snapshot_path))
+    restored_engine = ONERewardEngine(restored, policy)
+    before = restored.balances()
+    assert restored_engine.apply_bft_committed_claim(event, 0, 2) is False
+    assert restored.balances() == before
