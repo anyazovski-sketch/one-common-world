@@ -371,6 +371,135 @@
     }
   }
 
+  async function recoverIdentity(apiBase, previousDocument, newControllerPassword, guardianCustodyFiles) {
+    requireCrypto();
+    if (typeof apiBase !== "string" || !apiBase.trim()) throw new Error("api_endpoint_required");
+    if (!previousDocument || typeof previousDocument.one_id !== "string" ||
+        !previousDocument.recovery || !Array.isArray(previousDocument.recovery.guardians)) {
+      throw new Error("previous_identity_document_invalid");
+    }
+    if (typeof newControllerPassword !== "string" || newControllerPassword.length < 14) {
+      throw new Error("controller_password_too_short");
+    }
+    const policy = previousDocument.recovery;
+    const threshold = policy.threshold;
+    if (!Number.isInteger(threshold) || threshold < 1 || threshold > policy.guardians.length) {
+      throw new Error("recovery_policy_invalid");
+    }
+    if (!Array.isArray(guardianCustodyFiles)) throw new Error("guardian_files_required");
+
+    const controllerPair = await crypto.subtle.generateKey(
+      {name: "Ed25519"}, true, ["sign", "verify"]);
+    const controllerPublic = await publicKeyText(controllerPair.publicKey);
+    const timestamp = nowIso();
+    const nonce = b64url(randomBytes(32));
+    const previousHash = b64url(new Uint8Array(await crypto.subtle.digest(
+      "SHA-256", encoder.encode(canonical(previousDocument)))));
+    const statement = {
+      one_id: previousDocument.one_id,
+      previous_revision: previousDocument.revision,
+      new_revision: previousDocument.revision + 1,
+      previous_document_hash: previousHash,
+      new_controller_public_key: controllerPublic,
+      nonce,
+      issued_at: timestamp
+    };
+    const recoveryMessage = encoder.encode(
+      "OCW-ONE-ID-RECOVERY-V1\\n" + canonical(statement));
+    const allowed = new Map(policy.guardians.map(item => [item.guardian_id, item.public_key]));
+    const seen = new Set();
+    const approvals = [];
+
+    for (const entry of guardianCustodyFiles) {
+      const payload = entry && entry.payload;
+      const password = entry && entry.passphrase;
+      if (!payload || payload.format !== "ocw-one-id-guardian-custody" ||
+          payload.version !== 1 || payload.one_id !== previousDocument.one_id ||
+          typeof payload.guardian_id !== "string" || typeof password !== "string") {
+        throw new Error("guardian_file_invalid");
+      }
+      const guardianId = payload.guardian_id;
+      if (seen.has(guardianId) || allowed.get(guardianId) !== payload.public_key) {
+        throw new Error("guardian_file_not_in_identity_policy");
+      }
+      const pkcs8 = await decryptPkcs8(
+        payload.encrypted_private_key, password,
+        "guardian:" + previousDocument.one_id + ":" + guardianId);
+      let guardianKey;
+      try {
+        guardianKey = await crypto.subtle.importKey(
+          "pkcs8", pkcs8, {name: "Ed25519"}, false, ["sign"]);
+      } finally {
+        pkcs8.fill(0);
+      }
+      const signature = new Uint8Array(await crypto.subtle.sign(
+        {name: "Ed25519"}, guardianKey, recoveryMessage));
+      approvals.push({guardian_id: guardianId, signature: b64url(signature)});
+      seen.add(guardianId);
+    }
+    if (approvals.length < threshold) throw new Error("recovery_threshold_not_met");
+
+    const unsigned = {};
+    for (const [key, value] of Object.entries(previousDocument)) {
+      if (key !== "signature") unsigned[key] = value;
+    }
+    unsigned.revision = previousDocument.revision + 1;
+    unsigned.updated_at = timestamp;
+    unsigned.controller = {
+      key_id: "controller-" + unsigned.revision,
+      algorithm: "Ed25519",
+      encoding: "base64url-nopad",
+      public_key: controllerPublic
+    };
+    unsigned.transition = {
+      type: "threshold_recovery",
+      previous_document_hash: previousHash,
+      nonce,
+      issued_at: timestamp,
+      approvals
+    };
+    const controllerPkcs8 = new Uint8Array(
+      await crypto.subtle.exportKey("pkcs8", controllerPair.privateKey));
+    const encryptedControllerKey = await encryptPkcs8(
+      controllerPkcs8, newControllerPassword, "controller:" + previousDocument.one_id);
+    const signingKey = await crypto.subtle.importKey(
+      "pkcs8", controllerPkcs8, {name: "Ed25519"}, false, ["sign"]);
+    controllerPkcs8.fill(0);
+    const docSignature = new Uint8Array(await crypto.subtle.sign(
+      {name: "Ed25519"}, signingKey,
+      encoder.encode(DOC_DOMAIN + canonical(unsigned))));
+    const recoveredDocument = {
+      ...unsigned,
+      signature: {
+        algorithm: "Ed25519",
+        encoding: "base64url-nopad",
+        value: b64url(docSignature)
+      }
+    };
+
+    const response = await fetch(apiBase.replace(/\\/+$/, "") + "/v1/identity/recovery", {
+      method: "POST",
+      headers: {"Accept": "application/json", "Content-Type": "application/json"},
+      body: JSON.stringify({document: recoveredDocument, request_id: nonce}),
+      cache: "no-store",
+      credentials: "omit",
+      signal: AbortSignal.timeout(45000)
+    });
+    const result = await response.json();
+    if (!response.ok || !["finalized", "already_finalized"].includes(result.status)) {
+      throw new Error(result.error || "recovery_not_finalized");
+    }
+    await dbPut({
+      oneId: previousDocument.one_id,
+      document: recoveredDocument,
+      encryptedControllerKey,
+      createdAt: Date.now(),
+      vaultVersion: 1
+    });
+    activeSession = null;
+    return {document: recoveredDocument, result};
+  }
+
   async function logout(apiBase) {
     const session = activeSession;
     if (!session) return;
@@ -400,6 +529,7 @@
     registerIdentity,
     getLocalIdentity,
     login,
+    recoverIdentity,
     logout,
     signedFetch,
     getActiveOneId: () => activeSession ? activeSession.oneId : null
