@@ -1238,6 +1238,10 @@ validator IDs/keys, and computes the canonical validator-set and Genesis hashes.
 It creates an unsigned proposal only. It does not generate validator keys,
 collect signatures, finalize BFT height zero, or deploy Mainnet.
 
+## Four-host Genesis Operator qualification
+
+Before any real Genesis Ceremony, follow the [four-independent-computer qualification runbook](../protocol/one-id/OCW-0.1-GENESIS-OPERATOR-FOUR-HOST-QUALIFICATION.md). It uses disposable test keys and a test-only proposal, includes positive and negative checks, and explicitly does not create or finalize Mainnet Genesis.
+
 ## Independent Genesis validator operator workflow
 
 Each of the four initial operators must create a key vault on their own
