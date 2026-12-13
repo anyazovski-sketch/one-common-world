@@ -283,32 +283,66 @@ async def _rpc(private_key: Ed25519PrivateKey, trusted: dict[str, Ed25519PublicK
 
 
 async def propose_demo(manifest: str | Path, timeout: float = 15) -> dict[str, Any]:
+    """Finalize the unanimous Genesis at height zero, then submit a demo identity."""
     document, _, root = _load_manifest(manifest)
-    members, normalized = _cluster_objects(document, root)
+    _, normalized = _cluster_objects(document, root)
     ordered = sorted((item for item, _ in normalized), key=lambda item: item["validator_id"])
-    leader = ordered[0]
-    client = ordered[-1]
+    leader, client = ordered[0], ordered[-1]
     client_key = _read_private_key((root / client["private_key_file"]).resolve())
     trusted = {item["node_id"]: public for item, public in normalized}
-    controller = client_key
-    guardians = [(item["validator_id"], public) for item, public in normalized]
+    ceremony = strict_json_loads((root / "genesis-ceremony.json").read_text(encoding="utf-8"))
+    pin = strict_json_loads((root / "genesis-trust-pin.json").read_text(encoding="utf-8"))
+    genesis_command = build_network_genesis_command(ceremony)
+    genesis_result = await _rpc(
+        client_key, trusted, leader["node_id"], leader["bind_host"], leader["p2p_port"],
+        "consensus.propose", {"height": 0, "value": genesis_command}, timeout=timeout,
+    )
+    deadline = time.monotonic() + timeout
+    finalized: set[str] = set()
+    last_errors: dict[str, str] = {}
+    while time.monotonic() < deadline:
+        finalized.clear()
+        last_errors.clear()
+        for item in ordered:
+            try:
+                status = await _rpc(
+                    client_key, trusted, item["node_id"], item["bind_host"], item["p2p_port"],
+                    "genesis.finalized.get", {}, timeout=min(timeout, 3),
+                )
+                record = status.get("finalized")
+                if (isinstance(record, dict)
+                        and record.get("ceremony_digest") == pin["proposal_digest"]
+                        and record.get("command", {}).get("genesis_hash") == genesis_command["genesis_hash"]):
+                    finalized.add(item["validator_id"])
+                else:
+                    last_errors[item["validator_id"]] = "Genesis is not durably applied"
+            except Exception as exc:
+                last_errors[item["validator_id"]] = str(exc)[:180]
+        if len(finalized) == len(ordered):
+            break
+        await asyncio.sleep(0.1)
+    if len(finalized) != len(ordered):
+        raise MultiProcessRuntimeError(
+            "Genesis BFT finalization did not reach every initial validator: "
+            + json.dumps(last_errors, sort_keys=True)
+        )
     identity = create_one_id(
-        "human", controller, guardians, recovery_threshold=2,
+        "human", client_key, [(item["validator_id"], public) for item, public in normalized],
+        recovery_threshold=2,
         display_name="ONE COMMON WORLD local BFT runtime qualification",
     )
     command = {"operation": "identity.genesis", "document": identity}
     result = await _rpc(
         client_key, trusted, leader["node_id"], leader["bind_host"], leader["p2p_port"],
-        "consensus.propose", {"height": 0, "value": command}, timeout=timeout,
+        "consensus.propose", {"height": 2, "value": command}, timeout=timeout,
     )
     return {
-        "submitted": True,
-        "leader": leader["validator_id"],
-        "height": 0,
-        "one_id": identity["one_id"],
-        "document": identity,
+        "submitted": True, "leader": leader["validator_id"],
+        "genesis_height": 0, "genesis_hash": genesis_command["genesis_hash"],
+        "genesis_finalized_by": sorted(finalized), "genesis_rpc_result": genesis_result,
+        "height": 1, "one_id": identity["one_id"], "document": identity,
         "rpc_result": result,
-        "note": "Local qualification only; this identity is a test fixture.",
+        "note": "Local qualification only; generated Genesis and identity are test fixtures.",
     }
 
 
