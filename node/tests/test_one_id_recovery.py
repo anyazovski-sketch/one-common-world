@@ -49,6 +49,7 @@ class _Peer:
     def __init__(self, packages, histories):
         self.packages = packages
         self.histories = histories
+        self.tips = {epoch: len(items) - 1 for epoch, items in histories.items()}
 
     async def request(self, peer_id, host, port, message_type, payload):
         if message_type == "consensus.epoch.get":
@@ -57,7 +58,7 @@ class _Peer:
             epoch = payload["epoch"]
             start = payload["start_height"]
             items = self.histories[epoch]
-            tip = len(items) - 1
+            tip = self.tips[epoch]
             return {"epoch": epoch, "start_height": start, "tip_height": tip,
                     "certificates": items[start:start + payload["limit"]]}
         raise AssertionError(message_type)
@@ -127,7 +128,7 @@ def test_one_id_history_rejects_tampered_old_epoch_anchor(tmp_path):
 
     peer, epochs, registry, archive, genesis, updated, anchor = _scenario(tmp_path)
     peer.packages[0]["commit_certificate"] = dict(anchor)
-    peer.packages[0]["commit_certificate"]["commit_qc"] = anchor["commit_qc"][:-1]
+    peer.packages[0]["commit_certificate"]["commit_qc"][0]["signature"] = "invalid-signature"
     recovery = OneIDHistoryRecovery(archive, epochs, registry)
 
     with pytest.raises(OneIDHistoryRecoveryError, match="failed closed|historical"):
