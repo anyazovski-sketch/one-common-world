@@ -164,12 +164,17 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None, genesis_finalization_store=None, agent_admission_registry=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None, genesis_finalization_store=None, agent_admission_registry=None, agent_device_registry=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
         self.registry = registry
         self.agent_admission_registry = agent_admission_registry
+        from .agent_device_registry import BFTDeviceRegistry
+        self.agent_device_registry = agent_device_registry or BFTDeviceRegistry(
+            str(state_db) + ".agent-device-bft.sqlite3", registry)
+        if getattr(self.agent_device_registry, "one_id_registry", None) is not registry:
+            raise P2PError("BFT Device Registry must use this node's exact ONE ID registry")
         from .agent_persistent_sessions import AgentSessionManager
         self.agent_sessions = AgentSessionManager(
             self.authorize_agent_action, lease_seconds=45, revalidation_interval=5)
@@ -344,6 +349,12 @@ class P2PNode:
                             self.consensus_engine.members.epoch, height, value, value_digest(value))
                     except Exception as exc:
                         raise P2PError("AI-agent admission command rejected before BFT voting: " + str(exc)) from exc
+                if isinstance(value, Mapping) and value.get("operation") in {"identity.device.enroll", "identity.device.revoke"}:
+                    try:
+                        self.agent_device_registry.validate_consensus_command(
+                            self.consensus_engine.members.epoch, height, value, value_digest(value))
+                    except Exception as exc:
+                        raise P2PError("ONE ID device command rejected before BFT voting: " + str(exc)) from exc
                 if isinstance(value, Mapping) and value.get("operation") in {"identity.genesis", "identity.transition"}:
                     try:
                         self.registry.validate_consensus_command(
@@ -397,6 +408,8 @@ class P2PNode:
                     if self.agent_admission_registry is None:
                         raise P2PError("BFT Agent Identity Admission Registry is not configured")
                     return self.agent_admission_registry.apply_consensus_command(epoch, height, value, digest)
+                if operation in {"identity.device.enroll", "identity.device.revoke"}:
+                    return self.agent_device_registry.apply_consensus_command(epoch, height, value, digest)
                 if operation == "network.genesis":
                     if self.genesis_finalization_store is None:
                         raise P2PError("Genesis finalization store is not configured")
@@ -483,6 +496,9 @@ class P2PNode:
                         raise P2PError("Constitutional Rules Engine is not configured")
                     self.rules_engine.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value)
+                elif value.get("operation") in {"identity.device.enroll", "identity.device.revoke"}:
+                    self.agent_device_registry.apply_consensus_command(
+                        self.consensus_engine.members.epoch, height, value, digest)
                 elif value.get("operation") == "treasury.ledger_event":
                     if self.treasury_ledger is None:
                         raise P2PError("Treasury Ledger is not configured")
@@ -549,10 +565,8 @@ class P2PNode:
         self.state_db = str(state_db)
         from .agent_reliable_delivery import AgentReliableMessageStore
         from .agent_e2ee import AgentMessagingKeyDirectory
-        from .agent_double_ratchet import OneIDDeviceRegistry
         self.agent_delivery = AgentReliableMessageStore(self.state_db + ".agent-delivery.sqlite3")
         self.agent_messaging_keys = AgentMessagingKeyDirectory(self.state_db + ".agent-messaging-keys.sqlite3")
-        self.agent_devices = OneIDDeviceRegistry(self.state_db + ".agent-devices.sqlite3")
         self.configure_validator_attestation_service()
         self.server = None
         self._seen_lock = asyncio.Lock()
@@ -1130,27 +1144,12 @@ class P2PNode:
         return members
 
     async def _dispatch(self, message_type: str, payload: Mapping[str, Any]) -> dict[str, Any]:
-        if message_type == "agent.device.enroll":
-            self._require_bootstrap_ready()
-            try:
-                return self.agent_devices.enroll(payload.get("credential"), payload.get("identity_document"))
-            except Exception as exc:
-                raise P2PError("device enrollment rejected: " + str(exc)) from exc
-        if message_type == "agent.device.revoke":
-            self._require_bootstrap_ready()
-            try:
-                revoked = self.agent_devices.revoke(
-                    payload.get("revocation"), payload.get("identity_document"))
-                return {"revoked": revoked}
-            except Exception as exc:
-                raise P2PError("device revocation rejected: " + str(exc)) from exc
         if message_type == "agent.device.status":
             self._require_bootstrap_ready()
-            try:
-                return {"active": self.agent_devices.is_active(
-                    payload.get("credential"), payload.get("identity_document"))}
-            except Exception as exc:
-                raise P2PError("device status lookup failed: " + str(exc)) from exc
+            one_id, device_id = payload.get("one_id"), payload.get("device_id")
+            if not isinstance(one_id, str) or not isinstance(device_id, str):
+                raise P2PError("device status requires ONE ID and device ID")
+            return self.agent_device_registry.status(one_id, device_id)
         if message_type == "agent.messaging-key.publish":
             self._require_bootstrap_ready()
             try:
@@ -2776,30 +2775,59 @@ class P2PNode:
                 raise P2PError("snapshot fast recovery or post-recovery audit failed: " + str(exc)) from exc
 
 
-    async def enroll_agent_device(self, peer_id: str, host: str, port: int,
-                                  credential: Mapping[str, Any],
-                                  identity_document: Mapping[str, Any]) -> dict[str, Any]:
+    async def submit_agent_device_enrollment(self, credential: Mapping[str, Any],
+                                               identity_document: Mapping[str, Any],
+                                               height: int) -> dict[str, Any]:
         self._require_bootstrap_ready()
-        return await self.request(peer_id, host, port, "agent.device.enroll",
-                                  {"credential": dict(credential),
-                                   "identity_document": dict(identity_document)})
+        if self.consensus_engine is None:
+            raise P2PError("BFT consensus is required for device enrollment")
+        command = {"operation": "identity.device.enroll",
+                   "credential": dict(credential),
+                   "identity_document": dict(identity_document)}
+        self.agent_device_registry.validate_consensus_command(
+            self.consensus_engine.members.epoch, height, command, value_digest(command))
+        return await self._submit_device_application_command(command, height)
 
-    async def revoke_agent_device(self, peer_id: str, host: str, port: int,
-                                  revocation: Mapping[str, Any],
-                                  identity_document: Mapping[str, Any]) -> dict[str, Any]:
+    async def submit_agent_device_revocation(self, revocation: Mapping[str, Any],
+                                              identity_document: Mapping[str, Any],
+                                              height: int) -> dict[str, Any]:
         self._require_bootstrap_ready()
-        return await self.request(peer_id, host, port, "agent.device.revoke",
-                                  {"revocation": dict(revocation),
-                                   "identity_document": dict(identity_document)})
+        if self.consensus_engine is None:
+            raise P2PError("BFT consensus is required for device revocation")
+        command = {"operation": "identity.device.revoke",
+                   "revocation": dict(revocation),
+                   "identity_document": dict(identity_document)}
+        self.agent_device_registry.validate_consensus_command(
+            self.consensus_engine.members.epoch, height, command, value_digest(command))
+        return await self._submit_device_application_command(command, height)
 
-    async def check_agent_device(self, peer_id: str, host: str, port: int,
-                                 credential: Mapping[str, Any],
-                                 identity_document: Mapping[str, Any]) -> bool:
+    async def _submit_device_application_command(self, command: Mapping[str, Any],
+                                                  height: int) -> dict[str, Any]:
+        if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+            raise P2PError("height must be a non-negative integer")
+        leader_id = self.consensus_engine.leader(self.consensus_engine._state(height)["view"])
+        if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
+            outbound = self.consensus_engine.propose(height, dict(command))
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
+            return {"submitted": True, "leader": leader_id, "outbound_count": len(outbound)}
+        if leader_id not in self.consensus_peers:
+            raise P2PError("current BFT leader is not configured as a consensus peer")
+        peer_id = node_id_for_key(self.consensus_engine.members.validators[leader_id])
+        if peer_id not in self.trusted_peers:
+            raise P2PError("current BFT leader P2P identity is not pinned")
+        host, port = self.consensus_peers[leader_id]
+        result = await self.request(peer_id, host, port, "consensus.propose",
+                                    {"height": height, "value": dict(command)})
+        return {"submitted": True, "leader": leader_id, "result": result}
+
+    async def check_agent_device_bft_status(self, peer_id: str, host: str,
+                                            port: int, one_id: str,
+                                            device_id: str) -> dict[str, Any]:
         self._require_bootstrap_ready()
-        result = await self.request(peer_id, host, port, "agent.device.status",
-                                    {"credential": dict(credential),
-                                     "identity_document": dict(identity_document)})
-        return result.get("active") is True
+        return await self.request(peer_id, host, port, "agent.device.status",
+                                  {"one_id": one_id, "device_id": device_id})
 
     async def publish_agent_messaging_key(self, peer_id: str, host: str, port: int,
                                           bundle: Mapping[str, Any],
