@@ -29,7 +29,9 @@ controlled by different organizations and independently reviewed evidence.
 Each validator receives a Cloud KMS asymmetric-signing key using
 EC_SIGN_ED25519 with SOFTWARE protection for this initial staging profile.
 Each service account receives signerVerifier access only to its own key.
-No service-account JSON keys are created.
+No service-account JSON keys are created. Asymmetric KMS keys do not support
+automatic rotation; key-version creation and public-key distribution must be
+coordinated manually with OCW's validator epoch transition process.
 
 The OCW CallbackEd25519Signer is currently a callback contract only. A
 Cloud-KMS-backed adapter that calls asymmetricSign, obtains the public key,
