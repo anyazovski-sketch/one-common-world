@@ -105,6 +105,9 @@ def test_epoch_activation_journal_exposes_pending_crash_recovery_state(tmp_path)
     assert journal.status(5) == {
         "epoch": 5, "validator_set_hash": "a" * 64, "phase": "PREPARED"
     }
+    assert journal.pending() == {
+        "epoch": 5, "validator_set_hash": "a" * 64, "phase": "PREPARED"
+    }
     # Replaying PREPARED is idempotent and remains an explicit recovery obligation.
     journal.prepare(5, "a" * 64)
     assert journal.status(5)["phase"] == "PREPARED"
