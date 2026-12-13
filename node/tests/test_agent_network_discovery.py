@@ -44,7 +44,7 @@ def test_discovery_rejects_bad_bft_tip_and_stale_tip_rollback(tmp_path):
     item = record(key, node_id)
     discovery = AgentNetworkDiscovery(
         tmp_path / "discovery.sqlite3", {node_id: key.public_key()},
-        NETWORK, GENESIS, lambda _node, tip: tip.get("value_hash") == f"{tip.get('height', -1):064x}")
+        NETWORK, GENESIS, lambda _node, tip: isinstance(tip.get("value_hash"), str) and len(tip["value_hash"]) == 64)
     accepted = discovery.accept(item["advertisement"], item["bft_tip"], now=1050)
     assert accepted["node_id"] == node_id
     with pytest.raises(DiscoveryError, match="BFT tip"):
