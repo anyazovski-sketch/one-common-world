@@ -230,6 +230,7 @@ def test_unified_bootstrap_defaults_to_non_validator_observer(tmp_path, monkeypa
         expected_genesis_validator_set_hash=validator_set_hash(node.members),
         expected_genesis_ruleset_hash=node.rules_engine.history()[0]["ruleset_hash"],
         multi_source_verifier=FakeMultiSourceVerifier(),
+        require_tls=False,
     )
     report = asyncio.run(bootstrap.run())
 
