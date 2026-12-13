@@ -818,6 +818,35 @@ class P2PNode:
             raise P2PError("BFT components switched but durable epoch activation remains pending: " + str(exc)) from exc
         return bool(active)
 
+    def recover_pending_validator_epoch_activation(self) -> dict:
+        """Reconcile a durable PREPARED marker against the verified epoch chain.
+
+        This must be called during operator-controlled startup recovery before the
+        node is admitted to signing. Each intermediate epoch is revalidated.
+        """
+        pending = self.epoch_activation_journal.pending()
+        if pending is None:
+            return {"status": "clean", "active_epoch": getattr(self.consensus_engine.members, "epoch", None)}
+        if self.consensus_engine is None or self.epoch_store is None:
+            raise P2PError("pending epoch activation requires BFT and verified epoch history")
+        target_epoch = pending["epoch"]
+        if target_epoch < self.consensus_engine.members.epoch:
+            raise P2PError("pending epoch activation is older than the active BFT engine")
+        for epoch in range(self.consensus_engine.members.epoch + 1, target_epoch + 1):
+            members = self.epoch_store.validator_set_for_epoch(epoch)
+            self.activate_verified_validator_epoch(members)
+        if self.consensus_engine.members.epoch == target_epoch:
+            members = self.epoch_store.validator_set_for_epoch(target_epoch)
+            self.activate_verified_validator_epoch(members)
+        if self.epoch_activation_journal.pending() is not None:
+            raise P2PError("validator epoch activation remains pending after recovery")
+        return {
+            "status": "recovered",
+            "active_epoch": self.consensus_engine.members.epoch,
+            "validator": bool(getattr(self.consensus_engine, "is_validator", False)
+                              and getattr(self.consensus_engine, "active", False)),
+        }
+
     def _verified_validator_set_for_epoch(self, epoch: int):
         if self.epoch_store is None:
             raise P2PError("validator epoch history is not configured")
