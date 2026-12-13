@@ -9,11 +9,13 @@ import os
 import ssl
 import stat
 from pathlib import Path
-from typing import Any\n\nfrom cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from typing import Any
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .agent_runtime import AgentRuntime
-from .agent_session_failover import AgentNodeEndpoint, AgentSessionFailoverClient
-from .crypto import strict_json_loads
+from .one_id import (create_one_id, decrypt_private_key, encrypt_private_key,
+                     verify_one_id, _public_key_from_text)
 from .one_id import (create_one_id, decrypt_private_key, encrypt_private_key,\n                     verify_one_id, _public_key_from_text)
 
 
@@ -160,7 +162,7 @@ def create_agent_identity_vault(directory: str | Path, display_name: str,
         fd = os.open(identity_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(document, stream, ensure_ascii=False, sort_keys=True, indent=2)
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         files.append(identity_path)
@@ -176,7 +178,7 @@ def create_agent_identity_vault(directory: str | Path, display_name: str,
         fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(template, stream, ensure_ascii=False, indent=2)
-            stream.write("\\n")
+            stream.write("\n")
         files.append(config_path)
     except Exception:
         for path in files:
@@ -244,7 +246,7 @@ def main() -> None:
         else:
             asyncio.run(_run(args.config))
     except KeyboardInterrupt:
-        print("\\nONE Agent Runtime stopped.")
+        print("\nONE Agent Runtime stopped.")
     except Exception as exc:
         parser.exit(2, f"ocw-agent-runtime: {type(exc).__name__}: {exc}\\n")
 
