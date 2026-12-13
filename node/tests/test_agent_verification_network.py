@@ -156,10 +156,11 @@ def test_verifier_set_requires_bft_quorum_and_https_client_rejects_plaintext(tmp
         HttpsJsonClient().request("http://127.0.0.1:9443", "GET", "/v1/credentials/one:test")
 
 
-def test_peer_nodes_require_distinct_keys_and_trusted_membership(tmp_path):
+def test_verifier_node_rejects_private_key_not_matching_pinned_identity(tmp_path):
     nodes, trusted = make_cluster(tmp_path)
-    duplicate = NetworkVerificationNode(
-        "validator-0", nodes[0].private_key, str(tmp_path / "duplicate.sqlite"),
-        trusted, quorum=3,
-    )
-    assert duplicate.verifier_id == "validator-0"
+    impostor, _ = generate_keypair()
+    with pytest.raises(AgentNetworkError, match="does not match"):
+        NetworkVerificationNode(
+            "validator-0", impostor, str(tmp_path / "impostor.sqlite"),
+            trusted, quorum=3,
+        )
