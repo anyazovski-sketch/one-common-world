@@ -166,7 +166,7 @@
 
   function makeDownload(filename, value) {
     const blob = new Blob([JSON.stringify(value, null, 2) + "\n"], {type: "application/json"});
-    return {filename, url: URL.createObjectURL(blob)};
+    return {filename, url: URL.createObjectURL(blob), payload: value};
   }
 
   async function createIdentity(options) {
