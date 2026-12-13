@@ -290,7 +290,7 @@ class HttpsVerifierPeer:
         return self.client.request(self.base_url, "POST", "/v1/credentials", {"credential": credential})
 
     def revoke(self, request):
-        return self.client.request(self.base_url, "POST", "/v1/revocations", request)
+        return self.client.request(self.base_url, "POST", "/v1/revocations/replicate", request)
 
 
 class HttpsAgentVerificationTransport:
@@ -655,6 +655,8 @@ class AgentVerifierHttpServer:
                     elif self.path == "/v1/credentials":
                         result = node.accept_credential(body["credential"])
                     elif self.path == "/v1/revocations":
+                        result = node.revoke(body["identity"], body["statement"], body["signature"], propagate=True)
+                    elif self.path == "/v1/revocations/replicate":
                         result = node.revoke(body["identity"], body["statement"], body["signature"], propagate=False)
                     else:
                         self._send(404, {"error": "not found"})
