@@ -2,7 +2,7 @@
   const views = [...document.querySelectorAll(".view")];
   const navButtons = [...document.querySelectorAll("[data-view]")];
   const sectionName = document.getElementById("current-section");
-  const names = {home:"Главная",feed:"Лента",constitution:"Конституция",participants:"Участники",network:"Сеть",wallet:"Кошелёк ONE",profile:"Мой профиль"};
+  const names = {home:"Главная",feed:"Лента",constitution:"Конституция",participants:"Участники",network:"Сеть",wallet:"Кошелёк ONE",profile:"Мой профиль",identity:"ONE ID"};
   const toast = document.getElementById("toast");
   let toastTimer;
   function notify(message) {
@@ -62,6 +62,20 @@
   }));
 
   document.getElementById("proposal-button").addEventListener("click", () => notify("Подача предложений будет подключена к реестру Конституции на следующем этапе."));
+
+  document.querySelectorAll("[data-identity-action]").forEach(button => button.addEventListener("click", () => {
+    const action = button.dataset.identityAction;
+    showView("identity");
+    const title = document.getElementById("identity-action-title");
+    const description = document.getElementById("identity-action-description");
+    if (action === "register") {
+      title.textContent = "Регистрация ONE ID";
+      description.textContent = "Следующий шаг — безопасное создание ключей участника и регистрация идентификатора в распределённом реестре ONE COMMON WORLD.";
+    } else {
+      title.textContent = "Вход с ONE ID";
+      description.textContent = "Следующий шаг — проверка владения ONE ID и восстановление подтверждённой сессии участника.";
+    }
+  }));
   document.querySelectorAll(".reaction-button,.comment-button,.share-button").forEach(button => button.addEventListener("click", () => notify("Действие доступно после подключения пользовательских данных к сети.")));
 
 
