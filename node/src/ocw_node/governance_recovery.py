@@ -22,7 +22,7 @@ class GovernanceConsensusRecovery:
     comparison signal, never authority to overwrite local governance state.
     """
 
-    def __init__(self, governance_store, consensus_integration, certificate_store):
+    def __init__(self, governance_store, consensus_integration, certificate_store, epoch_store=None):
         if governance_store is None or consensus_integration is None or certificate_store is None:
             raise GovernanceRecoveryError("Governance Store, consensus integration and certificate archive are required")
         if getattr(consensus_integration, "store", None) is not governance_store:
@@ -30,6 +30,7 @@ class GovernanceConsensusRecovery:
         self.store = governance_store
         self.consensus = consensus_integration
         self.certificates = certificate_store
+        self.epoch_store = epoch_store
         with sqlite3.connect(self.store.database) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS governance_recovery_quarantine (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, reason TEXT NOT NULL,
@@ -108,11 +109,126 @@ class GovernanceConsensusRecovery:
         self.require_not_quarantined()
         return self.certificates.recover_after_restart()
 
+    async def synchronize_historical_epochs_from_peer(self, node, peer_id: str,
+                                                       host: str, port: int,
+                                                       limit: int = 100) -> dict[str, Any]:
+        """Import authenticated epoch transitions and verify/replay prior-epoch history.
+
+        The peer supplies bytes only. Each transition is checked against the locally
+        trusted genesis set and previous transition; every old-epoch BFT certificate
+        is checked against the resulting historical ValidatorSet before application.
+        """
+        if self.epoch_store is None:
+            return {"status": "skipped", "reason": "epoch_store_not_configured",
+                    "historical_epochs_recovered": 0, "certificates_imported": 0}
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+            raise GovernanceRecoveryError("historical sync limit must be between 1 and 100")
+        try:
+            response = await node.request(peer_id, host, port, "consensus.epoch.get", {})
+            chain = response.get("anchored_transitions")
+            if not isinstance(chain, list):
+                raise GovernanceRecoveryError("peer returned malformed anchored epoch history")
+            for item in chain:
+                if not isinstance(item, Mapping) or set(item) != {
+                    "transition_certificate", "commit_certificate", "governance_bundle"
+                }:
+                    raise GovernanceRecoveryError("epoch history entry is incomplete")
+                transition_certificate = item["transition_certificate"]
+                anchor = item["commit_certificate"]
+                bundle = item["governance_bundle"]
+                if not isinstance(transition_certificate, Mapping) or not isinstance(anchor, Mapping):
+                    raise GovernanceRecoveryError("epoch transition or BFT anchor is malformed")
+                transition = transition_certificate.get("transition")
+                if not isinstance(transition, Mapping):
+                    raise GovernanceRecoveryError("epoch transition statement is missing")
+                from_epoch, to_epoch = transition.get("from_epoch"), transition.get("to_epoch")
+                old_set = self.epoch_store.validator_set_for_epoch(from_epoch)
+                if bundle is not None:
+                    if not isinstance(bundle, Mapping):
+                        raise GovernanceRecoveryError("epoch governance authorization is malformed")
+                    self.store.verify_governed_validator_transition(bundle, transition)
+                elif getattr(node, "governance_store", None) is not None:
+                    raise GovernanceRecoveryError("historical epoch lacks constitutional governance authorization")
+                self.epoch_store.add(transition_certificate)
+                self.epoch_store.record_commit_anchor(to_epoch, anchor, old_set)
+                if isinstance(bundle, Mapping):
+                    self.epoch_store.record_governance_authorization(to_epoch, bundle)
+                self.certificates.store_historical(anchor, old_set)
+
+            active_epoch = self.certificates.engine.members.epoch
+            if self.epoch_store.latest_set.epoch != active_epoch:
+                raise GovernanceRecoveryError(
+                    "verified epoch chain does not reach the locally active BFT epoch")
+
+            imported = 0
+            replayed = 0
+            first_epoch = self.epoch_store.genesis_set.epoch
+            for epoch in range(first_epoch, active_epoch):
+                members = self.epoch_store.validator_set_for_epoch(epoch)
+                start = 0
+                tip = None
+                while tip is None or start <= tip:
+                    page = await node.request(
+                        peer_id, host, port, "treasury.recovery.history.get",
+                        {"epoch": epoch, "start_height": start, "limit": limit})
+                    if page.get("epoch") != epoch or page.get("start_height") != start:
+                        raise GovernanceRecoveryError("peer returned historical certificates for another range")
+                    remote_tip = page.get("tip_height")
+                    batch = page.get("certificates")
+                    if (isinstance(remote_tip, bool) or not isinstance(remote_tip, int) or remote_tip < -1
+                            or not isinstance(batch, list) or len(batch) > limit):
+                        raise GovernanceRecoveryError("peer returned malformed historical certificate page")
+                    if tip is None:
+                        tip = remote_tip
+                    elif tip != remote_tip:
+                        raise GovernanceRecoveryError("historical epoch tip changed during synchronization")
+                    if start > tip:
+                        break
+                    if not batch:
+                        raise GovernanceRecoveryError("historical certificate history has a gap")
+                    expected = start
+                    for certificate in batch:
+                        if not isinstance(certificate, Mapping) or certificate.get("epoch") != epoch or certificate.get("height") != expected:
+                            raise GovernanceRecoveryError("historical certificates are missing, reordered, or from another epoch")
+                        is_new = self.certificates.store_historical(certificate, members)
+                        imported += int(is_new)
+                        value = certificate.get("value")
+                        if not isinstance(value, Mapping):
+                            raise GovernanceRecoveryError("historical BFT command is malformed")
+                        operation = value.get("operation")
+                        if operation in {"governance.proposal.submit", "governance.ballot.submit",
+                                         "governance.lifecycle.transition", "governance.decision",
+                                         "governance.ruleset.activate", "treasury.ledger_event"}:
+                            handler = self.certificates.command_handler
+                            if handler is None:
+                                raise GovernanceRecoveryError("historical Governance replay has no application handler")
+                            handler(epoch, expected, value, certificate["value_hash"])
+                            replayed += 1
+                        elif operation not in {"validator.epoch_transition", "treasury.snapshot.checkpoint"}:
+                            registry = self.certificates.registry
+                            if registry is not None:
+                                registry.apply_consensus_command(
+                                    epoch, expected, value, certificate["value_hash"], historical_replay=True)
+                                replayed += 1
+                        expected += 1
+                    if expected <= start:
+                        raise GovernanceRecoveryError("historical certificate pagination made no progress")
+                    start = expected
+            return {"status": "synchronized", "historical_epochs_recovered": active_epoch - first_epoch,
+                    "certificates_imported": imported, "commands_replayed": replayed,
+                    "active_epoch": active_epoch}
+        except GovernanceRecoveryError:
+            raise
+        except Exception as exc:
+            raise GovernanceRecoveryError("historical epoch recovery failed closed: " + str(exc)) from exc
+
     async def synchronize_from_peer(self, node, peer_id: str, host: str, port: int,
                                     limit: int = 100, require_state_match: bool = True) -> dict[str, Any]:
         self.require_not_quarantined()
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
             raise GovernanceRecoveryError("sync limit must be between 1 and 100")
+        historical_report = await self.synchronize_historical_epochs_from_peer(
+            node, peer_id, host, port, limit=limit)
         remote = await node.request(peer_id, host, port, "governance.consensus.state.get", {})
         if remote.get("protocol") != "ocw-governance-state-commitment" or remote.get("version") != 1:
             raise GovernanceRecoveryError("peer returned an unsupported Governance state commitment")
@@ -146,7 +262,8 @@ class GovernanceConsensusRecovery:
             self.quarantine(peer_id, remote["state_root"], "state root differs after quorum-confirmed certified BFT replay")
         return {"status": "synchronized", "epoch": remote_epoch, "tip_height": local_tip,
                 "certificates_imported": imported, "state_root": local["state_root"],
-                "state_root_verified": bool(require_state_match)}
+                "state_root_verified": bool(require_state_match),
+                "historical_recovery": historical_report}
 
 
 class GovernancePeerRecoveryScheduler:
