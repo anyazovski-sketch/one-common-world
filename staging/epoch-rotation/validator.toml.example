@@ -1,0 +1,28 @@
+# Example only. Copy to a protected deployment configuration store.
+# Never put private keys, KMS credentials, or access tokens in this file.
+[node]
+environment = "staging"
+validator_id = "REPLACE_WITH_VALIDATOR_ID"
+state_database = "/var/lib/ocw/node.sqlite3"
+require_validator_operator_attestations = true
+
+[signer]
+backend = "pkcs11"
+key_handle_id = "REPLACE_WITH_NON_EXPORTABLE_KEY_HANDLE"
+public_key_fingerprint = "REPLACE_WITH_SHA256_FINGERPRINT"
+# Configure the authenticated signer callback through the deployment secret
+# manager. Do not provide private-key PEM or raw private key bytes.
+
+[operator_attestation]
+provider = "REPLACE_WITH_TRUSTED_ATTESTATION_PROVIDER"
+trusted_operator_keys_source = "REPLACE_WITH_OUT_OF_BAND_TRUST_STORE"
+require_unique_operator = true
+require_unique_failure_domain = true
+require_unique_key_handle = true
+
+[recovery]
+quarantine_on_pending_activation = true
+require_operator_recovery = true
+# Call P2PNode.recover_pending_validator_epoch_activation() during controlled
+# startup; keep the process out of validator service until it returns recovered
+# or clean and the active epoch matches the independently verified manifest.
