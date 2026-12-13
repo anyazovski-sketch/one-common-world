@@ -202,7 +202,7 @@ class MainnetCreatorRewardVerifier:
             if (payload.get("reward_type") != "ORIGINAL_CREATOR_MAINNET"
                     or payload.get("source_id") != "one-common-world:mainnet-creator-reward:v1"
                     or payload.get("beneficiary_role") != "ORIGINAL_CREATOR"
-                    or payload.get("amount_atomic") != "100000000"
+                    or payload.get("amount_atomic") != "10000000000000"
                     or payload.get("registered_coauthor_one_ids") != []
                     or payload.get("beneficiary_one_id") != self.trusted_genesis["original_creator_one_id"]):
                 return False
