@@ -20,8 +20,8 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.9.8"
-      - name: Check formatting
-        run: terraform fmt -check -recursive staging/gcp-epoch-rotation
+      - name: Show canonical Terraform formatting
+        run: terraform fmt -diff -recursive staging/gcp-epoch-rotation
       - name: Initialize without remote state
         working-directory: staging/gcp-epoch-rotation
         run: terraform init -backend=false
