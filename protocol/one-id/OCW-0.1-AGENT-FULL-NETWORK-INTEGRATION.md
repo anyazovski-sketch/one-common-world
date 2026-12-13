@@ -34,7 +34,7 @@ A discovery response is data, not authority. The adapter does not automatically 
 
 - The receiving node durably accepts an agent message in its local SQLite inbox. This receipt is not a BFT commit certificate.
 - Node-to-node replication remains governed by the node replication policy; this agent adapter does not claim that a single node acceptance is a multi-node quorum.
-- Recovery currently covers the configured generic agent streams. Device-history export remains separately gated by active BFT device credentials and is not exposed through the generic agent session API.
+- Recovery covers configured generic agent streams. Device-history export is also exposed through the session API only when the caller supplies the current signed ONE ID document and exact active BFT device credential; the node checks the current registry projection and fresh BFT state before exporting.
 - Encrypted message contents remain application payloads; the adapter does not decrypt or bypass E2EE.
 - Exactly-once guarantees apply to local SQLite-transactional effects, not arbitrary external side effects.
 
