@@ -127,32 +127,36 @@
       material, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]);
   }
 
-  async function encryptPkcs8(pkcs8, password) {
+  async function encryptPkcs8(pkcs8, password, context) {
     const salt = randomBytes(16);
     const iv = randomBytes(12);
     const key = await deriveAesKey(password, salt);
-    const ciphertext = await crypto.subtle.encrypt({name: "AES-GCM", iv}, key, pkcs8);
+    const additionalData = encoder.encode("OCW-ONE-ID-KEY-V1\\n" + context);
+    const ciphertext = await crypto.subtle.encrypt({name: "AES-GCM", iv, additionalData}, key, pkcs8);
     return {
       format: "ocw-encrypted-ed25519-pkcs8",
       version: 1,
       kdf: "PBKDF2-SHA-256",
       iterations: KDF_ITERATIONS,
       cipher: "AES-256-GCM",
+      context,
       salt: b64url(salt),
       iv: b64url(iv),
       ciphertext: b64url(new Uint8Array(ciphertext))
     };
   }
 
-  async function decryptPkcs8(encrypted, password) {
+  async function decryptPkcs8(encrypted, password, expectedContext) {
     if (!encrypted || encrypted.format !== "ocw-encrypted-ed25519-pkcs8" ||
         encrypted.version !== 1 || encrypted.kdf !== "PBKDF2-SHA-256" ||
-        encrypted.cipher !== "AES-256-GCM" || encrypted.iterations !== KDF_ITERATIONS) {
+        encrypted.cipher !== "AES-256-GCM" || encrypted.iterations !== KDF_ITERATIONS ||
+        encrypted.context !== expectedContext) {
       throw new Error("unsupported_local_key_vault");
     }
     const key = await deriveAesKey(password, fromB64url(encrypted.salt));
+    const additionalData = encoder.encode("OCW-ONE-ID-KEY-V1\\n" + expectedContext);
     return new Uint8Array(await crypto.subtle.decrypt(
-      {name: "AES-GCM", iv: fromB64url(encrypted.iv)},
+      {name: "AES-GCM", iv: fromB64url(encrypted.iv), additionalData},
       key, fromB64url(encrypted.ciphertext)));
   }
 
@@ -187,13 +191,13 @@
     if (new Set(options.guardianPasswords).size !== 3) throw new Error("guardian_passwords_must_differ");
 
     const controllerPair = await crypto.subtle.generateKey({name: "Ed25519"}, true, ["sign", "verify"]);
+    const oneId = "one:" + base32(randomBytes(32));
     const controllerPkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", controllerPair.privateKey));
-    const controllerEncrypted = await encryptPkcs8(controllerPkcs8, options.controllerPassword);
+    const controllerEncrypted = await encryptPkcs8(controllerPkcs8, options.controllerPassword, "controller:" + oneId);
     const controllerSigningKey = await crypto.subtle.importKey(
       "pkcs8", controllerPkcs8, {name: "Ed25519"}, false, ["sign"]);
     controllerPkcs8.fill(0);
     const controllerPublic = await publicKeyText(controllerPair.publicKey);
-    const oneId = "one:" + base32(randomBytes(32));
 
     const guardianRecords = [];
     const guardianDownloads = [];
@@ -201,7 +205,8 @@
       const pair = await crypto.subtle.generateKey({name: "Ed25519"}, true, ["sign", "verify"]);
       const publicText = await publicKeyText(pair.publicKey);
       const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
-      const encryptedKey = await encryptPkcs8(pkcs8, options.guardianPasswords[index]);
+      const encryptedKey = await encryptPkcs8(pkcs8, options.guardianPasswords[index],
+        "guardian:" + oneId + ":" + guardianId);
       pkcs8.fill(0);
       const guardianId = "guardian-" + (index + 1);
       guardianRecords.push({guardian_id: guardianId, public_key: publicText});
@@ -322,7 +327,7 @@
     if (!record || !record.document || !record.encryptedControllerKey) {
       throw new Error("local_identity_not_found");
     }
-    const pkcs8 = await decryptPkcs8(record.encryptedControllerKey, password);
+    const pkcs8 = await decryptPkcs8(record.encryptedControllerKey, password, "controller:" + oneId);
     let controllerKey;
     try {
       controllerKey = await crypto.subtle.importKey(
