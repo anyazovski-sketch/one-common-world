@@ -116,7 +116,7 @@ def test_creator_verifier_rejects_another_beneficiary(tmp_path):
 
 
 def test_creator_verifier_rejects_activation_from_another_genesis(tmp_path):
-    verifier, payload, _, activation, members, _ = _scenario(tmp_path)
+    verifier, payload, archive, activation, members, new_engines = _scenario(tmp_path)
     wrong_command = dict(activation["value"])
     wrong_command["genesis_hash"] = "sha256:" + "f" * 64
     _commit(tmp_path, new_engines, 1, wrong_command)
