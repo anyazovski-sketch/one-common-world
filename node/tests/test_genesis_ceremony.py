@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ocw_node.genesis_ceremony import (
     GenesisCeremonyError, build_genesis_proposal, finalize_genesis_ceremony,
-    sign_genesis_proposal, verify_genesis_ceremony_certificate,
+    sign_genesis_proposal, verify_genesis_ceremony_certificate,\n    build_network_genesis_command, network_genesis_command_digest,
 )
 
 
@@ -87,3 +87,17 @@ def test_ceremony_digest_must_match_local_operator_pin():
     certificate = finalize_genesis_ceremony(proposal, approvals)
     with pytest.raises(GenesisCeremonyError, match="operator-pinned"):
         verify_genesis_ceremony_certificate(certificate, "0" * 64)
+
+
+def test_ceremony_produces_deterministic_bft_genesis_anchor():
+    keys, _, proposal = _setup()
+    approvals = [sign_genesis_proposal(proposal, key, private) for key, private in keys.items()]
+    certificate = finalize_genesis_ceremony(proposal, approvals)
+    command = build_network_genesis_command(certificate)
+    assert command == {
+        "operation": "network.genesis",
+        "network_id": "one-common-world",
+        "genesis_hash": "sha256:" + certificate["genesis_hash"],
+        "original_creator_one_id": "oneid-original-creator",
+    }
+    assert network_genesis_command_digest(certificate).startswith("sha256:")
