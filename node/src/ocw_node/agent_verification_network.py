@@ -241,6 +241,9 @@ class HttpsVerifierPeer:
             {"identity": identity, "challenge": challenge, "response": response},
         )
 
+    def publish_credential(self, credential):
+        return self.client.request(self.base_url, "POST", "/v1/credentials", {"credential": credential})
+
     def revoke(self, request):
         return self.client.request(self.base_url, "POST", "/v1/revocations", request)
 
@@ -436,9 +439,14 @@ class NetworkVerificationNode:
             self.private_key.sign(NETWORK_CREDENTIAL_DOMAIN + rfc8785.dumps(body))
         )
         self.store.save_credential(credential)
+        for peer in self.peers.values():
+            try:
+                peer.publish_credential(credential)
+            except AgentNetworkError:
+                continue
         return credential
 
-    def verify_credential(self, credential):
+    def verify_credential(self, credential, *, check_revocation=True):
         body = dict(credential)
         signature = body.pop("coordinator_signature", None)
         required = {"protocol", "version", "credential_type", "one_id", "coordinator_id", "challenge_id",
@@ -467,9 +475,18 @@ class NetworkVerificationNode:
             }, body["response_digest"]))
         if len(accepted) < self.quorum:
             raise AgentNetworkError("network credential does not contain verifier quorum")
-        if self.store.credential_status(body["one_id"])["status"] == "revoked":
+        if check_revocation and self.store.credential_status(body["one_id"])["status"] == "revoked":
             raise AgentNetworkError("network credential has been revoked")
         return True
+
+    def accept_credential(self, credential):
+        """Verify and replicate a coordinator credential to this verifier node."""
+        self.verify_credential(credential, check_revocation=False)
+        self.store.save_credential(credential)
+        if self.store.credential_status(credential["one_id"])["status"] == "revoked":
+            raise AgentNetworkError("credential was revoked before replication completed")
+        return {"one_id": credential["one_id"], "status": "active",
+                "credential_revision": credential["credential_revision"]}
 
     def revoke(self, identity, statement, signature, *, propagate=True):
         if not verify_one_id(identity):
@@ -568,6 +585,8 @@ class AgentVerifierHttpServer:
                         result = node.submit_response(body["identity"], body["challenge"], body["response"])
                     elif self.path == "/v1/attestations":
                         result = node.attest(body["identity"], body["challenge"], body["response"])
+                    elif self.path == "/v1/credentials":
+                        result = node.accept_credential(body["credential"])
                     elif self.path == "/v1/revocations":
                         result = node.revoke(body["identity"], body["statement"], body["signature"], propagate=False)
                     else:
