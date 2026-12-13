@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OCW Genesis Trust Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "protocol_version",
+    "genesis",
+    "genesis_hash",
+    "trust_authority_key_id",
+    "signature"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "ocw-genesis-trust"
+    },
+    "protocol_version": {
+      "const": "1"
+    },
+    "genesis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "network_id",
+        "genesis_epoch",
+        "validator_set_hash",
+        "ruleset_hash",
+        "original_creator_one_id"
+      ],
+      "properties": {
+        "network_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "genesis_epoch": {
+          "const": 0
+        },
+        "validator_set_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "ruleset_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "original_creator_one_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "genesis_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "trust_authority_key_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "encoding",
+        "value"
+      ],
+      "properties": {
+        "algorithm": {
+          "const": "Ed25519"
+        },
+        "encoding": {
+          "const": "base64url-nopad"
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      }
+    }
+  }
+}
