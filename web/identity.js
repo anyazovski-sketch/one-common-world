@@ -203,12 +203,12 @@
     const guardianDownloads = [];
     for (let index = 0; index < 3; index += 1) {
       const pair = await crypto.subtle.generateKey({name: "Ed25519"}, true, ["sign", "verify"]);
+      const guardianId = "guardian-" + (index + 1);
       const publicText = await publicKeyText(pair.publicKey);
       const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
       const encryptedKey = await encryptPkcs8(pkcs8, options.guardianPasswords[index],
         "guardian:" + oneId + ":" + guardianId);
       pkcs8.fill(0);
-      const guardianId = "guardian-" + (index + 1);
       guardianRecords.push({guardian_id: guardianId, public_key: publicText});
       guardianDownloads.push({
         filename: "one-id-" + guardianId + ".guardian.json",
