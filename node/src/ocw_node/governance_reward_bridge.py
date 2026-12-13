@@ -138,6 +138,15 @@ class GovernanceRewardBridge:
             value["ballot"] = dict(ballot)
         return "sha256:" + hashlib.sha256(canonical_bytes(value)).hexdigest()
 
+    def validate_network_genesis_command(self, command: Mapping[str, Any], epoch: int, height: int) -> bool:
+        verifier = self.creator_reward_verifier
+        return bool(verifier is not None and callable(getattr(verifier, "validate_genesis_command", None))
+                    and verifier.validate_genesis_command(command, epoch, height))
+
+    def validate_mainnet_activation_command(self, command: Mapping[str, Any]) -> bool:
+        verifier = self.creator_reward_verifier
+        return bool(verifier is not None and callable(getattr(verifier, "validate_activation_command", None))
+                    and verifier.validate_activation_command(command))
     def verify_payload(self, payload: Mapping[str, Any]) -> bool:
         """Verify finalized governance provenance and ONE ID -> wallet binding."""
         try:
