@@ -68,14 +68,62 @@
     showView("identity");
     const title = document.getElementById("identity-action-title");
     const description = document.getElementById("identity-action-description");
+    const notice = document.getElementById("identity-notice");
+    const registrationForm = document.getElementById("identity-registration-form");
     if (action === "register") {
       title.textContent = "Регистрация ONE ID";
-      description.textContent = "Следующий шаг — безопасное создание ключей участника и регистрация идентификатора в распределённом реестре ONE COMMON WORLD.";
+      description.textContent = "Выберите публичный документ, созданный локальным инструментом ONE ID. Сервер проверит подпись и передаст команду в BFT-реестр.";
+      registrationForm.hidden = false;
+      notice.textContent = "Регистрация будет завершена только после BFT-финализации. Если API узла не настроен или кворум недоступен, регистрация не будет отмечена как успешная.";
     } else {
       title.textContent = "Вход с ONE ID";
-      description.textContent = "Следующий шаг — проверка владения ONE ID и восстановление подтверждённой сессии участника.";
+      description.textContent = "Сетевой API уже поддерживает одноразовый challenge и проверку подписи контролирующим ключом. Подключение безопасного браузерного хранилища ключей и подписание challenge из интерфейса — следующий шаг.";
+      registrationForm.hidden = true;
+      notice.textContent = "Пока не вводите пароль или приватный ключ на сайте. Вход из браузера станет доступен после интеграции с локальным защищённым хранилищем ключа.";
     }
   }));
+
+  document.getElementById("identity-registration-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const config = window.OCW_CONFIG || {};
+    const base = typeof config.apiBaseUrl === "string" ? config.apiBaseUrl.trim().replace(/\/+$/, "") : "";
+    const notice = document.getElementById("identity-notice");
+    const file = document.getElementById("identity-document-file").files[0];
+    if (!base) {
+      notice.textContent = "Адрес API узла не настроен. Регистрация пока не может быть отправлена в сеть.";
+      return;
+    }
+    if (!file || file.size > 16384) {
+      notice.textContent = "Выберите публичный one-id.json размером не более 16 КБ.";
+      return;
+    }
+    try {
+      const document = JSON.parse(await file.text());
+      if (!document || document.protocol !== "ocw" || document.revision !== 1 || typeof document.one_id !== "string") {
+        throw new Error("invalid_document");
+      }
+      notice.textContent = "Проверяем документ и ожидаем подтверждение BFT-кворума…";
+      const response = await fetch(base + "/v1/identity/register", {
+        method: "POST",
+        headers: {"Accept": "application/json", "Content-Type": "application/json"},
+        body: JSON.stringify({document}),
+        cache: "no-store",
+        signal: AbortSignal.timeout(45000)
+      });
+      const result = await response.json();
+      if (!response.ok || !["finalized", "already_finalized"].includes(result.status)) {
+        throw new Error(result.error || "registration_rejected");
+      }
+      notice.textContent = "ONE ID подтверждён BFT-реестром: " + result.one_id +
+        (Number.isInteger(result.height) ? " · высота " + result.height : "") + ".";
+      notify("ONE ID зарегистрирован в BFT-реестре.");
+    } catch (error) {
+      notice.textContent = error.name === "TimeoutError"
+        ? "Время ожидания истекло. Команда могла остаться в обработке; проверьте реестр перед повторной отправкой."
+        : "Регистрация не подтверждена. Проверьте публичный документ, API узла и доступность BFT-кворума.";
+    }
+  });
+
   document.querySelectorAll(".reaction-button,.comment-button,.share-button").forEach(button => button.addEventListener("click", () => notify("Действие доступно после подключения пользовательских данных к сети.")));
 
 
