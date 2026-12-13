@@ -30,7 +30,7 @@ The current API provides explicit replication and recovery calls. It does not ye
 
 ## Exactly-once processing boundary
 
-`AgentReliableMessageStore.process_once` executes a callback and writes the operation deduplication marker inside the same SQLite transaction. If the process crashes before commit, both the local database effects and marker roll back; if it crashes after commit, a retry returns the saved result without reapplying those effects.
+`AgentReliableMessageStore.process_message_once` executes a callback for a durable inbox message, marks the inbox record processed, and writes the operation deduplication marker inside the same SQLite transaction. `process_once` also supports standalone idempotent operations. If the process crashes before commit, both the local database effects and marker roll back; if it crashes after commit, a retry returns the saved result without reapplying those effects.
 
 This guarantee applies only to effects written through the same SQLite transaction. External side effects (HTTP calls, email, payments, remote tools, hardware actions) cannot be made exactly-once by a local database marker alone. They must accept the same stable idempotency key, or be driven by a transactional outbox and an idempotent receiver.
 
