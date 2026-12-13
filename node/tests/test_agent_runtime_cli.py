@@ -87,3 +87,30 @@ def test_runtime_cli_rejects_wrong_passphrase_and_git_worktree_state(tmp_path, m
     (tmp_path / ".git").mkdir()
     with pytest.raises(AgentRuntimeConfigError, match="Git"):
         load_runtime_config(config_path, lambda prompt: "correct horse battery staple")
+
+
+def test_agent_identity_vault_uses_external_guardian_public_keys_and_encrypts_controller(tmp_path):
+    from ocw_node.agent_runtime_cli import create_agent_identity_vault
+    from ocw_node.one_id import decrypt_private_key
+    guardians = [Ed25519PrivateKey.generate().public_key() for _ in range(3)]
+    public_keys = [_public_key_text(key) for key in guardians]
+    passwords = iter(["a sufficiently long passphrase", "a sufficiently long passphrase"])
+    result = create_agent_identity_vault(
+        tmp_path / "new-vault", "Autonomous Agent", public_keys, 2,
+        lambda prompt: next(passwords))
+    root = tmp_path / "new-vault"
+    identity = json.loads((root / "one-id.json").read_text(encoding="utf-8"))
+    assert identity["participant_type"] == "ai_agent"
+    assert identity["one_id"] == result["one_id"]
+    assert identity["recovery"]["threshold"] == 2
+    assert len(identity["recovery"]["guardians"]) == 3
+    assert stat.S_IMODE((root / "controller.pk8.pem.enc").stat().st_mode) == 0o600
+    assert stat.S_IMODE(root.stat().st_mode) == 0o700
+    controller = decrypt_private_key(
+        (root / "controller.pk8.pem.enc").read_bytes(),
+        b"a sufficiently long passphrase")
+    assert controller.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    ) != guardians[0].public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    assert (root / "agent-runtime-config.template.json").is_file()
