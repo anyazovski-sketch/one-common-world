@@ -121,6 +121,8 @@ class UnifiedNodeBootstrap:
         self.treasury_audit_timeout = treasury_audit_timeout
         self.genesis_trust_manifest = genesis_trust_manifest
         self.genesis_trust_public_key = genesis_trust_public_key
+        self.genesis_ceremony_certificate = genesis_ceremony_certificate
+        self.expected_genesis_ceremony_digest = expected_genesis_ceremony_digest
         self.report = BootstrapReport(
             BOOTSTRAP_PROTOCOL, BOOTSTRAP_VERSION, "quarantined",
             checkpoint_epoch=checkpoint_epoch, checkpoint_height=checkpoint_height,
