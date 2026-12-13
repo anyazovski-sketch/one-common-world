@@ -288,6 +288,7 @@ class NetworkVerificationNode:
         quorum: int,
         peers: Mapping[str, HttpsVerifierPeer] | None = None,
         credential_ttl_seconds: int = 86400,
+        coordinator_id: str | None = None,
     ):
         if not verifier_id or verifier_id not in trusted_verifiers:
             raise AgentNetworkError("local verifier ID must exist in the pinned verifier set")
@@ -299,6 +300,9 @@ class NetworkVerificationNode:
         if isinstance(credential_ttl_seconds, bool) or not 60 <= credential_ttl_seconds <= 31_536_000:
             raise AgentNetworkError("credential TTL must be between 60 seconds and one year")
         self.verifier_id = verifier_id
+        self.coordinator_id = coordinator_id or sorted(trusted_verifiers)[0]
+        if self.coordinator_id not in trusted_verifiers:
+            raise AgentNetworkError("coordinator ID must be in the pinned verifier set")
         self.private_key = private_key
         self.trusted_verifiers = dict(trusted_verifiers)
         self.quorum = quorum
@@ -322,6 +326,8 @@ class NetworkVerificationNode:
             raise AgentNetworkError("challenge is not signed by a trusted verifier")
 
     def issue_challenge(self, identity, session_binding):
+        if self.verifier_id != self.coordinator_id:
+            raise AgentNetworkError("only the pinned coordinator may issue network challenges")
         if not verify_one_id(identity) or identity.get("participant_type") != "ai_agent":
             raise AgentNetworkError("a valid AI-agent ONE ID is required")
         challenge = issue_agent_challenge(
@@ -398,6 +404,8 @@ class NetworkVerificationNode:
         return verifier_id
 
     def submit_response(self, identity, challenge, response):
+        if self.verifier_id != self.coordinator_id:
+            raise AgentNetworkError("only the pinned coordinator may finalize network credentials")
         local = self.attest(identity, challenge, response)
         attestations = [local]
         for verifier_id, peer in self.peers.items():
@@ -454,6 +462,8 @@ class NetworkVerificationNode:
                     "issued_at", "expires_at", "status", "credential_revision"}
         if set(body) != required or body["protocol"] != "ocw-agent-network-credential" or body["status"] != "verified_agent":
             raise AgentNetworkError("invalid network credential fields")
+        if body["coordinator_id"] != self.coordinator_id:
+            raise AgentNetworkError("credential was issued by a non-designated coordinator")
         if body["verifier_set"] != sorted(self.trusted_verifiers) or body["quorum"] != self.quorum:
             raise AgentNetworkError("credential verifier set or quorum differs from local trust configuration")
         coordinator_key = self.trusted_verifiers.get(body["coordinator_id"])
@@ -741,6 +751,7 @@ def main():
             config["verifier_id"], private_key, config["database"], trusted,
             quorum=config["quorum"], peers=peers,
             credential_ttl_seconds=config.get("credential_ttl_seconds", 86400),
+            coordinator_id=config.get("coordinator_id"),
         )
         server = AgentVerifierHttpServer(node, config["host"], config["port"])
         server.serve_forever(config["tls_certificate"], config["tls_private_key"])
