@@ -198,3 +198,41 @@ The client implementation is in `node/src/ocw_node/ai_agent_client.py`:
 The current repository does **not** yet contain a production HTTP/P2P transport adapter or a network verifier service API. Thus the client can complete the protocol automatically when supplied a conforming transport, and can complete offline file-based test exchanges, but it is not yet a live network daemon. The command-line file workflow prompts to unlock encrypted keys; fully unattended operation is provided by the in-memory API when the agent runtime supplies its own key from secure custody.
 
 The mock tool is a deterministic local function and is intentionally not an arbitrary external tool. A production verifier service, distributed replay registry, credential status/revocation, transport authentication, and independent multi-operator security review remain required before production use.
+
+
+## 15. Network verifier layer status (2026-12-13)
+
+The repository now includes a TLS network reference service in
+`node/src/ocw_node/agent_verification_network.py` and tests in
+`node/tests/test_agent_verification_network.py`.
+
+Implemented routes and behavior:
+- `POST /v1/challenges` issues a signed, short-lived challenge after validating the AI ONE ID and controller-authorized session binding.
+- `POST /v1/attestations` lets an independent verifier validate the challenge and signed response using its own durable single-use challenge registry.
+- `POST /v1/responses` gathers peer attestations and issues a signed network credential only when the pinned verifier quorum is met.
+- `POST /v1/credentials` replicates a quorum credential to verifier peers after independent signature/quorum validation.
+- `POST /v1/revocations` accepts a controller-signed revocation and propagates it to peers.
+- `GET /v1/credentials/{one_id}` returns the current credential status.
+- TLS 1.2 or newer is mandatory on the HTTP server; clients reject plaintext HTTP and validate certificate chains/hostnames.
+- For the four-validator configuration, quorum is 3-of-4. The implementation enforces at least `floor(2N/3)+1` distinct pinned verifier attestations.
+- Credentials have a configurable lifetime (default 24 hours) and monotonically increasing per-ONE-ID revision. Renewal requires a new challenge and response.
+- Revocation targets one credential serial (the challenge ID), is signed by the ONE ID controller, and has a single-use nonce. It does not revoke or destroy the ONE ID. A later successful verification can issue a higher revision.
+
+The autonomous client can connect with `connect_agent_to_network(...)` or use
+`AgentVerificationClient.run_network(...)` with
+`HttpsAgentVerificationTransport`. Verifier nodes are started with
+`ocw-agent-verifier-node --config <non-secret-config.json>`; the service
+prompts locally to unlock its encrypted verifier key.
+
+**Deployment status:** code and automated test workflows only. No public
+verifier servers, independent operator machines, TLS certificates, DNS,
+firewall rules, production key custody, or live endpoints have been provisioned.
+The quorum is a cryptographic multi-verifier attestation layer, not yet a
+BFT-finalized registry transaction and not yet integrated into P2P admission.
+Credential replication/revocation is best-effort across configured HTTPS
+peers; status may be temporarily inconsistent when a peer is unavailable.
+Production use still requires independent-host qualification, audited key
+custody, rate limiting, monitoring, revocation anti-entropy and integration
+with the node's admission policy. Offline credential signature validation
+cannot discover a later revocation; relying applications should query a
+trusted verifier's status endpoint.
