@@ -610,6 +610,7 @@ class P2PNode:
 
     async def close(self):
         if self._agent_session_task is not None:
+            await self.agent_sessions.close_all()
             self.agent_sessions.stop()
             self._agent_session_task.cancel()
             try:
