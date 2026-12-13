@@ -643,7 +643,7 @@ def connect_agent_to_network(identity, controller_private_key, trusted_verifiers
         raise AgentNetworkError("coordinator ID is absent from the pinned verifier set")
     transport = HttpsAgentVerificationTransport(base_url, identity, ca_file)
     agent = AgentVerificationClient(identity, controller_private_key, coordinator_key)
-    return agent.run_network(transport, trusted_verifiers, quorum)
+    return agent.run_network(transport, trusted_verifiers, quorum, coordinator_id=coordinator_id)
 
 
 def make_revocation_request(identity, controller_private_key, credential_id, reason_code="agent_requested"):
