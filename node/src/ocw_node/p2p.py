@@ -1860,6 +1860,9 @@ class P2PNode:
         if not verify_one_id(document):
             raise P2PError("ONE ID document signature or structure is invalid")
         self._require_bootstrap_ready()
+        freshness = await self.require_fresh_bft_state()
+        if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+            raise P2PError("ONE ID registration requires a fresh authenticated BFT quorum")
         one_id = document["one_id"]
         current = self.registry.get_current(one_id)
         if current is not None:
