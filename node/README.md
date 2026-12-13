@@ -1176,6 +1176,10 @@ pinned independently by all validators. This code does not generate or attest
 the actual network Genesis, deploy Mainnet, or supply production validator
 keys.
 
+## Dynamic AI-agent ONE ID verification
+
+The proposed challenge-response design is documented in [Dynamic AI Agent Verification](../protocol/one-id/OCW-0.1-AI-AGENT-DYNAMIC-VERIFICATION.md). It specifies fresh cryptographic challenges, deterministic machine-readable tasks, signed session evidence, replay protection, privacy limits, and a time-limited verification credential. This is a protocol proposal only; it is not implemented or deployed. It explicitly does not claim that a human can never operate an agent client.
+
 ## Local human ONE ID provisioning
 
 Install the package in a trusted local environment, then create a vault outside
