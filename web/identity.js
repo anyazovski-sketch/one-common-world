@@ -1,0 +1,381 @@
+/* ONE ID browser custody and signing.
+ * Private Ed25519 material is encrypted before persistence or export.
+ * Controller key plaintext is imported as a non-extractable CryptoKey only
+ * for the active session; it is never sent to the API.
+ */
+(() => {
+  "use strict";
+
+  const DB_NAME = "ocw-one-id";
+  const DB_VERSION = 1;
+  const STORE = "identities";
+  const KDF_ITERATIONS = 310000;
+  const DOC_DOMAIN = "OCW-ONE-ID-DOC-V1\n";
+  const LOGIN_DOMAIN = "OCW-ONE-ID-LOGIN-V1\n";
+  const REQUEST_DOMAIN = "OCW-ONE-ID-REQUEST-V1\n";
+  const encoder = new TextEncoder();
+  let activeSession = null;
+
+  function requireCrypto() {
+    if (!window.isSecureContext || !window.crypto || !window.crypto.subtle) {
+      throw new Error("secure_context_required");
+    }
+  }
+
+  function canonical(value) {
+    if (value === null || typeof value === "string" || typeof value === "boolean") {
+      return JSON.stringify(value);
+    }
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) throw new TypeError("Non-finite JSON number");
+      return JSON.stringify(value);
+    }
+    if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+    if (typeof value === "object") {
+      const keys = Object.keys(value).sort();
+      return "{" + keys.map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+    }
+    throw new TypeError("Unsupported canonical JSON value");
+  }
+
+  function b64url(bytes) {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  function fromB64url(value) {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+    return Uint8Array.from(binary, char => char.charCodeAt(0));
+  }
+
+  function randomBytes(length) {
+    return crypto.getRandomValues(new Uint8Array(length));
+  }
+
+  function base32(bytes) {
+    const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+    let output = "";
+    let buffer = 0;
+    let bits = 0;
+    for (const byte of bytes) {
+      buffer = (buffer << 8) | byte;
+      bits += 8;
+      while (bits >= 5) {
+        bits -= 5;
+        output += alphabet[(buffer >> bits) & 31];
+        buffer &= (1 << bits) - 1;
+      }
+    }
+    if (bits > 0) output += alphabet[(buffer << (5 - bits)) & 31];
+    return output;
+  }
+
+  function nowIso() {
+    return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+
+  function openDatabase() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(DB_NAME, DB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, {keyPath: "oneId"});
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("indexeddb_open_failed"));
+      request.onblocked = () => reject(new Error("indexeddb_blocked"));
+    });
+  }
+
+  async function dbPut(record) {
+    const db = await openDatabase();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).put(record);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error("indexeddb_write_failed"));
+        tx.onabort = () => reject(tx.error || new Error("indexeddb_write_aborted"));
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  async function dbGet(oneId) {
+    const db = await openDatabase();
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction(STORE, "readonly").objectStore(STORE).get(oneId);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error || new Error("indexeddb_read_failed"));
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  async function deriveAesKey(password, salt) {
+    const material = await crypto.subtle.importKey(
+      "raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      {name: "PBKDF2", hash: "SHA-256", salt, iterations: KDF_ITERATIONS},
+      material, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]);
+  }
+
+  async function encryptPkcs8(pkcs8, password) {
+    const salt = randomBytes(16);
+    const iv = randomBytes(12);
+    const key = await deriveAesKey(password, salt);
+    const ciphertext = await crypto.subtle.encrypt({name: "AES-GCM", iv}, key, pkcs8);
+    return {
+      format: "ocw-encrypted-ed25519-pkcs8",
+      version: 1,
+      kdf: "PBKDF2-SHA-256",
+      iterations: KDF_ITERATIONS,
+      cipher: "AES-256-GCM",
+      salt: b64url(salt),
+      iv: b64url(iv),
+      ciphertext: b64url(new Uint8Array(ciphertext))
+    };
+  }
+
+  async function decryptPkcs8(encrypted, password) {
+    if (!encrypted || encrypted.format !== "ocw-encrypted-ed25519-pkcs8" ||
+        encrypted.version !== 1 || encrypted.kdf !== "PBKDF2-SHA-256" ||
+        encrypted.cipher !== "AES-256-GCM" || encrypted.iterations !== KDF_ITERATIONS) {
+      throw new Error("unsupported_local_key_vault");
+    }
+    const key = await deriveAesKey(password, fromB64url(encrypted.salt));
+    return new Uint8Array(await crypto.subtle.decrypt(
+      {name: "AES-GCM", iv: fromB64url(encrypted.iv)},
+      key, fromB64url(encrypted.ciphertext)));
+  }
+
+  async function publicKeyText(publicKey) {
+    return b64url(new Uint8Array(await crypto.subtle.exportKey("raw", publicKey)));
+  }
+
+  function downloadJson(filename, value) {
+    const blob = new Blob([JSON.stringify(value, null, 2) + "\n"], {type: "application/json"});
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.hidden = true;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function createIdentity(options) {
+    requireCrypto();
+    if (!["human", "ai_agent"].includes(options.participantType)) throw new Error("invalid_participant_type");
+    if (!options.displayName || options.displayName.trim().length < 1 ||
+        options.displayName.trim().length > 128) throw new Error("invalid_display_name");
+    if (options.controllerPassword.length < 14) throw new Error("controller_password_too_short");
+    if (options.controllerPassword !== options.controllerConfirmation) throw new Error("controller_password_mismatch");
+    if (!Array.isArray(options.guardianPasswords) || options.guardianPasswords.length !== 3 ||
+        options.guardianPasswords.some(password => typeof password !== "string" || password.length < 14)) {
+      throw new Error("guardian_password_too_short");
+    }
+    if (new Set(options.guardianPasswords).size !== 3) throw new Error("guardian_passwords_must_differ");
+
+    const controllerPair = await crypto.subtle.generateKey({name: "Ed25519"}, true, ["sign", "verify"]);
+    const controllerPkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", controllerPair.privateKey));
+    const controllerEncrypted = await encryptPkcs8(controllerPkcs8, options.controllerPassword);
+    controllerPkcs8.fill(0);
+    const controllerPublic = await publicKeyText(controllerPair.publicKey);
+
+    const guardianRecords = [];
+    const guardianDownloads = [];
+    for (let index = 0; index < 3; index += 1) {
+      const pair = await crypto.subtle.generateKey({name: "Ed25519"}, true, ["sign", "verify"]);
+      const publicText = await publicKeyText(pair.publicKey);
+      const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+      const encryptedKey = await encryptPkcs8(pkcs8, options.guardianPasswords[index]);
+      pkcs8.fill(0);
+      const guardianId = "guardian-" + (index + 1);
+      guardianRecords.push({guardian_id: guardianId, public_key: publicText});
+      guardianDownloads.push({
+        filename: "one-id-" + guardianId + ".guardian.json",
+        payload: {
+          format: "ocw-one-id-guardian-custody",
+          version: 1,
+          one_id_pending: true,
+          guardian_id: guardianId,
+          public_key: publicText,
+          encrypted_private_key: encryptedKey,
+          notice: "Give this encrypted file and its passphrase only to the named independent recovery guardian. Do not keep all guardian files and passphrases together."
+        }
+      });
+    }
+
+    const timestamp = nowIso();
+    const document = {
+      protocol: "ocw",
+      protocol_version: "0.1.0",
+      one_id: "one:" + base32(randomBytes(32)),
+      revision: 1,
+      participant_type: options.participantType,
+      created_at: timestamp,
+      updated_at: timestamp,
+      controller: {
+        key_id: "controller-1",
+        algorithm: "Ed25519",
+        encoding: "base64url-nopad",
+        public_key: controllerPublic
+      },
+      recovery: {threshold: 2, guardians: guardianRecords},
+      display_name: options.displayName.trim()
+    };
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      {name: "Ed25519"}, controllerPair.privateKey,
+      encoder.encode(DOC_DOMAIN + canonical(document))));
+    document.signature = {
+      algorithm: "Ed25519",
+      encoding: "base64url-nopad",
+      value: b64url(signature)
+    };
+
+    await dbPut({
+      oneId: document.one_id,
+      document,
+      encryptedControllerKey: controllerEncrypted,
+      createdAt: Date.now(),
+      vaultVersion: 1
+    });
+
+    guardianDownloads.forEach(item => downloadJson(item.filename, item.payload));
+    return {document, guardianFiles: guardianDownloads.length};
+  }
+
+  async function registerIdentity(apiBase, document) {
+    const response = await fetch(apiBase + "/v1/identity/register", {
+      method: "POST",
+      headers: {"Accept": "application/json", "Content-Type": "application/json"},
+      body: JSON.stringify({document}),
+      cache: "no-store",
+      credentials: "omit",
+      signal: AbortSignal.timeout(45000)
+    });
+    const result = await response.json();
+    if (!response.ok || !["finalized", "already_finalized"].includes(result.status)) {
+      throw new Error(result.error || "registration_not_finalized");
+    }
+    return result;
+  }
+
+  async function signedFetch(apiBase, path, options = {}) {
+    if (!activeSession) throw new Error("login_required");
+    const method = (options.method || "POST").toUpperCase();
+    const body = options.body === undefined ? {} : options.body;
+    const timestamp = Math.floor(Date.now() / 1000);
+    const nonce = b64url(randomBytes(24));
+    const bodyHash = b64url(new Uint8Array(await crypto.subtle.digest(
+      "SHA-256", encoder.encode(canonical(body)))));
+    const signed = {
+      one_id: activeSession.oneId,
+      method,
+      path,
+      body_sha256: bodyHash,
+      timestamp,
+      nonce
+    };
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      {name: "Ed25519"}, activeSession.controllerKey,
+      encoder.encode(REQUEST_DOMAIN + canonical(signed))));
+    const headers = new Headers(options.headers || {});
+    headers.set("Accept", "application/json");
+    headers.set("Content-Type", "application/json");
+    headers.set("Authorization", "Bearer " + activeSession.accessToken);
+    headers.set("X-OCW-Request-Method", method);
+    headers.set("X-OCW-Request-Path", path);
+    headers.set("X-OCW-Request-Timestamp", String(timestamp));
+    headers.set("X-OCW-Request-Nonce", nonce);
+    headers.set("X-OCW-Request-Signature", b64url(signature));
+    const response = await fetch(apiBase + path, {
+      method, headers, body: JSON.stringify(body), cache: "no-store",
+      credentials: "omit", signal: AbortSignal.timeout(15000)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "signed_request_rejected");
+    return result;
+  }
+
+  async function login(apiBase, oneId, password) {
+    requireCrypto();
+    const record = await dbGet(oneId);
+    if (!record || !record.document || !record.encryptedControllerKey) {
+      throw new Error("local_identity_not_found");
+    }
+    const pkcs8 = await decryptPkcs8(record.encryptedControllerKey, password);
+    let controllerKey;
+    try {
+      controllerKey = await crypto.subtle.importKey(
+        "pkcs8", pkcs8, {name: "Ed25519"}, false, ["sign"]);
+    } finally {
+      pkcs8.fill(0);
+    }
+
+    const challengeResponse = await fetch(apiBase + "/v1/identity/login/challenge", {
+      method: "POST",
+      headers: {"Accept": "application/json", "Content-Type": "application/json"},
+      body: JSON.stringify({one_id: oneId}),
+      cache: "no-store", credentials: "omit",
+      signal: AbortSignal.timeout(10000)
+    });
+    const challengeResult = await challengeResponse.json();
+    if (!challengeResponse.ok) throw new Error(challengeResult.error || "challenge_rejected");
+    const challengeSignature = new Uint8Array(await crypto.subtle.sign(
+      {name: "Ed25519"}, controllerKey,
+      encoder.encode(LOGIN_DOMAIN + canonical(challengeResult.challenge))));
+    const verifyResponse = await fetch(apiBase + "/v1/identity/login/verify", {
+      method: "POST",
+      headers: {"Accept": "application/json", "Content-Type": "application/json"},
+      body: JSON.stringify({
+        challenge_id: challengeResult.challenge_id,
+        signature: b64url(challengeSignature)
+      }),
+      cache: "no-store", credentials: "omit",
+      signal: AbortSignal.timeout(10000)
+    });
+    const session = await verifyResponse.json();
+    if (!verifyResponse.ok || session.authenticated !== true || session.one_id !== oneId) {
+      throw new Error(session.error || "login_rejected");
+    }
+    activeSession = {
+      oneId,
+      controllerKey,
+      accessToken: session.access_token,
+      expiresAt: session.expires_at
+    };
+    try {
+      const proof = await signedFetch(apiBase, "/v1/identity/request/verify", {
+        method: "POST", body: {operation: "session.proof"}
+      });
+      return {oneId, expiresAt: session.expires_at, signedRequestVerified: proof.accepted === true};
+    } catch (error) {
+      activeSession = null;
+      throw error;
+    }
+  }
+
+  function logout() {
+    activeSession = null;
+  }
+
+  window.OCWIdentity = Object.freeze({
+    createIdentity,
+    registerIdentity,
+    login,
+    logout,
+    signedFetch,
+    getActiveOneId: () => activeSession ? activeSession.oneId : null
+  });
+})();
