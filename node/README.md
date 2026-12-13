@@ -1150,3 +1150,28 @@ genesis-registered original creator ONE ID, plus the trusted wallet-binding
 verifier. Without this verifier the claim is rejected. This reference
 implementation does not mean Mainnet has launched or that the deployment
 verifier, creator genesis binding, or reserve funding is already configured.
+
+
+## Mainnet creator reward verifier
+
+For validators that support the original creator reward, construct the
+`GovernanceRewardBridge` with the same local `CommitCertificateStore` and
+`EpochTransitionStore` used by the P2P node, plus a locally pinned
+`trusted_genesis` manifest. The manifest contains `network_id`,
+`genesis_hash`, `original_creator_one_id`, and
+`genesis_command_digest`. This configuration must be loaded before
+Treasury journal recovery so historical reward events are checked with the
+same verifier.
+
+The validator accepts `network.genesis` only at genesis epoch/height zero and
+accepts `network.mainnet.activated` only when it matches the pinned genesis
+and no activation event has already been archived. Both records are BFT
+certificates, verified against the validator set for their own epoch. The
+creator claim can then be prepared and submitted through
+`bridge.submit_creator_reward(height)`; the existing Treasury path enforces
+the one-time claim and available Reward Reserve.
+
+The genesis manifest is a trust configuration that must be distributed and
+pinned independently by all validators. This code does not generate or attest
+the actual network Genesis, deploy Mainnet, or supply production validator
+keys.
