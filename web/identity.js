@@ -164,17 +164,9 @@
     return b64url(new Uint8Array(await crypto.subtle.exportKey("raw", publicKey)));
   }
 
-  function downloadJson(filename, value) {
+  function makeDownload(filename, value) {
     const blob = new Blob([JSON.stringify(value, null, 2) + "\n"], {type: "application/json"});
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.hidden = true;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return {filename, url: URL.createObjectURL(blob)};
   }
 
   async function createIdentity(options) {
@@ -259,8 +251,8 @@
       vaultVersion: 1
     });
 
-    guardianDownloads.forEach(item => downloadJson(item.filename, item.payload));
-    return {document, guardianFiles: guardianDownloads.length};
+    const downloadLinks = guardianDownloads.map(item => makeDownload(item.filename, item.payload));
+    return {document, guardianFiles: downloadLinks};
   }
 
   async function getLocalIdentity(oneId) {
