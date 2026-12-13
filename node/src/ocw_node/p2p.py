@@ -297,7 +297,8 @@ class P2PNode:
                     if value.get("operation") == "governance.proposal.submit":
                         integration.validate_proposal_command(value)
                     elif value.get("operation") == "governance.ballot.submit":
-                        integration.validate_ballot_command(value)
+                        integration.validate_ballot_command(
+                            value, epoch=self.consensus_engine.members.epoch, height=height)
                     else:
                         integration.validate_lifecycle_command(
                             self.consensus_engine.members.epoch, height, value)
