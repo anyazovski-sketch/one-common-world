@@ -177,7 +177,10 @@ class IdentityLoginService:
             "access_token": token,
             "token_type": "Bearer",
             "expires_at": expires_at,
-            "session_persistence": "durable_local" if self.session_store is not None else "process_local",
+            "session_persistence": (
+                "bft_replicated" if getattr(self.session_store, "consensus_backed", False)
+                else "durable_local" if self.session_store is not None else "process_local"
+            ),
         }
 
     REQUEST_DOMAIN = b"OCW-ONE-ID-REQUEST-V1\n"
