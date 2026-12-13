@@ -88,6 +88,28 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
 
         result = asyncio.run(propose_demo(manifest, timeout=20))
         one_id = result["one_id"]
+        assert result["genesis_height"] == 0
+        assert len(result["genesis_finalized_by"]) == 4
+        genesis_hashes = set()
+        for node in document["nodes"]:
+            node_root = root / document["data_root"] / node["state_dir"]
+            genesis_db = node_root / "genesis-finalization.sqlite3"
+            with sqlite3.connect(genesis_db) as db:
+                row = db.execute(
+                    "SELECT epoch,height,genesis_hash,ceremony_digest FROM finalized_genesis WHERE singleton=1"
+                ).fetchone()
+            assert row and row[0:2] == (0, 0)
+            genesis_hashes.add(row[2])
+            archive_db = node_root / "p2p.sqlite3.certificates.sqlite3"
+            with sqlite3.connect(archive_db) as db:
+                cert_row = db.execute(
+                    "SELECT certificate_json FROM commit_certificates WHERE epoch=0 AND height=0"
+                ).fetchone()
+            assert cert_row
+            genesis_certificate = json.loads(cert_row[0])
+            assert genesis_certificate["value"]["operation"] == "network.genesis"
+            assert "ceremony_certificate" in genesis_certificate["value"]
+        assert len(genesis_hashes) == 1, "initial validators finalized different Genesis hashes"
         committed = set()
         commit_deadline = time.monotonic() + 20
         while time.monotonic() < commit_deadline:
@@ -192,6 +214,13 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
             time.sleep(0.1)
         assert row and row[0] == 2, "returning guardian did not apply the missed certified ONE ID revision"
         assert consumed, "returning guardian did not restore the recovery replay marker"
+        with sqlite3.connect(root / document["data_root"] / document["nodes"][offline_index]["state_dir"] / "genesis-finalization.sqlite3") as db:
+            restored_genesis = db.execute(
+                "SELECT epoch,height,genesis_hash FROM finalized_genesis WHERE singleton=1"
+            ).fetchone()
+        assert restored_genesis and restored_genesis[0:2] == (0, 0), (
+            "returning validator did not retain/recover the BFT-finalized Genesis record"
+        )
     finally:
         for process in processes:
             if process.poll() is None:
