@@ -34,9 +34,9 @@ from .ai_agent_verification import (
 )
 from .one_id import verify_one_id
 
-ATTESTATION_DOMAIN = b"OCW-AI-AGENT-ATTESTATION-V1\\n"
-REVOCATION_DOMAIN = b"OCW-AI-AGENT-REVOCATION-V1\\n"
-NETWORK_CREDENTIAL_DOMAIN = b"OCW-AI-AGENT-NETWORK-CREDENTIAL-V1\\n"
+ATTESTATION_DOMAIN = b"OCW-AI-AGENT-ATTESTATION-V1\n"
+REVOCATION_DOMAIN = b"OCW-AI-AGENT-REVOCATION-V1\n"
+NETWORK_CREDENTIAL_DOMAIN = b"OCW-AI-AGENT-NETWORK-CREDENTIAL-V1\n"
 MAX_BODY_BYTES = 1_048_576
 
 
@@ -304,7 +304,7 @@ class NetworkVerificationNode:
         valid = False
         for key in self.trusted_verifiers.values():
             try:
-                key.verify(_b64d(signature, 64), b"OCW-AI-AGENT-CHALLENGE-V1\\n" + rfc8785.dumps(body))
+                key.verify(_b64d(signature, 64), b"OCW-AI-AGENT-CHALLENGE-V1\n" + rfc8785.dumps(body))
                 valid = True
                 break
             except (InvalidSignature, ValueError, TypeError):
@@ -362,7 +362,7 @@ class NetworkVerificationNode:
         body = dict(challenge)
         signature = body.pop("verifier_signature", None)
         try:
-            key.verify(_b64d(signature, 64), b"OCW-AI-AGENT-CHALLENGE-V1\\n" + rfc8785.dumps(body))
+            key.verify(_b64d(signature, 64), b"OCW-AI-AGENT-CHALLENGE-V1\n" + rfc8785.dumps(body))
             return True
         except (InvalidSignature, ValueError, TypeError):
             return False
