@@ -169,7 +169,7 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
         processes[offline_index] = subprocess.Popen(
             [sys.executable, "-m", "ocw_node.multi_process_runtime",
              "run-validator", "--manifest", str(manifest),
-             "--validator-id", document["nodes"][1]["validator_id"]],
+             "--validator-id", document["nodes"][offline_index]["validator_id"]],
             cwd=str(Path(__file__).resolve().parents[2]),
             env=env,
             stdout=subprocess.DEVNULL,
