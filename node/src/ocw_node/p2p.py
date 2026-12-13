@@ -164,7 +164,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -200,6 +200,9 @@ class P2PNode:
         self.consensus_engine = consensus_engine
         self.consensus_peers = dict(consensus_peers or {})
         self.epoch_store = epoch_store
+        if epoch_validator_key_provider is not None and not callable(epoch_validator_key_provider):
+            raise P2PError("epoch_validator_key_provider must be callable")
+        self.epoch_validator_key_provider = epoch_validator_key_provider
         self.governance_store = governance_store
         self.governance_reward_bridge = governance_reward_bridge
         self._governance_reward_task = None
@@ -716,6 +719,56 @@ class P2PNode:
             self.rules_engine.require_bootstrap_verified()
         except RulesEngineError as exc:
             raise P2PError(str(exc)) from exc
+
+    def activate_verified_validator_epoch(self, members) -> bool:
+        """Switch BFT verification/signing to a validator set already proven by EpochTransitionStore."""
+        if self.consensus_engine is None or self.epoch_store is None:
+            raise P2PError("BFT engine and verified epoch history are required for rotation")
+        if members.epoch != self.epoch_store.latest_set.epoch:
+            raise P2PError("requested BFT epoch is not the latest verified epoch")
+        engine = self.consensus_engine
+        if members.epoch <= engine.members.epoch:
+            if members.epoch == engine.members.epoch:
+                return bool(getattr(engine, "is_validator", False) and getattr(engine, "active", False))
+            raise P2PError("cannot rotate BFT engine backwards")
+        selected = None
+        if self.epoch_validator_key_provider is not None:
+            selected = self.epoch_validator_key_provider(members.epoch, members)
+            if selected is not None:
+                if (not isinstance(selected, tuple) or len(selected) != 2
+                        or not isinstance(selected[0], str)
+                        or not isinstance(selected[1], Ed25519PrivateKey)):
+                    raise P2PError("epoch validator key provider must return (validator_id, Ed25519PrivateKey) or None")
+                validator_id, private_key = selected
+                expected = members.validators.get(validator_id)
+                if expected is None or raw_public_key_bytes(expected) != raw_public_key_bytes(private_key.public_key()):
+                    raise P2PError("epoch validator key provider returned a key outside the verified validator set")
+        else:
+            private_key = getattr(engine, "private_key", None)
+            validator_id = next((name for name, key in members.validators.items()
+                                 if private_key is not None
+                                 and raw_public_key_bytes(key) == raw_public_key_bytes(private_key.public_key())), None)
+            if validator_id is not None:
+                selected = (validator_id, private_key)
+        if callable(getattr(engine, "rotate_epoch", None)):
+            active = engine.rotate_epoch(members, selected[1] if selected else None)
+        elif selected is not None:
+            from .bft import BFTStateMachine
+            replacement = BFTStateMachine(selected[0], selected[1], members, engine.database,
+                                           commit_handler=getattr(engine, "commit_handler", None))
+            for attribute in ("value_validator", "value_validator_at", "admission_gate"):
+                setattr(replacement, attribute, getattr(engine, attribute, None))
+            active = True
+            self.consensus_engine = replacement
+            engine = replacement
+        else:
+            engine.members = members
+            active = False
+        if self.certificate_store is not None:
+            self.certificate_store.engine = engine
+        if self.checkpoint_manager is not None:
+            self.checkpoint_manager.consensus_engine = engine
+        return bool(active)
 
     def _verified_validator_set_for_epoch(self, epoch: int):
         if self.epoch_store is None:
