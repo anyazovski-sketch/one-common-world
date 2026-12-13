@@ -161,7 +161,12 @@ def test_new_epoch_two_two_partition_cannot_commit_and_old_epoch_messages_are_re
 
 def test_restart_after_old_epoch_commit_can_finish_verified_activation(tmp_path):
     old_keys = _keys("old")
-    new_keys = _keys("new")
+    new_keys = {
+        "old0": old_keys["old0"],
+        "new1": generate_keypair()[0],
+        "new2": generate_keypair()[0],
+        "new3": generate_keypair()[0],
+    }
     old_set, new_set = _set(11, old_keys), _set(12, new_keys)
     statement, transition_certificate = _transition(old_set, old_keys, new_set, new_keys)
 
