@@ -63,7 +63,8 @@ class SQLiteIdentitySessionStore:
         if not isinstance(token_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", token_hash):
             raise ValueError("token_hash must be a SHA-256 hex digest")
 
-    def create_session(self, token_hash: str, one_id: str, expires_at: int) -> None:
+    def create_session(self, token_hash: str, one_id: str, expires_at: int,
+                       controller_public_key: str | None = None) -> None:
         self._validate_hash(token_hash)
         if not isinstance(one_id, str) or not one_id.startswith("one:"):
             raise ValueError("invalid ONE ID")
