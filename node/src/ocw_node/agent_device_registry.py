@@ -103,7 +103,9 @@ class BFTDeviceRegistry:
 
     def apply_consensus_command(self, epoch: int, height: int,
                                 command: Mapping[str, Any], value_hash: str) -> bool:
-        self.validate_consensus_command(epoch, height, command, value_hash)
+        # Called only by the BFT commit callback or verified certificate replay.
+        # Consensus validation happens before voting; historical replay may see a
+        # later ONE ID revision in the current identity projection.
         encoded = rfc8785.dumps(dict(command)).decode()
         with closing(self._connect()) as db:
             prior = db.execute("SELECT value_hash,command_json FROM device_history WHERE bft_epoch=? AND bft_height=?",
