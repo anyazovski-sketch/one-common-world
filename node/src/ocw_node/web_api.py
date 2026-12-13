@@ -260,9 +260,6 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
 
         def do_POST(self) -> None:
             path = urlsplit(self.path).path
-            if identity_auth is None:
-                self._send(503, {"error": "identity_auth_unavailable"})
-                return
             try:
                 payload = self._read_json()
                 if path == "/v1/identity/register":
@@ -272,9 +269,15 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     result = identity_registration.register(payload.get("document"))
                     self._send(201 if result.get("status") == "finalized" else 200, result)
                 elif path == "/v1/identity/login/challenge":
+                    if identity_auth is None:
+                        self._send(503, {"error": "identity_auth_unavailable"})
+                        return
                     result = identity_auth.create_challenge(payload.get("one_id"))
                     self._send(200, result)
                 elif path == "/v1/identity/login/verify":
+                    if identity_auth is None:
+                        self._send(503, {"error": "identity_auth_unavailable"})
+                        return
                     result = identity_auth.verify_challenge(
                         payload.get("challenge_id"), payload.get("signature"))
                     self._send(200, result)
