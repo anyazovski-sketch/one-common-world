@@ -248,6 +248,20 @@ class AgentVerificationClient:
         results = self._execute_tasks(body)
         return sign_agent_response(challenge, results, self.session_private_key)
 
+    def run_network(self, transport: VerificationTransport, trusted_verifiers, quorum: int) -> Mapping[str, Any]:
+        """Complete HTTPS verifier-network exchange and validate its independent quorum."""
+        challenge = transport.request_challenge(self.request_envelope())
+        response = self.answer_challenge(challenge)
+        credential = transport.submit_response(challenge, response)
+        from .agent_verification_network import verify_network_credential
+        try:
+            verify_network_credential(credential, trusted_verifiers, quorum)
+        except Exception as exc:
+            raise AgentClientError("network credential failed quorum validation: " + str(exc)) from exc
+        if credential.get("one_id") != self.one_id:
+            raise AgentClientError("network credential belongs to another ONE ID")
+        return credential
+
     def run(self, transport: VerificationTransport) -> Mapping[str, Any]:
         """Perform the complete request/answer/submit exchange using a supplied transport."""
         challenge = transport.request_challenge(self.request_envelope())
