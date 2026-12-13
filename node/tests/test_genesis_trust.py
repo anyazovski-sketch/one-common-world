@@ -19,6 +19,7 @@ def _signed_manifest():
     genesis = {
         "network_id": "one-common-world",
         "genesis_epoch": 0,
+        "validator_fault_tolerance": 1,
         "validator_set_hash": "a" * 64,
         "ruleset_hash": "b" * 64,
         "original_creator_one_id": "oneid-original-creator",
