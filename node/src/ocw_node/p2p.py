@@ -759,18 +759,47 @@ class P2PNode:
             if persistent_session_id is not None:
                 while not reader.at_eof() and not writer.is_closing():
                     frame = await asyncio.wait_for(self._read_frame(reader), timeout=self.agent_sessions.lease_seconds)
-                    if (set(frame) != {"protocol", "session_id", "action"}
+                    if (not isinstance(frame, Mapping)
                             or frame.get("protocol") != "ocw-agent-session"
                             or frame.get("session_id") != persistent_session_id
-                            or frame.get("action") not in {"ping", "close"}):
+                            or frame.get("action") not in {"ping", "close", "network.discovery.get",
+                                                           "agent.delivery.export", "agent.delivery.import"}):
                         raise P2PError("invalid persistent agent session frame")
                     if frame["action"] == "close":
                         break
                     await self.agent_sessions.touch(persistent_session_id)
-                    await self._write_frame(writer, create_envelope(
-                        self.private_key, "ping",
-                        {"ok": True, "session_id": persistent_session_id,
-                         "lease_seconds": self.agent_sessions.lease_seconds}))
+                    if frame["action"] == "ping":
+                        payload = {"ok": True, "session_id": persistent_session_id,
+                                   "lease_seconds": self.agent_sessions.lease_seconds}
+                    else:
+                        request_payload = frame.get("payload", {})
+                        if not isinstance(request_payload, Mapping):
+                            raise P2PError("agent session payload must be an object")
+                        if request_payload.get("one_id", verified["one_id"]) != verified["one_id"]:
+                            raise P2PError("agent session cannot access another ONE ID")
+                        if frame["action"] == "network.discovery.get":
+                            self._require_bootstrap_ready()
+                            result = {"nodes": list(self.discovery_records)}
+                        elif frame["action"] == "agent.delivery.export":
+                            self._require_bootstrap_ready()
+                            stream_id = request_payload.get("stream_id")
+                            if not isinstance(stream_id, str) or not stream_id:
+                                raise P2PError("delivery export requires a stream ID")
+                            result = {"messages": self.agent_delivery.export_after(
+                                verified["one_id"], stream_id,
+                                request_payload.get("after_sequence", 0),
+                                request_payload.get("limit", 100))}
+                        else:
+                            self._require_bootstrap_ready()
+                            messages = request_payload.get("messages")
+                            if not isinstance(messages, list) or any(
+                                    not isinstance(item, Mapping)
+                                    or item.get("one_id") != verified["one_id"] for item in messages):
+                                raise P2PError("delivery import is restricted to the admitted ONE ID")
+                            result = self.agent_delivery.import_batch(messages)
+                        payload = {"ok": True, "session_id": persistent_session_id,
+                                   "result": result}
+                    await self._write_frame(writer, create_envelope(self.private_key, "ping", payload))
         except Exception as exc:
             if not writer.is_closing():
                 try:
