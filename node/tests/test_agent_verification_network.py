@@ -44,8 +44,8 @@ class LocalPeer:
     def __init__(self, node):
         self.node = node
 
-    def attest(self, identity, challenge, response):
-        return self.node.attest(identity, challenge, response)
+    def attest(self, identity, challenge, response, session_binding):
+        return self.node.attest(identity, challenge, response, session_binding)
 
     def publish_credential(self, credential):
         return self.node.accept_credential(credential)
@@ -61,12 +61,14 @@ class LocalAgentTransport:
     def __init__(self, node, identity):
         self.node = node
         self.identity = identity
+        self.binding = None
 
     def request_challenge(self, binding):
+        self.binding = dict(binding)
         return self.node.issue_challenge(self.identity, binding)
 
     def submit_response(self, challenge, response):
-        return self.node.submit_response(self.identity, challenge, response)
+        return self.node.submit_response(self.identity, challenge, response, self.binding)
 
 
 def make_cluster(tmp_path, peer_count=3):
