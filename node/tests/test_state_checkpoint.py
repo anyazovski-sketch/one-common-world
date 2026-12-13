@@ -127,3 +127,37 @@ def test_checkpoint_vote_refuses_registry_ledger_hash_mismatch(tmp_path):
                    ("0" * 64, members.epoch, 0))
     with pytest.raises(CheckpointError, match="ledger hash differs"):
         nodes["v0"].checkpoint_manager.create_vote(0)
+
+
+
+def test_bft_commit_replicates_one_id_sessions_to_all_validator_nodes(tmp_path):
+    import hashlib
+    import time
+    from ocw_node.bft import value_digest
+
+    keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+    now = int(time.time())
+    token_hash = hashlib.sha256(b"shared-session-token").hexdigest()
+    command = {
+        "operation": "identity.session.create",
+        "command_id": "cluster-session-create-command-0001",
+        "one_id": document["one_id"],
+        "token_hash": token_hash,
+        "issued_at": now,
+        "expires_at": now + 900,
+    }
+    queue = deque(("v0", message) for message in engines["v0"].propose(
+        1, command))
+    while queue:
+        sender, message = queue.popleft()
+        for recipient, engine in engines.items():
+            if recipient != sender:
+                queue.extend((recipient, outgoing) for outgoing in engine.receive(message))
+
+    assert all(
+        nodes[name].identity_session_registry.get_session(token_hash, now)
+        == document["one_id"]
+        for name in engines
+    )
+    assert all(nodes[name].certificate_store.export_range(1, 1)[0]["value"] == command
+               for name in engines)
