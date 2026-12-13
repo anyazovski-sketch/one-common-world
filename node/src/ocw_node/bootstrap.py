@@ -164,6 +164,13 @@ class UnifiedNodeBootstrap:
                     or any(char not in "0123456789abcdef" for char in digest)):
                 raise BootstrapError("operator-pinned " + label + " hash is mandatory and must be lowercase SHA-256")
         if self.require_tls and (
+            not isinstance(self.genesis_ceremony_certificate, Mapping)
+            or not isinstance(self.expected_genesis_ceremony_digest, str)
+            or len(self.expected_genesis_ceremony_digest) != 64
+            or any(ch not in "0123456789abcdef" for ch in self.expected_genesis_ceremony_digest)
+        ):
+            raise BootstrapError("production bootstrap requires the unanimous Genesis ceremony certificate and its independently pinned digest")
+        if self.require_tls and (
             not isinstance(self.genesis_trust_manifest, Mapping)
             or not isinstance(self.genesis_trust_public_key, str)
         ):
@@ -397,6 +404,20 @@ class UnifiedNodeBootstrap:
                         or trusted.ruleset_hash != self.expected_genesis_ruleset_hash):
                     raise BootstrapError("signed Genesis Trust hashes do not match local operator-pinned configuration")
                 self.report.genesis_trust_digest = trusted.manifest_digest
+                from .genesis_ceremony import GenesisCeremonyError, verify_genesis_ceremony_certificate
+                try:
+                    ceremony = verify_genesis_ceremony_certificate(
+                        self.genesis_ceremony_certificate,
+                        self.expected_genesis_ceremony_digest,
+                    )
+                except (GenesisCeremonyError, TypeError, ValueError) as exc:
+                    raise BootstrapError("unanimous Genesis ceremony verification failed: " + str(exc)) from exc
+                if (ceremony["genesis_hash"] != trusted.genesis_hash
+                        or self.genesis_ceremony_certificate["genesis"]["validator_set_hash"] != trusted.validator_set_hash
+                        or self.genesis_ceremony_certificate["genesis"]["ruleset_hash"] != trusted.ruleset_hash
+                        or self.genesis_ceremony_certificate["genesis"]["original_creator_one_id"] != trusted.original_creator_one_id):
+                    raise BootstrapError("Genesis Trust manifest and unanimous ceremony certificate disagree")
+                self.report.genesis_ceremony_digest = ceremony["proposal_digest"]
             elif self.require_tls:
                 raise BootstrapError("production bootstrap cannot proceed without Genesis Trust")
             genesis_hash = validator_set_hash(node.epoch_store.genesis_set)
