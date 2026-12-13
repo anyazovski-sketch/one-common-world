@@ -345,9 +345,8 @@ class CommitCertificateStore:
                     certificate["value_hash"], historical_replay=True):
                     recovered += 1
             elif callable(getattr(self.registry, "record_consensus_application", None)):
-                if self.registry.record_consensus_application(
-                    certificate["epoch"], height, certificate["value_hash"]):
-                    recovered += 1
+                self.registry.record_consensus_application(
+                    certificate["epoch"], height, certificate["value_hash"])
         return recovered
 
     def set_checkpoint_anchor(self, epoch: int, height: int, state_root: str) -> None:
