@@ -84,3 +84,20 @@ The reference test suite now includes:
 - observer recovery replaying proposal, ballot, lifecycle, decision, ruleset activation and Treasury event commands in height order, with duplicate replay remaining idempotent.
 
 These are deterministic in-process integration tests using separate SQLite databases and real BFT signatures/certificates. They are not a physical multi-host deployment, network-chaos campaign, disk power-loss test, or proof of independent validator operators. Historical validator-epoch recovery and automatic background peer retry remain outside this stage.
+
+
+## Automatic peer recovery and synchronization
+
+When a node is configured with a BFT Governance integration, a certificate archive, and consensus_peers, P2PNode creates a GovernancePeerRecoveryScheduler. P2PNode.start() starts its background worker and P2PNode.close() stops it. The default probe/retry interval is 15 seconds and can be changed with governance_peer_recovery_interval (minimum one second).
+
+The scheduler:
+1. considers only validator IDs in the active validator set;
+2. derives each peer ID from that validator's public key and requires the peer to be explicitly present in the local P2P trust pinset;
+3. queries available peers for their Governance commitment, active epoch and certified tip;
+4. prefers the highest reported tip, with deterministic validator-ID tie breaking;
+5. downloads contiguous certificate batches and verifies every BFT quorum proof locally before replaying commands;
+6. retries another eligible peer after transient connection or synchronization failures, then repeats on the next interval.
+
+A quorum of active validators reporting the same (epoch, tip, state_root) permits a final state-root comparison after replay. If no such quorum is available, a single peer can still be used as a certificate source, but its claimed state root is not treated as authoritative and the report marks state_root_verified=false. A peer can never cause unverified commands to be applied.
+
+The worker does not add discovered peers to the trust pinset. Addresses in consensus_peers are not sufficient by themselves: the corresponding active validator public key must already be pinned. Historical epochs still require the verified epoch resolver. The legacy governance.sync bundle endpoint is retained only for compatibility/bootstrap and is no longer the implementation of synchronize_governance_from_peer.
