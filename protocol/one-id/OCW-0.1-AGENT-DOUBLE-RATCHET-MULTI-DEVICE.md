@@ -6,7 +6,7 @@ Reference implementation is committed in `node/src/ocw_node/agent_double_ratchet
 
 ## Double Ratchet
 
-Each pairwise session is initialized from an authenticated shared secret and a unique session ID. The initial secret is expanded with HKDF-SHA256 into a root key and direction-specific chain keys. Each message advances its symmetric chain using HMAC-SHA256. Message content is encrypted with ChaCha20-Poly1305 and the canonical header is authenticated as associated data. The complete envelope is signed by the sender's Ed25519 ONE ID controller key.
+Each pairwise session is initialized from an authenticated shared secret and a unique session ID. The initial secret is expanded with HKDF-SHA256 into a root key and direction-specific chain keys. Each message advances its symmetric chain using HMAC-SHA256. Message content is encrypted with ChaCha20-Poly1305 and the canonical header is authenticated as associated data. In device-bound sessions, the complete envelope is signed by the enrolled device's Ed25519 key; the device certificate is signed by the ONE ID controller and binds that device key to the ONE ID. A compatibility initialization path can use the controller key directly, but multi-device deployments should use `initialize_for_devices`.
 
 After an authenticated peer message, a participant may advance its DH sending ratchet. The receiver detects a new DH public key, derives a new receiving chain, generates a fresh local DH key and derives a new sending chain. This provides key evolution across messages. Skipped message keys are retained only up to a bounded configured limit (default 256) to support limited out-of-order delivery; replays are rejected.
 
@@ -22,7 +22,7 @@ Restoring a session snapshot to a second device creates a cloned cryptographic s
 
 A device credential binds a device ID, label and Ed25519 public key to a ONE ID. The ONE ID controller signs enrollment. Device revocation is a separate controller-signed record. Nodes reject unsigned or mismatched revocation records. Device private keys remain on the device and are never transmitted during enrollment.
 
-The local `OneIDDeviceRegistry` stores enrolled credentials and revocation state durably. P2P operations:
+The local `OneIDDeviceRegistry` stores enrolled credentials and revocation tombstones durably. A signed revocation is retained even if it arrives before the enrollment record, preventing a delayed replayed enrollment from reactivating that device. P2P operations:
 - `agent.device.enroll`
 - `agent.device.revoke`
 - `agent.device.status`
