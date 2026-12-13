@@ -227,6 +227,68 @@ class SQLiteRegistry:
         db.execute("PRAGMA journal_mode = WAL")
         return db
 
+    def validate_consensus_command(self, epoch: int, height: int,
+                                   command: Mapping[str, Any], value_hash: str,
+                                   now: datetime | None = None) -> None:
+        """Validate an identity command against this replica before BFT voting.
+
+        This is deliberately read-only. Finalized commands are checked again by
+        apply_consensus_command(), which performs the durable atomic mutation.
+        """
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
+            raise DistributedOneIDError("invalid consensus epoch")
+        if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+            raise DistributedOneIDError("invalid consensus height")
+        if not isinstance(command, Mapping):
+            raise DistributedOneIDError("consensus command must be an object")
+        calculated_hash = hashlib.sha256(rfc8785.dumps(dict(command))).hexdigest()
+        if calculated_hash != value_hash:
+            raise DistributedOneIDError("consensus command hash mismatch")
+        operation = command.get("operation")
+        document = command.get("document")
+        if operation not in {"identity.genesis", "identity.transition"} or not isinstance(document, Mapping):
+            raise DistributedOneIDError("unsupported consensus command")
+        request_id = command.get("request_id")
+        if operation == "identity.genesis":
+            if set(command) != {"operation", "document"}:
+                raise DistributedOneIDError("genesis command has unexpected fields")
+            if document.get("revision") != 1 or not verify_one_id(document):
+                raise DistributedOneIDError("only a valid revision-1 identity can be committed as genesis")
+            if self.get_current(document["one_id"]) is not None:
+                raise DistributedOneIDError("ONE ID is already registered; genesis cannot overwrite it")
+            return
+        if set(command) - {"operation", "document", "request_id"}:
+            raise DistributedOneIDError("transition command has unexpected fields")
+        one_id = document.get("one_id")
+        if not isinstance(one_id, str):
+            raise DistributedOneIDError("transition command document has no ONE ID")
+        previous = self.get_current(one_id)
+        if previous is None:
+            raise DistributedOneIDError("ONE ID is not registered")
+        if document.get("revision") != previous["revision"] + 1:
+            raise DistributedOneIDError("candidate is stale or skips a revision")
+        if not verify_one_id_transition(previous, document):
+            raise DistributedOneIDError("candidate transition proof is invalid")
+        transition = document.get("transition", {})
+        if transition.get("type") == "threshold_recovery":
+            issued = _parse_utc(transition.get("issued_at"))
+            current_time = now or datetime.now(timezone.utc)
+            if issued.timestamp() > current_time.timestamp() + MAX_CLOCK_SKEW_SECONDS:
+                raise DistributedOneIDError("recovery approvals are issued in the future")
+            if current_time.timestamp() > issued.timestamp() + MAX_REQUEST_LIFETIME_SECONDS:
+                raise DistributedOneIDError("recovery approvals have expired")
+            if (not isinstance(request_id, str) or not 22 <= len(request_id) <= 128
+                    or not request_id.isascii()
+                    or not all(ch.isalnum() or ch in "-_" for ch in request_id)):
+                raise DistributedOneIDError("invalid recovery request_id")
+            if transition.get("nonce") != request_id:
+                raise DistributedOneIDError("recovery request_id does not match signed transition nonce")
+            with self._connect() as db:
+                if db.execute("SELECT 1 FROM consumed_requests WHERE request_id=?", (request_id,)).fetchone():
+                    raise DistributedOneIDError("recovery request_id has already been consumed")
+        elif request_id is not None:
+            raise DistributedOneIDError("request_id is only valid for threshold recovery")
+
     def apply_consensus_command(self, epoch: int, height: int,
                                 command: Mapping[str, Any], value_hash: str,
                                 now: datetime | None = None,
