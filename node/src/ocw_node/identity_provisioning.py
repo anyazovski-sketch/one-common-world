@@ -113,7 +113,7 @@ def provision_human_one_id(
         public_document = root / "one-id.json"
         _write_new_public(public_document, (json.dumps(
             document, ensure_ascii=False, sort_keys=True, indent=2
-        ) + "\\n").encode("utf-8"))
+        ) + "\n").encode("utf-8"))
         written.append(public_document)
 
         manifest = {
@@ -145,7 +145,7 @@ def provision_human_one_id(
         manifest_path = root / "identity-vault.json"
         _write_new_public(manifest_path, (json.dumps(
             manifest, ensure_ascii=False, sort_keys=True, indent=2
-        ) + "\\n").encode("utf-8"))
+        ) + "\n").encode("utf-8"))
         written.append(manifest_path)
     except Exception:
         # Never leave a partial identity that could be mistaken for a complete vault.
