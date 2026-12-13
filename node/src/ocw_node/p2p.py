@@ -454,9 +454,6 @@ class P2PNode:
                 if previous_commit_handler is not None:
                     previous_commit_handler(height, value, digest)
             self.consensus_engine.commit_handler = apply_finalized_command
-            # Close the crash window between BFT finality, certificate archival,
-            # and local Registry application.
-            self.certificate_store.recover_after_restart()
             if self.governance_reward_bridge is not None:
                 try:
                     self.governance_reward_bridge.bind(
@@ -464,6 +461,9 @@ class P2PNode:
                         governance_store=governance_store, treasury_ledger=self.treasury_ledger)
                 except Exception as exc:
                     raise P2PError("automatic Governance reward bridge configuration failed: " + str(exc)) from exc
+            # Bind every eligibility verifier before replaying any finalized
+            # Treasury reward events from the durable certificate archive.
+            self.certificate_store.recover_after_restart()
             self.checkpoint_manager = StateCheckpointManager(
                 self.checkpoint_db, self.consensus_engine,
                 self.registry, self.certificate_store,
