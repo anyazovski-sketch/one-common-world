@@ -39,11 +39,11 @@ A testnet, local development cluster, staging deployment, or unfinalized activat
 This document records the adopted reward policy and trigger. It does not claim that Mainnet has launched, that the reserve has been funded, or that an automatic creator-reward claim is implemented.
 
 Before activation, implementation must add:
-- a versioned creator-reward claim type and deterministic one-time claim identifier;
-- verification of the finalized Mainnet activation certificate and genesis-bound creator ONE ID;
-- identical validation on every validator;
+- the `ORIGINAL_CREATOR_MAINNET` reward type in the shared BFT Treasury claim path, with a fixed amount of 100,000,000 atomic units and a network-global deterministic claim scope;
+- a deployment-supplied `creator_reward_verifier` that independently verifies the finalized Mainnet activation certificate, genesis-bound creator ONE ID, and activation/genesis relationship on every validator;
+- the existing trusted wallet-binding verifier to confirm the destination wallet;
 - an auditable reserve-funding and custody record;
-- tests for duplicate activation, invalid certificates, wrong beneficiary, insufficient reserve, restart, and historical replay.
+- conformance tests for duplicate activation, invalid certificates, wrong beneficiary, insufficient reserve, durable restart, snapshot restore, and historical replay.
 
 Until those controls exist and pass the project's conformance tests, no creator reward payment may be issued.
 
