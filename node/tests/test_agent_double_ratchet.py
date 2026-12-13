@@ -115,3 +115,16 @@ def test_double_ratchet_is_bound_to_independently_enrolled_devices():
         DoubleRatchetSession.initialize_for_devices(
             secret, "bad-session", alice, alice_controller, alice_device, impostor_key,
             bob, bob_device, "initiator")
+
+
+def test_revocation_tombstone_prevents_late_replayed_enrollment(tmp_path):
+    identity, controller = agent()
+    device_key, _ = generate_keypair()
+    credential = create_device_credential(
+        identity, controller, device_key.public_key(), "late-device", "Tablet")
+    registry = OneIDDeviceRegistry(tmp_path / "device-tombstones.sqlite3")
+    revocation = create_device_revocation(identity, controller, "late-device")
+    assert registry.revoke(revocation, identity)
+    with pytest.raises(RatchetError, match="recorded revocation"):
+        registry.enroll(credential, identity)
+    assert not registry.is_active(credential, identity)
