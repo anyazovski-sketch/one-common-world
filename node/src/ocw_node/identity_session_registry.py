@@ -22,6 +22,7 @@ class IdentitySessionRegistryError(RuntimeError):
 
 
 class BFTIdentitySessionRegistry:
+    consensus_backed = True
     OPERATIONS = {
         "identity.session.create",
         "identity.session.revoke",
