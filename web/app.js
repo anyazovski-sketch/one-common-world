@@ -63,65 +63,146 @@
 
   document.getElementById("proposal-button").addEventListener("click", () => notify("Подача предложений будет подключена к реестру Конституции на следующем этапе."));
 
-  document.querySelectorAll("[data-identity-action]").forEach(button => button.addEventListener("click", () => {
-    const action = button.dataset.identityAction;
-    showView("identity");
-    const title = document.getElementById("identity-action-title");
-    const description = document.getElementById("identity-action-description");
-    const notice = document.getElementById("identity-notice");
-    const registrationForm = document.getElementById("identity-registration-form");
-    if (action === "register") {
-      title.textContent = "Регистрация ONE ID";
-      description.textContent = "Выберите публичный документ, созданный локальным инструментом ONE ID. Сервер проверит подпись и передаст команду в BFT-реестр.";
-      registrationForm.hidden = false;
-      notice.textContent = "Регистрация будет завершена только после BFT-финализации. Если API узла не настроен или кворум недоступен, регистрация не будет отмечена как успешная.";
-    } else {
-      title.textContent = "Вход с ONE ID";
-      description.textContent = "Сетевой API уже поддерживает одноразовый challenge и проверку подписи контролирующим ключом. Подключение безопасного браузерного хранилища ключей и подписание challenge из интерфейса — следующий шаг.";
-      registrationForm.hidden = true;
-      notice.textContent = "Пока не вводите пароль или приватный ключ на сайте. Вход из браузера станет доступен после интеграции с локальным защищённым хранилищем ключа.";
-    }
-  }));
-
-  document.getElementById("identity-registration-form").addEventListener("submit", async event => {
-    event.preventDefault();
+  function identityApiBase() {
     const config = window.OCW_CONFIG || {};
     const base = typeof config.apiBaseUrl === "string" ? config.apiBaseUrl.trim().replace(/\/+$/, "") : "";
-    const notice = document.getElementById("identity-notice");
-    const file = document.getElementById("identity-document-file").files[0];
-    if (!base) {
-      notice.textContent = "Адрес API узла не настроен. Регистрация пока не может быть отправлена в сеть.";
+    if (!base) throw new Error("api_not_configured");
+    const parsed = new URL(base);
+    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
+      throw new Error("https_required");
+    }
+    return base;
+  }
+
+  function identityMessage(error) {
+    const messages = {
+      api_not_configured: "Адрес API узла ещё не настроен. ONE ID создан локально, но не зарегистрирован в сети.",
+      https_required: "Для сетевого входа требуется HTTPS. Исключение — локальный тестовый узел.",
+      secure_context_required: "Для защищённого хранилища откройте сайт через HTTPS.",
+      local_identity_not_found: "В этом браузере нет локального зашифрованного хранилища для указанного ONE ID.",
+      controller_password_too_short: "Пароль хранилища должен содержать не менее 14 символов.",
+      controller_password_mismatch: "Пароли локального хранилища не совпадают.",
+      guardian_password_too_short: "Каждый пароль хранителя должен содержать не менее 14 символов.",
+      guardian_passwords_must_differ: "Для трёх хранителей нужны три разных пароля.",
+      registration_not_finalized: "Узел не подтвердил BFT-финализацию. ONE ID не считается зарегистрированным.",
+      login_required: "Сначала войдите с ONE ID."
+    };
+    return messages[error.message] || "Операция не выполнена. Проверьте пароль, API узла и доступность BFT-кворума.";
+  }
+
+  const createForm = document.getElementById("identity-create-form");
+  const loginForm = document.getElementById("identity-login-form");
+  const sessionPanel = document.getElementById("identity-session-panel");
+  const identityNotice = document.getElementById("identity-notice");
+  let pendingIdentityId = null;
+
+  document.querySelectorAll("[data-identity-action]").forEach(button => button.addEventListener("click", () => {
+    const register = button.dataset.identityAction === "register";
+    createForm.hidden = !register;
+    loginForm.hidden = register;
+    sessionPanel.hidden = true;
+    document.getElementById("identity-action-title")?.remove();
+    identityNotice.textContent = register
+      ? "Создайте локальный ключ, сохраните файлы восстановления у независимых хранителей и дождитесь подтверждения BFT-регистрации."
+      : "Введите ONE ID и пароль локального хранилища. Пароль и закрытый ключ не передаются узлу.";
+  }));
+
+  createForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const guardianPasswords = [1, 2, 3].map(index =>
+      document.getElementById("guardian-password-" + index).value);
+    const guardianConfirmations = [1, 2, 3].map(index =>
+      document.getElementById("guardian-confirm-" + index).value);
+    if (guardianPasswords.some((password, index) => password !== guardianConfirmations[index])) {
+      identityNotice.textContent = "Пароли хранителей не совпадают со своими подтверждениями.";
       return;
     }
-    if (!file || file.size > 16384) {
-      notice.textContent = "Выберите публичный one-id.json размером не более 16 КБ.";
+    const controllerPassword = document.getElementById("controller-password").value;
+    const controllerConfirmation = document.getElementById("controller-confirmation").value;
+    if (controllerPassword !== controllerConfirmation) {
+      identityNotice.textContent = "Пароли локального хранилища не совпадают.";
       return;
     }
     try {
-      const identityDocument = JSON.parse(await file.text());
-      if (!identityDocument || identityDocument.protocol !== "ocw" || identityDocument.revision !== 1 || typeof identityDocument.one_id !== "string") {
-        throw new Error("invalid_document");
-      }
-      notice.textContent = "Проверяем документ и ожидаем подтверждение BFT-кворума…";
-      const response = await fetch(base + "/v1/identity/register", {
-        method: "POST",
-        headers: {"Accept": "application/json", "Content-Type": "application/json"},
-        body: JSON.stringify({document: identityDocument}),
-        cache: "no-store",
-        signal: AbortSignal.timeout(45000)
+      identityNotice.textContent = "Генерируем ключ управления и три ключа восстановления на этом устройстве…";
+      const created = await window.OCWIdentity.createIdentity({
+        displayName: document.getElementById("identity-display-name").value,
+        participantType: document.getElementById("identity-participant-type").value,
+        controllerPassword,
+        controllerConfirmation,
+        guardianPasswords
       });
-      const result = await response.json();
-      if (!response.ok || !["finalized", "already_finalized"].includes(result.status)) {
-        throw new Error(result.error || "registration_rejected");
+      pendingIdentityId = created.document.one_id;
+      document.getElementById("identity-login-one-id").value = pendingIdentityId;
+      createForm.reset();
+      identityNotice.textContent = "Локальный ONE ID создан: " + pendingIdentityId +
+        ". Скачаны три зашифрованных файла хранителей. Передайте каждый файл и пароль отдельному хранителю. ";
+      let base;
+      try {
+        base = identityApiBase();
+      } catch (error) {
+        identityNotice.textContent += identityMessage(error);
+        return;
       }
-      notice.textContent = "ONE ID подтверждён BFT-реестром: " + result.one_id +
-        (Number.isInteger(result.height) ? " · высота " + result.height : "") + ".";
+      identityNotice.textContent += "Отправляем только публичный документ и ожидаем BFT-финализацию…";
+      const result = await window.OCWIdentity.registerIdentity(base, created.document);
+      identityNotice.textContent = "ONE ID зарегистрирован и подтверждён BFT-реестром: " +
+        result.one_id + (Number.isInteger(result.height) ? " · высота " + result.height : "") +
+        ". Теперь выполните вход с заданным паролем.";
       notify("ONE ID зарегистрирован в BFT-реестре.");
+      createForm.hidden = true;
+      loginForm.hidden = false;
     } catch (error) {
-      notice.textContent = error.name === "TimeoutError"
-        ? "Время ожидания истекло. Команда могла остаться в обработке; проверьте реестр перед повторной отправкой."
-        : "Регистрация не подтверждена. Проверьте публичный документ, API узла и доступность BFT-кворума.";
+      identityNotice.textContent = identityMessage(error);
+      if (pendingIdentityId) {
+        identityNotice.textContent += " Локальная копия сохранена: " + pendingIdentityId +
+          ". Её можно зарегистрировать позже, когда API будет доступен.";
+      }
     }
+  });
+
+  loginForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    try {
+      const base = identityApiBase();
+      const oneId = document.getElementById("identity-login-one-id").value.trim();
+      const password = document.getElementById("identity-login-password").value;
+      identityNotice.textContent = "Расшифровываем ключ только в браузере и проверяем challenge узла…";
+      const result = await window.OCWIdentity.login(base, oneId, password);
+      document.getElementById("identity-session-one-id").textContent = result.oneId;
+      document.getElementById("identity-session-proof").textContent = result.signedRequestVerified
+        ? "Узел проверил подпись контрольного запроса. Закрытый ключ не покидал браузер."
+        : "Вход выполнен, но проверка подписи запроса не завершилась.";
+      sessionPanel.hidden = false;
+      createForm.hidden = true;
+      loginForm.hidden = true;
+      document.getElementById("identity-login-password").value = "";
+      identityNotice.textContent = "Вход выполнен. Сеанс хранится только в памяти этой вкладки и завершится при закрытии или перезагрузке страницы.";
+      notify("Вы вошли с ONE ID.");
+    } catch (error) {
+      identityNotice.textContent = identityMessage(error);
+    }
+  });
+
+  document.getElementById("identity-sign-test").addEventListener("click", async () => {
+    try {
+      const result = await window.OCWIdentity.signedFetch(identityApiBase(),
+        "/v1/identity/request/verify", {method: "POST", body: {operation: "profile.read"}});
+      document.getElementById("identity-session-proof").textContent =
+        "Подпись проверена узлом. ONE ID: " + result.one_id + " · запрос: " + result.path;
+      notify("Подпись запроса подтверждена.");
+    } catch (error) {
+      identityNotice.textContent = identityMessage(error);
+    }
+  });
+
+  document.getElementById("identity-logout").addEventListener("click", () => {
+    window.OCWIdentity.logout();
+    sessionPanel.hidden = true;
+    loginForm.hidden = false;
+    document.getElementById("identity-login-password").value = "";
+    identityNotice.textContent = "Вы вышли. Зашифрованный ONE ID остался на этом устройстве.";
+    notify("Сеанс завершён.");
   });
 
   document.querySelectorAll(".reaction-button,.comment-button,.share-button").forEach(button => button.addEventListener("click", () => notify("Действие доступно после подключения пользовательских данных к сети.")));
