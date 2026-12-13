@@ -100,5 +100,6 @@ def test_ceremony_produces_deterministic_bft_genesis_anchor():
         "network_id": "one-common-world",
         "genesis_hash": "sha256:" + certificate["genesis_hash"],
         "original_creator_one_id": "oneid-original-creator",
+        "ceremony_certificate": certificate,
     }
     assert network_genesis_command_digest(certificate).startswith("sha256:")
