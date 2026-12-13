@@ -1,5 +1,9 @@
 from collections import deque
 import copy
+import hashlib
+import rfc8785
+import base64
+from cryptography.hazmat.primitives import serialization
 import json
 import sqlite3
 
@@ -12,8 +16,9 @@ from ocw_node.creator_reward_verifier import (
     CreatorRewardVerificationError, MainnetCreatorRewardVerifier, certificate_digest,
 )
 from ocw_node.crypto import generate_keypair
+from ocw_node.genesis_ceremony import build_genesis_proposal, sign_genesis_proposal, finalize_genesis_ceremony, build_network_genesis_command
 from ocw_node.epoch_transition import (
-    EpochTransitionStore, approve_transition, build_transition, transition_hash,
+    EpochTransitionStore, approve_transition, build_transition, transition_hash, validator_set_hash,
 )
 
 
@@ -41,14 +46,28 @@ def _scenario(tmp_path):
         for name, key in old_keys.items()
     }
     network_id = "one-common-world"
-    genesis_hash = "sha256:" + "a" * 64
     creator_one_id = "oneid-original-creator"
-    genesis_command = {
-        "operation": "network.genesis",
+    initial_validators = {
+        name: base64.urlsafe_b64encode(
+            key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        ).rstrip(b"=").decode("ascii")
+        for name, key in old_keys.items()
+    }
+    genesis = {
         "network_id": network_id,
-        "genesis_hash": genesis_hash,
+        "genesis_epoch": 0,
+        "validator_fault_tolerance": old_set.fault_tolerance,
+        "validator_set_hash": validator_set_hash(old_set),
+        "ruleset_hash": hashlib.sha256(b"test-ruleset").hexdigest(),
         "original_creator_one_id": creator_one_id,
     }
+    proposal = build_genesis_proposal(genesis, initial_validators)
+    approvals = [
+        sign_genesis_proposal(proposal, name, key) for name, key in old_keys.items()
+    ]
+    ceremony = finalize_genesis_ceremony(proposal, approvals)
+    genesis_hash = "sha256:" + proposal["genesis_hash"]
+    genesis_command = build_network_genesis_command(ceremony)
     old_engine = _commit(tmp_path, old_engines, 0, genesis_command)
     archive = CommitCertificateStore(tmp_path / "certificates.sqlite", old_engine)
     genesis_certificate = archive.build_local(0)
@@ -163,12 +182,9 @@ def test_creator_verifier_rejects_duplicate_mainnet_activation_events(tmp_path):
 
 def test_creator_verifier_validates_genesis_and_pre_activation_bft_gate(tmp_path):
     verifier, _, archive, activation, _, _ = _scenario(tmp_path)
-    genesis_command = {
-        "operation": "network.genesis",
-        "network_id": verifier.trusted_genesis["network_id"],
-        "genesis_hash": verifier.trusted_genesis["genesis_hash"],
-        "original_creator_one_id": verifier.trusted_genesis["original_creator_one_id"],
-    }
+    genesis_command = build_network_genesis_command(
+        verifier._verify_genesis()["value"]["ceremony_certificate"]
+    )
     assert verifier.validate_genesis_command(genesis_command, 0, 0) is True
     assert verifier.validate_genesis_command(genesis_command, 0, 1) is False
     with sqlite3.connect(archive.database) as db:
