@@ -1,0 +1,28 @@
+name: ONE COMMON WORLD web UI checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/web-ui-check.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - ".github/workflows/web-ui-check.yml"
+
+jobs:
+  web-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check JavaScript syntax
+        run: node --check web/app.js
+      - name: Check HTML structure and local assets
+        run: python web/check_ui.py
