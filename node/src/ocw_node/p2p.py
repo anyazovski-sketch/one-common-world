@@ -40,7 +40,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.messaging-key.publish", "agent.messaging-key.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.device.enroll", "agent.device.revoke", "agent.device.status"}
 
 
 class P2PError(ValueError):
@@ -549,8 +549,10 @@ class P2PNode:
         self.state_db = str(state_db)
         from .agent_reliable_delivery import AgentReliableMessageStore
         from .agent_e2ee import AgentMessagingKeyDirectory
+        from .agent_double_ratchet import OneIDDeviceRegistry
         self.agent_delivery = AgentReliableMessageStore(self.state_db + ".agent-delivery.sqlite3")
         self.agent_messaging_keys = AgentMessagingKeyDirectory(self.state_db + ".agent-messaging-keys.sqlite3")
+        self.agent_devices = OneIDDeviceRegistry(self.state_db + ".agent-devices.sqlite3")
         self.configure_validator_attestation_service()
         self.server = None
         self._seen_lock = asyncio.Lock()
@@ -1128,6 +1130,27 @@ class P2PNode:
         return members
 
     async def _dispatch(self, message_type: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if message_type == "agent.device.enroll":
+            self._require_bootstrap_ready()
+            try:
+                return self.agent_devices.enroll(payload.get("credential"), payload.get("identity_document"))
+            except Exception as exc:
+                raise P2PError("device enrollment rejected: " + str(exc)) from exc
+        if message_type == "agent.device.revoke":
+            self._require_bootstrap_ready()
+            try:
+                revoked = self.agent_devices.revoke(
+                    payload.get("revocation"), payload.get("identity_document"))
+                return {"revoked": revoked}
+            except Exception as exc:
+                raise P2PError("device revocation rejected: " + str(exc)) from exc
+        if message_type == "agent.device.status":
+            self._require_bootstrap_ready()
+            try:
+                return {"active": self.agent_devices.is_active(
+                    payload.get("credential"), payload.get("identity_document"))}
+            except Exception as exc:
+                raise P2PError("device status lookup failed: " + str(exc)) from exc
         if message_type == "agent.messaging-key.publish":
             self._require_bootstrap_ready()
             try:
@@ -2752,6 +2775,31 @@ class P2PNode:
                     raise P2PError("snapshot fast recovery rejected: " + str(exc)) from exc
                 raise P2PError("snapshot fast recovery or post-recovery audit failed: " + str(exc)) from exc
 
+
+    async def enroll_agent_device(self, peer_id: str, host: str, port: int,
+                                  credential: Mapping[str, Any],
+                                  identity_document: Mapping[str, Any]) -> dict[str, Any]:
+        self._require_bootstrap_ready()
+        return await self.request(peer_id, host, port, "agent.device.enroll",
+                                  {"credential": dict(credential),
+                                   "identity_document": dict(identity_document)})
+
+    async def revoke_agent_device(self, peer_id: str, host: str, port: int,
+                                  revocation: Mapping[str, Any],
+                                  identity_document: Mapping[str, Any]) -> dict[str, Any]:
+        self._require_bootstrap_ready()
+        return await self.request(peer_id, host, port, "agent.device.revoke",
+                                  {"revocation": dict(revocation),
+                                   "identity_document": dict(identity_document)})
+
+    async def check_agent_device(self, peer_id: str, host: str, port: int,
+                                 credential: Mapping[str, Any],
+                                 identity_document: Mapping[str, Any]) -> bool:
+        self._require_bootstrap_ready()
+        result = await self.request(peer_id, host, port, "agent.device.status",
+                                    {"credential": dict(credential),
+                                     "identity_document": dict(identity_document)})
+        return result.get("active") is True
 
     async def publish_agent_messaging_key(self, peer_id: str, host: str, port: int,
                                           bundle: Mapping[str, Any],
