@@ -112,3 +112,12 @@ After the chain reaches the local active BFT epoch, the receiver downloads each 
 The current epoch is then synchronized through the existing active-epoch certificate path. The peer remains only a transport/data source; its asserted epoch list, state root, or validator keys are never accepted without the locally verifiable transition and BFT proofs.
 
 Coverage added in this stage: sequential epoch transition import, historical certificate verification under the old set, and rejection of a tampered historical quorum proof. The reference tests do not establish physical multi-host reliability, automatic recovery of unavailable genesis trust anchors, or production liveness. Nodes must still be provisioned with the same trusted genesis validator set and compatible constitutional Governance verification configuration.
+
+
+## Verified BFT epoch rotation and validator rejoin
+
+P2PNode now exposes activate_verified_validator_epoch(), which accepts only a validator set resolvable from the local EpochTransitionStore with all required BFT commit anchors. It advances the attached BFT engine one epoch at a time. A local signing key that remains in the new set is rebound to its new validator ID; a key removed from the set is immediately demoted and cannot propose or vote. Nodes with a configured epoch_validator_key_provider may supply an epoch-specific (validator_id, Ed25519PrivateKey) pair; the returned key is checked against the verified set before activation. Nodes without a matching key remain verification-only/inactive for consensus signing.
+
+Historical rejoin validates each transition's source-epoch BFT anchor and exact transition hash before persisting the transition, preventing an invalid anchor from leaving an unanchored transition in the local epoch chain. It then rotates the BFT engine sequentially across each missed epoch, archives old-epoch certificates against their historical validator sets, and continues synchronization in the active epoch. The provider is responsible for secure key custody and must never return a key that is not authorized by the verified epoch set.
+
+Tests cover BFT demotion when a validator is removed, reactivation when its key is admitted in a later epoch, and rejection of skipped/replayed epoch rotations. This remains a reference implementation: key-provider/HSM integration, crash-safe atomic handoff across the BFT engine and application stores, long-running multi-host epoch rotation, and operational key distribution are not yet production-validated.
