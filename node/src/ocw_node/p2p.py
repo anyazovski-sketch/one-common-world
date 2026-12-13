@@ -304,6 +304,15 @@ class P2PNode:
             def validate_application_value_at(height, value):
                 if previous_value_validator_at is not None:
                     previous_value_validator_at(height, value)
+                if isinstance(value, Mapping) and value.get("operation") == "network.genesis":
+                    bridge = self.governance_reward_bridge
+                    if bridge is None or not bridge.validate_network_genesis_command(
+                            value, self.consensus_engine.members.epoch, height):
+                        raise P2PError("network genesis does not match the locally pinned creator manifest")
+                if isinstance(value, Mapping) and value.get("operation") == "network.mainnet.activated":
+                    bridge = self.governance_reward_bridge
+                    if bridge is None or not bridge.validate_mainnet_activation_command(value):
+                        raise P2PError("Mainnet activation lacks a valid pinned genesis or is a duplicate")
                 if isinstance(value, Mapping) and value.get("operation") in {"identity.genesis", "identity.transition"}:
                     try:
                         self.registry.validate_consensus_command(
@@ -438,7 +447,7 @@ class P2PNode:
                         raise P2PError("Treasury Ledger is not configured")
                     self.treasury_ledger.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest)
-                elif value.get("operation") not in {"validator.epoch_transition", "treasury.snapshot.checkpoint"}:
+                elif value.get("operation") not in {"validator.epoch_transition", "treasury.snapshot.checkpoint", "network.genesis", "network.mainnet.activated"}:
                     self.registry.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest
                     )
@@ -1968,7 +1977,7 @@ class P2PNode:
         def apply_finalized_command(height, value, value_hash):
             certificate = self.certificate_store.build_local(height)
             self.certificate_store.store(certificate)
-            if value.get("operation") != "validator.epoch_transition":
+            if value.get("operation") not in {"validator.epoch_transition", "network.genesis", "network.mainnet.activated"}:
                 self.registry.apply_consensus_command(
                     self.consensus_engine.members.epoch, height, value, value_hash)
             if previous_commit_handler is not None:
