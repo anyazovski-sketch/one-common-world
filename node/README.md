@@ -1297,3 +1297,98 @@ ocw-genesis-operator verify --certificate ./genesis-certificate.json \
 The ceremony tool rejects a missing, duplicate, extra, malformed, or
 wrong-proposal approval. The certificate is still only an offline unanimous
 Genesis Ceremony artifact; BFT finalization and deployment are separate steps.
+
+
+## ONE Agent Verification Network Layer
+
+A TLS-only verifier service and distributed quorum credential layer are implemented in
+`ocw_node.agent_verification_network`.
+
+### Network behavior
+
+- `POST /v1/challenges`: accepts a signed AI-agent ONE ID and controller-authorized ephemeral session binding; returns a verifier-signed, expiring challenge.
+- `POST /v1/responses`: independently verifies the agent response locally, requests attestations from configured HTTPS peers, and issues a credential only after the configured quorum is met.
+- `POST /v1/attestations`: peer endpoint. Each verifier checks the leader-signed challenge, ONE ID and session response using its own replay database, then signs an independent attestation.
+- `POST /v1/revocations`: accepts a revocation signed by the ONE ID controller and propagates it to configured peers.
+- `GET /v1/credentials/{one_id}`: returns current credential status without exposing the credential itself.
+
+The four-initial-verifier configuration uses quorum 3-of-4. The service enforces a minimum quorum of `floor(2N/3)+1`; verifier public keys must be pinned independently and every verifier must use its own private key, database, operator and host. Each verifier stores consumed challenge IDs durably. A credential is signed by the coordinator and contains the distinct peer attestations, verifier-set identity, quorum and revision.
+
+Credential renewal is a fresh challenge/response round. The revision increments. Revocation is signed by the ONE ID controller and targets one credential ID (the challenge ID), not the ONE ID itself; a revoked agent can later complete a fresh verification and receive a new credential. Revocation nonces are single-use. The ONE ID remains intact.
+
+### Start a verifier node
+
+Install the package in a trusted environment:
+
+```bash
+python -m pip install -e ".[test]"
+```
+
+Generate one encrypted Ed25519 verifier key vault per independent operator, outside the Git checkout:
+
+```bash
+ocw-genesis-operator keygen --validator-id validator-a --directory "$HOME/ocw-validator-a"
+```
+
+Use the resulting public key in the pinned verifier inventory. Repeat independently for validators b, c and d. Configure each node with a JSON file containing no private key material:
+
+```json
+{
+  "verifier_id": "validator-a",
+  "encrypted_private_key": "/secure/validator-a/validator.pk8.pem.enc",
+  "database": "/var/lib/ocw/agent-verifier.sqlite",
+  "trusted_verifiers": {
+    "validator-a": "BASE64URL_PUBLIC_KEY_A",
+    "validator-b": "BASE64URL_PUBLIC_KEY_B",
+    "validator-c": "BASE64URL_PUBLIC_KEY_C",
+    "validator-d": "BASE64URL_PUBLIC_KEY_D"
+  },
+  "quorum": 3,
+  "host": "0.0.0.0",
+  "port": 9443,
+  "tls_certificate": "/etc/ocw/tls/fullchain.pem",
+  "tls_private_key": "/etc/ocw/tls/private-key.pem",
+  "ca_file": "/etc/ocw/tls/ocw-verifier-ca.pem",
+  "peers": [
+    {"verifier_id": "validator-b", "url": "https://validator-b.example:9443"},
+    {"verifier_id": "validator-c", "url": "https://validator-c.example:9443"},
+    {"verifier_id": "validator-d", "url": "https://validator-d.example:9443"}
+  ]
+}
+```
+
+Each operator must substitute its own key path, database path, TLS certificate/key, address and the other three peer URLs. All nodes must pin exactly the same four-member verifier inventory and quorum. TLS certificates must be valid for the configured peer hostnames; for a private verifier CA, distribute the CA certificate independently. The server refuses plaintext HTTP and the client validates TLS certificates and hostnames.
+
+Start the node:
+
+```bash
+ocw-agent-verifier-node --config /etc/ocw/validator-a.json
+```
+
+The service prompts locally to unlock its encrypted verifier key. Do not put passphrases or private keys in the JSON configuration, Git, environment variables, or chat. Run each verifier under a separate OS account with a restricted database/key-vault directory and independent administration.
+
+### Connect a compatible AI agent
+
+An agent runtime that has unlocked its own controller key can connect without operator interaction during the challenge exchange:
+
+```python
+from ocw_node.agent_verification_network import connect_agent_to_network
+
+credential = connect_agent_to_network(
+    identity_document,
+    controller_private_key,
+    pinned_verifier_public_keys,
+    quorum=3,
+    coordinator_id="validator-a",
+    base_url="https://validator-a.example:9443",
+    ca_file="/etc/ocw/tls/ocw-verifier-ca.pem",
+)
+```
+
+The helper performs challenge retrieval, task execution, response signing, HTTPS submission and local quorum-credential verification. The agent's runtime is responsible for secure key custody and selecting a coordinator from its independently pinned verifier set.
+
+To revoke only the current credential, the agent signs a request with its own controller key using `make_revocation_request(identity_document, controller_private_key, credential_id)` and submits it to `POST /v1/revocations`. A later verification round renews the credential with a higher revision.
+
+### Current security boundary
+
+This is a deployable reference implementation, not a claim that a production network is already running. No verifier hosts, DNS names, TLS certificates, independent operator keys, public endpoints or production trust inventory have been provisioned by this repository change. The peer quorum is cryptographic multi-verifier attestation, not yet a BFT-finalized registry event; network-wide status can be temporarily inconsistent while a peer is offline, and the revocation response reports peers still pending propagation. A production rollout still requires independent host qualification, audited key custody, firewall/rate-limit/monitoring policy, certificate rotation, durable revocation anti-entropy and integration of credential admission into the P2P node. Offline signature verification proves a credential was issued by a quorum; consumers should also query a trusted verifier's status endpoint to detect later revocation.
