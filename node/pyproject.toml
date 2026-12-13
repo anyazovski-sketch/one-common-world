@@ -25,7 +25,8 @@ ocw-one-id = "ocw_node.identity_provisioning:main"
 ocw-genesis = "ocw_node.genesis_preparation:main"
 ocw-genesis-operator = "ocw_node.genesis_operator:main"
 ocw-agent-verify = "ocw_node.ai_agent_client:main"
-ocw-agent-verifier-node = "ocw_node.agent_verification_network:main"\nocw-agent-runtime = "ocw_node.agent_runtime_cli:main"
+ocw-agent-verifier-node = "ocw_node.agent_verification_network:main"
+ocw-agent-runtime = "ocw_node.agent_runtime_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
