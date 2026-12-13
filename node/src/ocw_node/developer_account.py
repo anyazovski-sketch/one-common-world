@@ -148,25 +148,36 @@ class DeveloperAccountStore:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Create the Genesis-pinned ONE COMMON WORLD founder login")
-    parser.add_argument("--database", required=True, help="path to the local private SQLite account database")
-    parser.add_argument("--creator-one-id", required=True, help="original creator ONE ID pinned in Genesis")
-    parser.add_argument("--one-id-document", required=True, help="signed public ONE ID JSON document")
+    parser = argparse.ArgumentParser(description="ONE COMMON WORLD founder developer account")
+    sub = parser.add_subparsers(dest="action", required=True)
+    setup = sub.add_parser("setup", help="create the Genesis-pinned founder login")
+    setup.add_argument("--database", required=True, help="path to the local private SQLite account database")
+    setup.add_argument("--creator-one-id", required=True, help="original creator ONE ID pinned in Genesis")
+    setup.add_argument("--one-id-document", required=True, help="signed public ONE ID JSON document")
+    login_parser = sub.add_parser("login", help="authenticate a founder developer account")
+    login_parser.add_argument("--database", required=True)
+    login_parser.add_argument("--creator-one-id", required=True)
     args = parser.parse_args()
     try:
-        document = json.loads(Path(args.one_id_document).read_text(encoding="utf-8"))
         store = DeveloperAccountStore(args.database, args.creator_one_id)
-        login = input("Developer login [creator]: ").strip() or "creator"
-        password = getpass.getpass("Create password (minimum 14 characters): ")
-        confirmation = getpass.getpass("Repeat password: ")
-        if password != confirmation:
-            raise DeveloperAccountError("passwords do not match")
-        account = store.create(login, password, document)
-        print(json.dumps(account, indent=2))
-        print("Password saved as a scrypt hash only. Keep the database and ONE ID controller key private.")
+        if args.action == "setup":
+            document = json.loads(Path(args.one_id_document).read_text(encoding="utf-8"))
+            login = input("Developer login [creator]: ").strip() or "creator"
+            password = getpass.getpass("Create password (minimum 14 characters): ")
+            confirmation = getpass.getpass("Repeat password: ")
+            if password != confirmation:
+                raise DeveloperAccountError("passwords do not match")
+            account = store.create(login, password, document)
+            print(json.dumps(account, indent=2))
+            print("Password saved as a scrypt hash only. Keep the database and ONE ID controller key private.")
+            return 0
+        login = input("Developer login: ").strip()
+        password = getpass.getpass("Password: ")
+        account = store.authenticate(login, password)
+        print(json.dumps({"authenticated": True, **account}, indent=2))
         return 0
     except (DeveloperAccountError, OSError, ValueError, json.JSONDecodeError) as exc:
-        print("Account setup failed: " + str(exc))
+        print("Account operation failed: " + str(exc))
         return 2
 
 
