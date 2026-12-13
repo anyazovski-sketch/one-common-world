@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parent
 HTML = ROOT / "index.html"
 CSS = ROOT / "styles.css"
 JS = ROOT / "app.js"
+IDENTITY_JS = ROOT / "identity.js"
 
 
 class InterfaceParser(HTMLParser):
@@ -32,7 +33,7 @@ class InterfaceParser(HTMLParser):
 
 
 def main():
-    for path in (HTML, CSS, JS):
+    for path in (HTML, CSS, JS, IDENTITY_JS):
         if not path.is_file() or path.stat().st_size == 0:
             raise SystemExit(f"Missing or empty UI asset: {path.name}")
 
@@ -54,9 +55,10 @@ def main():
             raise SystemExit(f"Missing local asset referenced by index.html: {asset}")
 
     js = JS.read_text(encoding="utf-8")
-    required_hooks = ("post-form", "feed-post-form", "proposal-button", "participant-card")
+    identity_js = IDENTITY_JS.read_text(encoding="utf-8")
+    required_hooks = ("post-form", "feed-post-form", "proposal-button", "participant-card", "identity-create-form", "identity-login-form", "identity-register-pending")
     for hook in required_hooks:
-        if hook not in js or hook not in HTML.read_text(encoding="utf-8"):
+        if hook not in (js + identity_js) or hook not in HTML.read_text(encoding="utf-8"):
             raise SystemExit(f"Expected UI interaction hook is missing: {hook}")
 
     if re.search(r'on(?:click|load|error)\s*=', HTML.read_text(encoding="utf-8"), re.I):
