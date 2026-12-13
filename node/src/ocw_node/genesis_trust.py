@@ -18,7 +18,7 @@ from .crypto import strict_json_loads
 
 GENESIS_TRUST_PROTOCOL = "ocw-genesis-trust"
 GENESIS_TRUST_VERSION = "1"
-GENESIS_TRUST_PREFIX = b"OCW-GENESIS-TRUST-V1\\n"
+GENESIS_TRUST_PREFIX = b"OCW-GENESIS-TRUST-V1\n"
 _REQUIRED_GENESIS_FIELDS = {
     "network_id", "genesis_epoch", "validator_fault_tolerance", "validator_set_hash",
     "ruleset_hash", "original_creator_one_id",
