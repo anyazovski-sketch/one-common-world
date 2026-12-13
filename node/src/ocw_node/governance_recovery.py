@@ -6,6 +6,8 @@ import json
 import sqlite3
 from typing import Any, Mapping
 
+from .epoch_transition import transition_hash
+
 import rfc8785
 
 from .commit_sync import async_sync_from_peer
@@ -150,11 +152,29 @@ class GovernanceConsensusRecovery:
                     self.store.verify_governed_validator_transition(bundle, transition)
                 elif getattr(node, "governance_store", None) is not None:
                     raise GovernanceRecoveryError("historical epoch lacks constitutional governance authorization")
+                from .commit_sync import verify_commit_certificate_for_members
+                verify_commit_certificate_for_members(anchor, old_set)
+                if (anchor.get("epoch") != from_epoch
+                        or anchor.get("height") != transition.get("activation_height", -1) - 1
+                        or anchor.get("value") != {
+                            "operation": "validator.epoch_transition",
+                            "transition_hash": transition_hash(transition)}):
+                    raise GovernanceRecoveryError("historical BFT anchor does not bind the validator transition")
                 self.epoch_store.add(transition_certificate)
                 self.epoch_store.record_commit_anchor(to_epoch, anchor, old_set)
                 if isinstance(bundle, Mapping):
                     self.epoch_store.record_governance_authorization(to_epoch, bundle)
                 imported += int(self.certificates.store_historical(anchor, old_set))
+                activate = getattr(node, "activate_verified_validator_epoch", None)
+                if callable(activate):
+                    activate(self.epoch_store.validator_set_for_epoch(to_epoch))
+                else:
+                    engine = self.certificates.engine
+                    if to_epoch > engine.members.epoch:
+                        engine.members = self.epoch_store.validator_set_for_epoch(to_epoch)
+                        if hasattr(engine, "active"):
+                            engine.active = False
+                            engine.is_validator = False
 
             active_epoch = self.certificates.engine.members.epoch
             if self.epoch_store.latest_set.epoch != active_epoch:
