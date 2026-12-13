@@ -20,6 +20,7 @@ test = ["pytest>=8.0"]
 [project.scripts]
 ocw-node = "ocw_node.runtime_config:main"
 ocw-cluster = "ocw_node.multi_process_runtime:main"
+ocw-developer-account = "ocw_node.developer_account:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
