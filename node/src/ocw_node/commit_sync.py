@@ -265,7 +265,7 @@ class CommitCertificateStore:
             raise CommitCertificateError("missing certified height before this command")
         applied = False
         operation = certificate["value"].get("operation")
-        if operation in {"governance.proposal.submit", "governance.ballot.submit", "governance.lifecycle.transition", "governance.decision", "governance.ruleset.activate", "treasury.ledger_event", "network.genesis", "identity.session.create", "identity.session.revoke", "identity.session.nonce.consume"}:
+        if operation in {"governance.proposal.submit", "governance.ballot.submit", "governance.lifecycle.transition", "governance.decision", "governance.ruleset.activate", "treasury.ledger_event", "network.genesis", "identity.session.create", "identity.session.revoke", "identity.session.nonce.consume", "agent.identity.admit", "agent.identity.revoke", "network.node.admit", "identity.device.enroll", "identity.device.revoke"}:
             if self.command_handler is None:
                 raise CommitCertificateError("governance application certificate has no application handler")
             try:
@@ -326,7 +326,9 @@ class CommitCertificateStore:
                 "governance.lifecycle.transition", "governance.decision",
                 "governance.ruleset.activate", "treasury.ledger_event", "network.genesis",
                 "identity.session.create", "identity.session.revoke",
-                "identity.session.nonce.consume",
+                "identity.session.nonce.consume", "agent.identity.admit",
+                "agent.identity.revoke", "network.node.admit",
+                "identity.device.enroll", "identity.device.revoke",
             }:
                 if self.command_handler is None:
                     raise CommitCertificateError("governance application recovery has no application handler")
