@@ -28,7 +28,7 @@ class GovernanceRewardBridge:
     def __init__(self, database: str | Path, wallet_binding_provider,
                  wallet_binding_verifier, interval_seconds: float = 2.0,
                  decision_ledger=None, certificate_store=None,
-                 validator_set_resolver=None, creator_reward_verifier=None):
+                 validator_set_resolver=None, creator_reward_verifier=None, trusted_genesis=None):
         if not callable(wallet_binding_provider) or not callable(wallet_binding_verifier):
             raise ValueError("trusted wallet binding provider and verifier are required")
         if (isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float))
@@ -44,6 +44,9 @@ class GovernanceRewardBridge:
         if creator_reward_verifier is not None and not callable(creator_reward_verifier):
             raise ValueError("creator_reward_verifier must be callable")
         self.creator_reward_verifier = creator_reward_verifier
+        if trusted_genesis is not None and not isinstance(trusted_genesis, Mapping):
+            raise ValueError("trusted_genesis must be a locally pinned mapping")
+        self.trusted_genesis = dict(trusted_genesis) if trusted_genesis is not None else None
         self.governance_store = None
         self.treasury_ledger = None
         self.node = None
@@ -75,6 +78,12 @@ class GovernanceRewardBridge:
             raise ValueError("bridge is bound to another Constitutional Decision Ledger")
         if self.certificate_store is not None and self.certificate_store is not node.certificate_store:
             raise ValueError("bridge is bound to another BFT certificate archive")
+        if self.creator_reward_verifier is None and self.trusted_genesis is not None:
+            if getattr(node, "epoch_store", None) is None or node.certificate_store is None:
+                raise ValueError("creator reward verification requires anchored epoch history and certificate archive")
+            from .creator_reward_verifier import MainnetCreatorRewardVerifier
+            self.creator_reward_verifier = MainnetCreatorRewardVerifier(
+                node.certificate_store, node.epoch_store, self.trusted_genesis)
         self.node = node
         self.decision_ledger = decision_ledger
         self.certificate_store = node.certificate_store
@@ -234,6 +243,40 @@ class GovernanceRewardBridge:
             registered_coauthor_one_ids=proposal["payload"].get("registered_coauthor_one_ids", []),
             **common)
 
+    async def prepare_creator_reward(self) -> Mapping[str, Any]:
+        """Build the creator claim from locally archived, independently verified BFT evidence."""
+        if self.reward_engine is None or self.creator_reward_verifier is None:
+            raise GovernanceRewardBridgeError("trusted creator genesis manifest and BFT verifier are required")
+        verifier = self.creator_reward_verifier
+        digest_provider = getattr(verifier, "activation_certificate_digest", None)
+        if not callable(digest_provider):
+            raise GovernanceRewardBridgeError("creator verifier cannot resolve a finalized Mainnet activation")
+        creator_one_id = getattr(verifier, "trusted_genesis", {}).get("original_creator_one_id")
+        if not isinstance(creator_one_id, str) or not creator_one_id:
+            raise GovernanceRewardBridgeError("trusted original creator ONE ID is not configured")
+        binding = await self._wallet_binding(creator_one_id)
+        try:
+            activation_digest = digest_provider()
+        except Exception as exc:
+            raise GovernanceRewardBridgeError("Mainnet activation proof is not finalized or verifiable") from exc
+        return self.reward_engine.prepare_creator_reward(
+            original_creator_one_id=creator_one_id,
+            destination_wallet=binding["wallet_id"],
+            mainnet_activation_certificate_digest=activation_digest,
+            identity_binding_digest=binding["identity_binding_digest"],
+            authorization_proof=binding["authorization_proof"],
+        )
+
+    async def submit_creator_reward(self, height: int) -> Mapping[str, Any]:
+        """Submit the globally idempotent creator claim to the node's BFT Treasury path."""
+        if self.node is None:
+            raise GovernanceRewardBridgeError("bridge is not bound to a P2P node")
+        event = await self.prepare_creator_reward()
+        result = await self.node.submit_treasury_event(
+            event["event_type"], event["payload"], event["idempotency_key"], height)
+        return {"submitted": True, "claim_id": event["payload"]["claim_id"],
+                "amount_atomic": event["payload"]["amount_atomic"],
+                "consensus_result": result}
     def _store_event(self, proposal_id: str, event: Mapping[str, Any]) -> None:
         claim_id = event["payload"]["claim_id"]
         with sqlite3.connect(self.database) as db:
