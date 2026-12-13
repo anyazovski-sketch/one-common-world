@@ -1237,3 +1237,47 @@ required. The tool verifies the creator document, key encodings, unique
 validator IDs/keys, and computes the canonical validator-set and Genesis hashes.
 It creates an unsigned proposal only. It does not generate validator keys,
 collect signatures, finalize BFT height zero, or deploy Mainnet.
+
+## Independent Genesis validator operator workflow
+
+Each of the four initial operators must create a key vault on their own
+machine, outside any Git checkout:
+
+```bash
+ocw-genesis-operator keygen --validator-id validator-a --directory "$HOME/ocw-validator-a"
+```
+
+The operator shares only `validator-public.json` with the Genesis coordinator.
+The encrypted private key and its passphrase stay with that operator. Repeat
+with unique IDs for validators b, c and d. The coordinator builds the public
+`initial-validators.json` inventory and prepares one Genesis proposal.
+
+Each operator independently checks the proposal and signs it locally:
+
+```bash
+ocw-genesis-operator sign \
+  --proposal ./genesis-proposal.json \
+  --validator-id validator-a \
+  --key "$HOME/ocw-validator-a/validator.pk8.pem.enc" \
+  --output ./validator-a-approval.json
+```
+
+Only the approval JSON is returned to the coordinator. Once all four distinct
+approvals have been collected, assemble and verify:
+
+```bash
+ocw-genesis-operator assemble \
+  --proposal ./genesis-proposal.json \
+  --approval ./validator-a-approval.json \
+  --approval ./validator-b-approval.json \
+  --approval ./validator-c-approval.json \
+  --approval ./validator-d-approval.json \
+  --output ./genesis-certificate.json
+
+ocw-genesis-operator verify --certificate ./genesis-certificate.json \
+  --expected-digest <digest-pinned-independently-by-all-four-operators>
+```
+
+The ceremony tool rejects a missing, duplicate, extra, malformed, or
+wrong-proposal approval. The certificate is still only an offline unanimous
+Genesis Ceremony artifact; BFT finalization and deployment are separate steps.
