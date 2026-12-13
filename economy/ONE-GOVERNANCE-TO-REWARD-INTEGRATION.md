@@ -110,5 +110,5 @@ The existing BFT engine remains the only consensus protocol. The bridge does not
 - The project still needs production HSM/KMS key custody and rotation.
 - BFT view-change/timeouts and P2P retransmission remain broader consensus liveness limitations.
 - The co-author allocation rule is not adopted; co-authored initiative payouts remain blocked.
-- The separate 1,000,000 ONE creator reward trigger remains unresolved and is not included.
+- The separate creator reward is fixed at 1,000,000 ONE for the original creator of ONE COMMON WORLD only. The beneficiary must be identified by an auditable genesis ONE ID binding. Its trigger, eligibility evidence, payment timing, and reserve funding record remain unresolved; the Governance-to-Reward worker MUST NOT create or pay this claim until a separate decision adopts those conditions.
 - This is an advanced reference integration, not a production-certified public network deployment.
