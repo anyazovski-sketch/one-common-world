@@ -9,7 +9,7 @@
   "theme_color": "#ffffff",
   "icons": [
     {
-      "src": "./assets/ocw-icon.svg",
+      "src": "./assets/ocw-wordmark.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
