@@ -64,7 +64,8 @@ class SQLiteIdentitySessionStore:
             raise ValueError("token_hash must be a SHA-256 hex digest")
 
     def create_session(self, token_hash: str, one_id: str, expires_at: int,
-                       controller_public_key: str | None = None) -> None:
+                       controller_public_key: str | None = None,
+                       challenge=None, controller_signature: str | None = None) -> None:
         self._validate_hash(token_hash)
         if not isinstance(one_id, str) or not one_id.startswith("one:"):
             raise ValueError("invalid ONE ID")
@@ -104,7 +105,8 @@ class SQLiteIdentitySessionStore:
         except sqlite3.Error as exc:
             raise IdentitySessionStoreError("cannot revoke identity session") from exc
 
-    def consume_nonce(self, one_id: str, nonce: str, expires_at: int, now: int) -> bool:
+    def consume_nonce(self, one_id: str, nonce: str, expires_at: int, now: int,
+                      request_envelope=None, signature: str | None = None) -> bool:
         if not isinstance(one_id, str) or not one_id.startswith("one:"):
             raise ValueError("invalid ONE ID")
         if not isinstance(nonce, str) or not 16 <= len(nonce) <= 128:
