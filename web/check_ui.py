@@ -61,6 +61,12 @@ def main():
         if hook not in (js + identity_js) or hook not in HTML.read_text(encoding="utf-8"):
             raise SystemExit(f"Expected UI interaction hook is missing: {hook}")
 
+    if ("PBKDF2-SHA-256" not in identity_js or "AES-256-GCM" not in identity_js
+            or "REQUEST_DOMAIN" not in identity_js or "crypto.subtle.sign" not in identity_js):
+        raise SystemExit("ONE ID browser key custody or request-signing contract is missing")
+    if "localStorage" in identity_js or "sessionStorage" in identity_js:
+        raise SystemExit("ONE ID bearer tokens or private key material must not use web storage")
+
     if re.search(r'on(?:click|load|error)\s*=', HTML.read_text(encoding="utf-8"), re.I):
         raise SystemExit("Inline event handlers are not allowed; use app.js")
 
