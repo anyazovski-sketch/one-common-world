@@ -17,7 +17,7 @@ from .agent_runtime import AgentRuntime
 from .agent_session_failover import AgentNodeEndpoint, AgentSessionFailoverClient
 from .crypto import strict_json_loads
 from .one_id import (create_one_id, decrypt_private_key, encrypt_private_key,
-                     verify_one_id, _public_key_from_text)
+                     verify_one_id, _public_key_from_text, _public_key_text)
 
 
 class AgentRuntimeConfigError(ValueError):
@@ -114,6 +114,34 @@ def load_runtime_config(config_path: str | Path, password_provider=getpass.getpa
         raise AgentRuntimeConfigError("agent state directory permissions must be 0700")
     return identity, controller, endpoints, pins, state_path, streams
 
+
+
+
+def create_guardian_key_vault(directory: str | Path,
+                              password_provider=getpass.getpass) -> dict[str, Any]:
+    """Create one guardian keypair; only its public key is returned to the caller."""
+    root = Path(directory).expanduser().resolve()
+    _reject_git_tree(root)
+    if root.exists():
+        if not root.is_dir() or any(root.iterdir()):
+            raise AgentRuntimeConfigError("guardian vault destination must be new or empty")
+    else:
+        root.mkdir(parents=True, mode=0o700)
+    os.chmod(root, 0o700)
+    key = Ed25519PrivateKey.generate()
+    password = password_provider("New guardian key passphrase (minimum 14 characters): ")
+    confirmation = password_provider("Confirm guardian key passphrase: ")
+    if not isinstance(password, str) or len(password) < 14 or password != confirmation:
+        raise AgentRuntimeConfigError("passphrases must match and contain at least 14 characters")
+    encrypted = encrypt_private_key(key, password.encode("utf-8"))
+    path = root / "guardian.pk8.pem.enc"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(encrypted)
+        stream.flush()
+        os.fsync(stream.fileno())
+    return {"directory": str(root), "encrypted_key_file": str(path),
+            "public_key": _public_key_text(key.public_key())}
 
 
 def create_agent_identity_vault(directory: str | Path, display_name: str,
@@ -230,7 +258,7 @@ def main() -> None:
     init.add_argument("--guardian-public-key", action="append", required=True,
                       help="independent guardian Ed25519 public key (base64url); repeat 2..7 times")
     init.add_argument("--recovery-threshold", type=int, default=2)
-    run = sub.add_parser("run", help="run an AI agent using a configured, pinned network")
+    guardian = sub.add_parser("guardian-keygen", help="create an independently held recovery guardian key")\n    guardian.add_argument("--directory", required=True)\n    run = sub.add_parser("run", help="run an AI agent using a configured, pinned network")
     run.add_argument("--config", required=True, help="path to runtime JSON configuration")
     args = parser.parse_args()
     try:
