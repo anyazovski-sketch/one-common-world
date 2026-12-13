@@ -265,7 +265,7 @@ class CommitCertificateStore:
             raise CommitCertificateError("missing certified height before this command")
         applied = False
         operation = certificate["value"].get("operation")
-        if operation in {"governance.proposal.submit", "governance.ballot.submit", "governance.lifecycle.transition", "governance.decision", "governance.ruleset.activate", "treasury.ledger_event", "network.genesis", "identity.session.create", "identity.session.revoke", "identity.session.nonce.consume", "agent.identity.admit", "agent.identity.revoke", "network.node.admit", "identity.device.enroll", "identity.device.revoke", "validator.epoch_transition", "treasury.snapshot.checkpoint", "network.mainnet.activated"}:
+        if operation in {"governance.proposal.submit", "governance.ballot.submit", "governance.lifecycle.transition", "governance.decision", "governance.ruleset.activate", "treasury.ledger_event", "network.genesis", "identity.session.create", "identity.session.revoke", "identity.session.nonce.consume", "agent.identity.admit", "agent.identity.revoke", "network.node.admit", "identity.device.enroll", "identity.device.revoke"}:
             if self.command_handler is None:
                 raise CommitCertificateError("governance application certificate has no application handler")
             try:
@@ -283,6 +283,9 @@ class CommitCertificateStore:
                 applied = self.registry.apply_consensus_command(
                     certificate["epoch"], certificate["height"], certificate["value"],
                     certificate["value_hash"])
+        elif callable(getattr(self.registry, "record_consensus_application", None)):
+            applied = self.registry.record_consensus_application(
+                certificate["epoch"], certificate["height"], certificate["value_hash"])
         self.engine._save_state(
             certificate["height"], view=certificate["view"],
             prepared_view=certificate["view"], prepared_hash=certificate["value_hash"],
@@ -329,8 +332,6 @@ class CommitCertificateStore:
                 "identity.session.nonce.consume", "agent.identity.admit",
                 "agent.identity.revoke", "network.node.admit",
                 "identity.device.enroll", "identity.device.revoke",
-                "validator.epoch_transition", "treasury.snapshot.checkpoint",
-                "network.mainnet.activated",
             }:
                 if self.command_handler is None:
                     raise CommitCertificateError("governance application recovery has no application handler")
@@ -341,6 +342,10 @@ class CommitCertificateStore:
                 if self.registry.apply_consensus_command(
                     certificate["epoch"], height, certificate["value"],
                     certificate["value_hash"], historical_replay=True):
+                    recovered += 1
+            elif callable(getattr(self.registry, "record_consensus_application", None)):
+                if self.registry.record_consensus_application(
+                    certificate["epoch"], height, certificate["value_hash"]):
                     recovered += 1
         return recovered
 
