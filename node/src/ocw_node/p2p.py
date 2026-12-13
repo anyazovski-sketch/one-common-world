@@ -178,7 +178,7 @@ class P2PNode:
         self.registry = registry
         from .identity_session_registry import BFTIdentitySessionRegistry
         self.identity_session_registry = BFTIdentitySessionRegistry(
-            str(state_db) + ".identity-sessions-bft.sqlite3", registry,
+            registry.database, registry,
             submitter=self.submit_identity_session_command)
         self.agent_admission_registry = agent_admission_registry
         self.network_node_registry = network_node_registry
