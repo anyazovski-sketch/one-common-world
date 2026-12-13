@@ -159,6 +159,14 @@
         link.textContent = "Скачать " + file.filename;
         downloadContainer.appendChild(link);
       });
+      const publicDocumentBlob = new Blob(
+        [JSON.stringify(created.document, null, 2) + "\\n"],
+        {type: "application/json"});
+      const publicDocumentLink = document.createElement("a");
+      publicDocumentLink.href = URL.createObjectURL(publicDocumentBlob);
+      publicDocumentLink.download = "one-id-public-document.json";
+      publicDocumentLink.textContent = "Скачать публичный документ ONE ID";
+      downloadContainer.appendChild(publicDocumentLink);
       pendingIdentityId = created.document.one_id;
       document.getElementById("identity-login-one-id").value = pendingIdentityId;
       createForm.reset();
