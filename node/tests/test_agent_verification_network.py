@@ -267,3 +267,13 @@ def test_real_tls_http_exchange_through_four_verifier_nodes(tmp_path):
             server.close()
         for thread in threads:
             thread.join(timeout=2)
+
+
+def test_verifier_peers_reject_credential_revision_rollback(tmp_path):
+    nodes, trusted = make_cluster(tmp_path)
+    identity, controller = make_identity()
+    first = run_agent(nodes[0], identity, controller, trusted)
+    second = run_agent(nodes[0], identity, controller, trusted)
+    assert second["credential_revision"] == first["credential_revision"] + 1
+    with pytest.raises(AgentNetworkError, match="stale credential revision"):
+        nodes[1].accept_credential(first)
