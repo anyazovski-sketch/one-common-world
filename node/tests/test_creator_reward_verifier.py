@@ -88,7 +88,7 @@ def _scenario(tmp_path):
         "network_id": network_id,
         "genesis_hash": genesis_hash,
         "original_creator_one_id": creator_one_id,
-        "genesis_certificate_digest": certificate_digest(genesis_certificate),
+        "genesis_command_digest": certificate_digest(genesis_certificate),
     }
     verifier = MainnetCreatorRewardVerifier(archive, epoch_store, manifest)
     payload = {
@@ -117,13 +117,17 @@ def test_creator_verifier_rejects_another_beneficiary(tmp_path):
 
 def test_creator_verifier_rejects_activation_from_another_genesis(tmp_path):
     verifier, payload, _, activation, members, _ = _scenario(tmp_path)
-    changed = copy.deepcopy(activation)
-    changed["value"]["genesis_hash"] = "sha256:" + "f" * 64
-    with pytest.raises(Exception):
-        from ocw_node.commit_sync import verify_commit_certificate_for_members
-        verify_commit_certificate_for_members(changed, members)
+    wrong_command = dict(activation["value"])
+    wrong_command["genesis_hash"] = "sha256:" + "f" * 64
+    engines = {
+        name: BFTStateMachine(name, key, members, tmp_path / f"wrong-{name}.sqlite")
+        for name, key in _keys("wrong").items()
+    }
+    _commit(tmp_path, engines, 0, wrong_command)
+    wrong_certificate = engines[sorted(engines)[0]].build_local(0)
+    archive.store_historical(wrong_certificate, members)
     assert verifier.verify_payload({
-        **payload, "eligibility_proof_digest": certificate_digest(changed)
+        **payload, "eligibility_proof_digest": certificate_digest(wrong_certificate)
     }) is False
 
 
