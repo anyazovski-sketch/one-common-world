@@ -218,6 +218,21 @@ class SQLiteRegistry:
                     applied_at TEXT NOT NULL,
                     PRIMARY KEY(epoch, height)
                 );
+                CREATE TABLE IF NOT EXISTS identity_sessions (
+                    token_hash TEXT PRIMARY KEY, one_id TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
+                    created_epoch INTEGER NOT NULL, created_height INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS identity_session_nonces (
+                    one_id TEXT NOT NULL, nonce TEXT NOT NULL, expires_at INTEGER NOT NULL,
+                    created_epoch INTEGER NOT NULL, created_height INTEGER NOT NULL,
+                    PRIMARY KEY (one_id, nonce)
+                );
+                CREATE TABLE IF NOT EXISTS identity_session_commands (
+                    command_id TEXT PRIMARY KEY, command_hash TEXT NOT NULL,
+                    epoch INTEGER NOT NULL, height INTEGER NOT NULL,
+                    result TEXT NOT NULL DEFAULT 'applied'
+                );
             """)
 
     def _connect(self):
