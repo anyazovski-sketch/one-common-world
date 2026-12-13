@@ -227,15 +227,18 @@
   });
 
   document.getElementById("identity-logout").addEventListener("click", async () => {
+    let revocationConfirmed = true;
     try {
       await window.OCWIdentity.logout(identityApiBase());
     } catch (error) {
-      identityNotice.textContent = "Сеанс закрыт в браузере, но узел не подтвердил отзыв токена. Он истечёт автоматически.";
+      revocationConfirmed = false;
     }
     sessionPanel.hidden = true;
     loginForm.hidden = false;
     document.getElementById("identity-login-password").value = "";
-    identityNotice.textContent = "Вы вышли. Зашифрованный ONE ID остался на этом устройстве.";
+    identityNotice.textContent = revocationConfirmed
+      ? "Вы вышли. Узел подтвердил отзыв сеанса; зашифрованный ONE ID остался на этом устройстве."
+      : "Локальный сеанс закрыт, но узел не подтвердил отзыв токена. Он истечёт автоматически.";
     notify("Сеанс завершён.");
   });
 
