@@ -111,9 +111,10 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
 
         # Simulate an unavailable non-leader guardian; consensus leadership remains reachable.
         leader_id = min(node["validator_id"] for node in document["nodes"])
+        requester_id = max(node["validator_id"] for node in document["nodes"])
         offline_index = next(
             index for index, node in enumerate(document["nodes"])
-            if node["validator_id"] != leader_id
+            if node["validator_id"] not in {leader_id, requester_id}
         )
         unavailable = processes[offline_index]
         unavailable.terminate()
