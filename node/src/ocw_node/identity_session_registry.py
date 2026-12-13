@@ -96,6 +96,10 @@ class BFTIdentitySessionRegistry:
             if not isinstance(document, dict) or not verify_one_id(
                     document, expected_one_id=command["one_id"]):
                 raise IdentitySessionRegistryError("session identity is not in the BFT ONE ID registry")
+            with self._connect() as db:
+                if db.execute("SELECT 1 FROM identity_sessions WHERE token_hash=?",
+                              (command["token_hash"],)).fetchone():
+                    raise IdentitySessionRegistryError("session token hash already exists")
         elif operation == "identity.session.revoke":
             if set(command) != common | {"token_hash"} or not self._valid_hash(command["token_hash"]):
                 raise IdentitySessionRegistryError("malformed identity session revoke command")
@@ -121,6 +125,11 @@ class BFTIdentitySessionRegistry:
             if not isinstance(document, dict) or not verify_one_id(
                     document, expected_one_id=command["one_id"]):
                 raise IdentitySessionRegistryError("request identity is not in the BFT ONE ID registry")
+            with self._connect() as db:
+                if db.execute(
+                        "SELECT 1 FROM identity_session_nonces WHERE one_id=? AND nonce=?",
+                        (command["one_id"], nonce)).fetchone():
+                    raise IdentitySessionRegistryError("signed request nonce already consumed")
         return True
 
     def apply_consensus_command(self, epoch: int, height: int,
