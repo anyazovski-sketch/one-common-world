@@ -194,7 +194,7 @@ def test_only_pinned_coordinator_can_issue_or_finalize(tmp_path):
     with pytest.raises(AgentNetworkError, match="only the pinned coordinator"):
         nodes[1].issue_challenge({}, {})
     with pytest.raises(AgentNetworkError, match="only the pinned coordinator"):
-        nodes[1].submit_response({}, {}, {})
+        nodes[1].submit_response({}, {}, {}, {})
 
 
 def test_real_tls_http_exchange_through_four_verifier_nodes(tmp_path):
