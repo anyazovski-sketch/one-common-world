@@ -160,7 +160,7 @@
         downloadContainer.appendChild(link);
       });
       const publicDocumentBlob = new Blob(
-        [JSON.stringify(created.document, null, 2) + "\\n"],
+        [JSON.stringify(created.document, null, 2) + "\n"],
         {type: "application/json"});
       const publicDocumentLink = document.createElement("a");
       publicDocumentLink.href = URL.createObjectURL(publicDocumentBlob);
