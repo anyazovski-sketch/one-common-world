@@ -154,8 +154,8 @@ class BFTObserverContext:
 
     def rotate_epoch(self, members: ValidatorSet, private_key: Ed25519PrivateKey | None = None) -> bool:
         """Activate a verified validator set; demote this node if its key is absent."""
-        if not isinstance(members, ValidatorSet) or members.epoch <= self.members.epoch:
-            raise BFTError("epoch rotation must advance to a verified newer validator set")
+        if not isinstance(members, ValidatorSet) or members.epoch != self.members.epoch + 1:
+            raise BFTError("epoch rotation must advance exactly one verified validator epoch")
         candidate = private_key
         if candidate is None and getattr(self, "private_key", None) is not None:
             candidate = self.private_key
