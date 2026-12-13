@@ -85,12 +85,14 @@ class IdentityLoginService:
     """
     DOMAIN = b"OCW-ONE-ID-LOGIN-V1\n"
 
-    def __init__(self, registry, challenge_ttl: int = 120, session_ttl: int = 900):
+    def __init__(self, registry, challenge_ttl: int = 120, session_ttl: int = 900,
+                 freshness_provider: Callable[[], dict[str, Any]] | None = None):
         import time
         import secrets
         if registry is None or not callable(getattr(registry, "get_current", None)):
             raise ValueError("identity registry must expose get_current(one_id)")
         self.registry = registry
+        self.freshness_provider = freshness_provider
         self.challenge_ttl = challenge_ttl
         self.session_ttl = session_ttl
         self._lock = threading.Lock()
@@ -114,6 +116,10 @@ class IdentityLoginService:
 
     def create_challenge(self, one_id: str) -> dict[str, Any]:
         import rfc8785
+        if self.freshness_provider is not None:
+            freshness = self.freshness_provider()
+            if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+                raise RuntimeError("fresh BFT quorum is required before login")
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         from .one_id import _b64d, verify_one_id
         if not isinstance(one_id, str) or not 4 <= len(one_id) <= 128:
@@ -336,8 +342,13 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
                          refresh_interval: float = 15.0) -> None:
     """Serve the browser API alongside an already-started P2PNode."""
     monitor = NetworkStatusMonitor(node, refresh_interval)
-    identity_auth = IdentityLoginService(node.registry) if getattr(node, "registry", None) is not None else None
     loop = asyncio.get_running_loop()
+    identity_auth = None
+    if getattr(node, "registry", None) is not None:
+        def identity_freshness():
+            future = asyncio.run_coroutine_threadsafe(node.require_fresh_bft_state(), loop)
+            return future.result(timeout=10)
+        identity_auth = IdentityLoginService(node.registry, freshness_provider=identity_freshness)
     submit_one_id = getattr(node, "submit_one_id_genesis", None)
     identity_registration = None
     if callable(submit_one_id):
