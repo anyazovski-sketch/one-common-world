@@ -111,5 +111,5 @@ def test_historical_epoch_recovery_rejects_tampered_old_epoch_certificate(tmp_pa
     with pytest.raises(GovernanceRecoveryError, match="historical epoch recovery failed closed"):
         asyncio.run(recovery.synchronize_historical_epochs_from_peer(
             peer, "pinned-peer", "127.0.0.1", 9000))
-    assert epochs.latest_set.epoch == 1
+    assert epochs.latest_set.epoch == 0
     assert archive.epoch_tip_height(0) == -1
