@@ -232,18 +232,51 @@ def verify_node_join_request(request: Mapping[str, Any], manifest: Mapping[str, 
             "note": "signature proves node-key control only; network admission requires a separate authorized process"}
 
 
+def _write_new_json(path: str | Path, value: Mapping[str, Any]) -> None:
+    import os
+    target = Path(path).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    encoded = (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\\n").encode("utf-8")
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except Exception:
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ocw-network-bootstrap")
     sub = parser.add_subparsers(dest="command", required=True)
+    build = sub.add_parser("build-manifest")
+    build.add_argument("--genesis-certificate", required=True)
+    build.add_argument("--seeds", required=True, help="JSON array of validator_id/host/port objects")
+    build.add_argument("--output", required=True)
     verify = sub.add_parser("verify-manifest")
     verify.add_argument("--manifest", required=True)
     verify.add_argument("--genesis-certificate", required=True)
     verify.add_argument("--expected-ceremony-digest", required=True)
     args = parser.parse_args(argv)
     try:
-        manifest = strict_json_loads(Path(args.manifest).read_bytes())
         certificate = strict_json_loads(Path(args.genesis_certificate).read_bytes())
-        result = verify_bootstrap_manifest(manifest, certificate, args.expected_ceremony_digest)
+        if args.command == "build-manifest":
+            seeds = strict_json_loads(Path(args.seeds).read_bytes())
+            manifest = build_bootstrap_manifest(certificate, seeds)
+            _write_new_json(args.output, manifest)
+            result = {"status": "written", "output": str(Path(args.output).resolve()),
+                      "network_id": manifest["network_id"],
+                      "genesis_hash": manifest["genesis_hash"],
+                      "seed_count": len(manifest["seeds"]),
+                      "runtime_started": False}
+        else:
+            manifest = strict_json_loads(Path(args.manifest).read_bytes())
+            result = verify_bootstrap_manifest(manifest, certificate, args.expected_ceremony_digest)
     except Exception as exc:
         print("INVALID: " + str(exc), file=sys.stderr)
         return 2
