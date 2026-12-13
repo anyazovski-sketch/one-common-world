@@ -34,6 +34,9 @@ class LocalPeer:
     def attest(self, identity, challenge, response):
         return self.node.attest(identity, challenge, response)
 
+    def publish_credential(self, credential):
+        return self.node.accept_credential(credential)
+
     def revoke(self, request):
         return self.node.revoke(
             request["identity"], request["statement"], request["signature"],
@@ -85,6 +88,7 @@ def test_four_verifier_nodes_issue_three_of_four_quorum_credential(tmp_path):
     assert len(credential["attestations"]) == 4
     assert verify_network_credential(credential, trusted, quorum=3)
     assert nodes[0].credential_status(identity["one_id"])["status"] == "active"
+    assert nodes[1].credential_status(identity["one_id"])["status"] == "active"
 
 
 def test_network_refuses_to_issue_credential_without_bft_quorum(tmp_path):
