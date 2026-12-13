@@ -265,7 +265,7 @@ class CommitCertificateStore:
             raise CommitCertificateError("missing certified height before this command")
         applied = False
         operation = certificate["value"].get("operation")
-        if operation in {"governance.proposal.submit", "governance.ballot.submit", "governance.lifecycle.transition", "governance.decision", "governance.ruleset.activate", "treasury.ledger_event"}:
+        if operation in {"governance.proposal.submit", "governance.ballot.submit", "governance.lifecycle.transition", "governance.decision", "governance.ruleset.activate", "treasury.ledger_event", "network.genesis"}:
             if self.command_handler is None:
                 raise CommitCertificateError("governance application certificate has no application handler")
             try:
