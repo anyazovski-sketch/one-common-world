@@ -255,10 +255,22 @@ class P2PNode:
             def validate_application_value(value):
                 if previous_value_validator is not None:
                     previous_value_validator(value)
+                if isinstance(value, Mapping) and value.get("operation") in {
+                    "governance.proposal.submit", "governance.ballot.submit"
+                }:
+                    scheduler = self.governance_lifecycle_scheduler
+                    integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
+                    if integration is None:
+                        raise GovernanceError("validator has no BFT Governance Consensus Integration configured")
+                    if value.get("operation") == "governance.proposal.submit":
+                        integration.validate_proposal_command(value)
+                    else:
+                        integration.validate_ballot_command(value)
                 if isinstance(value, Mapping) and value.get("operation") == "governance.lifecycle.transition":
                     if self.governance_lifecycle_scheduler is None:
                         raise GovernanceError("validator has no Governance Lifecycle Scheduler configured")
-                    self.governance_lifecycle_scheduler.validate_command(value)
+                    if getattr(self.governance_lifecycle_scheduler, "consensus", None) is None:
+                        self.governance_lifecycle_scheduler.validate_command(value)
                 if isinstance(value, Mapping) and value.get("operation") == "governance.decision":
                     if self.decision_ledger is None:
                         raise GovernanceError("validator has no Constitutional Governance Layer configured")
@@ -274,6 +286,21 @@ class P2PNode:
             def validate_application_value_at(height, value):
                 if previous_value_validator_at is not None:
                     previous_value_validator_at(height, value)
+                if isinstance(value, Mapping) and value.get("operation") in {
+                    "governance.proposal.submit", "governance.ballot.submit",
+                    "governance.lifecycle.transition"
+                }:
+                    scheduler = self.governance_lifecycle_scheduler
+                    integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
+                    if integration is None:
+                        raise GovernanceError("BFT Governance Consensus Integration is not configured")
+                    if value.get("operation") == "governance.proposal.submit":
+                        integration.validate_proposal_command(value)
+                    elif value.get("operation") == "governance.ballot.submit":
+                        integration.validate_ballot_command(value)
+                    else:
+                        integration.validate_lifecycle_command(
+                            self.consensus_engine.members.epoch, height, value)
                 if isinstance(value, Mapping) and value.get("operation") in {"treasury.ledger_event", "treasury.snapshot.checkpoint"}:
                     self._require_treasury_integrity()
                 if isinstance(value, Mapping) and value.get("operation") == "treasury.ledger_event":
@@ -300,9 +327,24 @@ class P2PNode:
         self.certificate_store = certificate_store
         if self.consensus_engine is not None:
             def apply_synced_application_command(epoch, height, value, digest):
+                if value.get("operation") == "governance.proposal.submit":
+                    scheduler = self.governance_lifecycle_scheduler
+                    integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
+                    if integration is None:
+                        raise P2PError("BFT Governance Consensus Integration is not configured")
+                    return integration.apply_proposal_command(epoch, height, value, digest)
+                if value.get("operation") == "governance.ballot.submit":
+                    scheduler = self.governance_lifecycle_scheduler
+                    integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
+                    if integration is None:
+                        raise P2PError("BFT Governance Consensus Integration is not configured")
+                    return integration.apply_ballot_command(epoch, height, value, digest)
                 if value.get("operation") == "governance.lifecycle.transition":
                     if self.governance_lifecycle_scheduler is None:
                         raise P2PError("Governance Lifecycle Scheduler is not configured")
+                    if getattr(self.governance_lifecycle_scheduler, "consensus", None) is not None:
+                        return self.governance_lifecycle_scheduler.apply_consensus_command(
+                            epoch, height, value, digest)
                     return self.governance_lifecycle_scheduler.apply_command(epoch, height, value, digest)
                 if value.get("operation") == "governance.decision":
                     if self.decision_ledger is None:
@@ -333,11 +375,29 @@ class P2PNode:
             def apply_finalized_command(height, value, digest):
                 certificate = self.certificate_store.build_local(height)
                 self.certificate_store.store(certificate)
-                if value.get("operation") == "governance.lifecycle.transition":
+                if value.get("operation") == "governance.proposal.submit":
+                    scheduler = self.governance_lifecycle_scheduler
+                    integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
+                    if integration is None:
+                        raise P2PError("BFT Governance Consensus Integration is not configured")
+                    integration.apply_proposal_command(
+                        self.consensus_engine.members.epoch, height, value, digest)
+                elif value.get("operation") == "governance.ballot.submit":
+                    scheduler = self.governance_lifecycle_scheduler
+                    integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
+                    if integration is None:
+                        raise P2PError("BFT Governance Consensus Integration is not configured")
+                    integration.apply_ballot_command(
+                        self.consensus_engine.members.epoch, height, value, digest)
+                elif value.get("operation") == "governance.lifecycle.transition":
                     if self.governance_lifecycle_scheduler is None:
                         raise P2PError("Governance Lifecycle Scheduler is not configured")
-                    self.governance_lifecycle_scheduler.apply_command(
-                        self.consensus_engine.members.epoch, height, value, digest)
+                    if getattr(self.governance_lifecycle_scheduler, "consensus", None) is not None:
+                        self.governance_lifecycle_scheduler.apply_consensus_command(
+                            self.consensus_engine.members.epoch, height, value, digest)
+                    else:
+                        self.governance_lifecycle_scheduler.apply_command(
+                            self.consensus_engine.members.epoch, height, value, digest)
                 elif value.get("operation") == "governance.decision":
                     if self.decision_ledger is None:
                         raise P2PError("governance decision ledger is not configured")
@@ -1038,6 +1098,50 @@ class P2PNode:
             writer.close()
             await writer.wait_closed()
 
+    async def submit_governance_proposal(self, proposal: Mapping[str, Any], height: int) -> dict[str, Any]:
+        """Submit a signed proposal for BFT admission and creation anchoring."""
+        scheduler = self.governance_lifecycle_scheduler
+        integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
+        if integration is None or self.consensus_engine is None:
+            raise P2PError("BFT Governance Consensus Integration is not configured")
+        self._require_bootstrap_ready()
+        command = integration.proposal_command(proposal)
+        integration.validate_proposal_command(command)
+        return await self._submit_governance_application_command(command, height)
+
+    async def submit_governance_ballot(self, ballot: Mapping[str, Any], height: int) -> dict[str, Any]:
+        """Submit a signed ballot for BFT validation and ordered delivery."""
+        scheduler = self.governance_lifecycle_scheduler
+        integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
+        if integration is None or self.consensus_engine is None:
+            raise P2PError("BFT Governance Consensus Integration is not configured")
+        self._require_bootstrap_ready()
+        command = {"operation": "governance.ballot.submit", "ballot": dict(ballot)}
+        integration.validate_ballot_command(command)
+        return await self._submit_governance_application_command(command, height)
+
+    async def _submit_governance_application_command(self, command: Mapping[str, Any],
+                                                     height: int) -> dict[str, Any]:
+        if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+            raise P2PError("height must be a non-negative integer")
+        self._require_ruleset_ready()
+        leader_id = self.consensus_engine.leader(self.consensus_engine._state(height)["view"])
+        if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
+            outbound = self.consensus_engine.propose(height, dict(command))
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
+            return {"submitted": True, "leader": leader_id, "outbound_count": len(outbound)}
+        if leader_id not in self.consensus_peers:
+            raise P2PError("current BFT leader is not configured as a consensus peer")
+        peer_id = node_id_for_key(self.consensus_engine.members.validators[leader_id])
+        if peer_id not in self.trusted_peers:
+            raise P2PError("current BFT leader P2P identity is not pinned")
+        host, port = self.consensus_peers[leader_id]
+        result = await self.request(peer_id, host, port, "consensus.propose",
+                                    {"height": height, "value": dict(command)})
+        return {"submitted": True, "leader": leader_id, "result": result}
+
     async def submit_governance_lifecycle_transition(self, command: Mapping[str, Any],
                                                        height: int) -> dict[str, Any]:
         """Submit a deterministic lifecycle transition to the active BFT leader."""
@@ -1047,7 +1151,11 @@ class P2PNode:
         if isinstance(height, bool) or not isinstance(height, int) or height < 0:
             raise P2PError("height must be a non-negative integer")
         self._require_ruleset_ready()
-        self.governance_lifecycle_scheduler.validate_command(command)
+        if getattr(self.governance_lifecycle_scheduler, "consensus", None) is not None:
+            self.governance_lifecycle_scheduler.validate_consensus_command(
+                command, self.consensus_engine.members.epoch, height)
+        else:
+            self.governance_lifecycle_scheduler.validate_command(command)
         leader_id = self.consensus_engine.leader(
             self.consensus_engine._state(height)["view"])
         if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
