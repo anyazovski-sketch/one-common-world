@@ -6,7 +6,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ocw_node.agent_runtime_cli import load_runtime_config, AgentRuntimeConfigError
-from ocw_node.one_id import create_one_id, encrypt_private_key, _public_key_text
+from cryptography.hazmat.primitives import serialization\nfrom ocw_node.one_id import create_one_id, encrypt_private_key, _public_key_text
 
 
 def make_vault(tmp_path, monkeypatch):
@@ -43,7 +43,7 @@ def test_runtime_cli_loads_signed_identity_encrypted_key_and_pinned_tls_nodes(tm
     loaded = load_runtime_config(config_path, lambda prompt: "correct horse battery staple")
     loaded_identity, loaded_key, endpoints, pins, state_path, streams = loaded
     assert loaded_identity["one_id"] == identity["one_id"]
-    assert loaded_key.public_key().public_bytes_raw() == controller.public_key().public_bytes_raw()
+    assert loaded_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw) == controller.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     assert [endpoint.node_id for endpoint in endpoints] == ["node-a"]
     assert set(pins) == {"node-a"}
     assert stat.S_IMODE(state_path.stat().st_mode) == 0o700
