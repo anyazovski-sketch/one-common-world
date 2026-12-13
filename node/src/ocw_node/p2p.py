@@ -200,6 +200,8 @@ class P2PNode:
         self.consensus_engine = consensus_engine
         self.consensus_peers = dict(consensus_peers or {})
         self.epoch_store = epoch_store
+        from .validator_security import EpochActivationJournal
+        self.epoch_activation_journal = EpochActivationJournal(str(state_db) + ".validator-epoch-activation.sqlite3")
         if epoch_validator_key_provider is not None and not callable(epoch_validator_key_provider):
             raise P2PError("epoch_validator_key_provider must be callable")
         self.epoch_validator_key_provider = epoch_validator_key_provider
@@ -748,10 +750,9 @@ class P2PNode:
                 validate_operator_topology(members, *attestation_bundle)
             except (ValidatorSecurityError, TypeError, ValueError) as exc:
                 raise P2PError("validator operator topology is not production-ready: " + str(exc)) from exc
-        if members.epoch <= engine.members.epoch:
-            if members.epoch == engine.members.epoch:
-                return bool(getattr(engine, "is_validator", False) and getattr(engine, "active", False))
+        if members.epoch < engine.members.epoch:
             raise P2PError("cannot rotate BFT engine backwards")
+        same_epoch = members.epoch == engine.members.epoch
         selected = None
         if self.epoch_validator_key_provider is not None:
             selected = self.epoch_validator_key_provider(members.epoch, members)
@@ -772,7 +773,24 @@ class P2PNode:
                                  and raw_public_key_bytes(key) == raw_public_key_bytes(private_key.public_key())), None)
             if validator_id is not None:
                 selected = (validator_id, private_key)
-        if callable(getattr(engine, "rotate_epoch", None)):
+        try:
+            self.epoch_activation_journal.prepare(members.epoch, validator_set_hash(members))
+        except Exception as exc:
+            raise P2PError("could not persist epoch activation PREPARED marker: " + str(exc)) from exc
+        if same_epoch and callable(getattr(engine, "rotate_epoch", None)):
+            engine.members = members
+            if selected is None:
+                engine.active = False
+                engine.is_validator = False
+                engine.validator_id = None
+                active = False
+            else:
+                engine.private_key = selected[1]
+                engine.validator_id = selected[0]
+                engine.is_validator = True
+                engine.active = True
+                active = True
+        elif not same_epoch and callable(getattr(engine, "rotate_epoch", None)):
             active = engine.rotate_epoch(members, selected[1] if selected else None)
         elif selected is not None:
             from .bft import BFTStateMachine
@@ -790,6 +808,10 @@ class P2PNode:
             self.certificate_store.engine = engine
         if self.checkpoint_manager is not None:
             self.checkpoint_manager.consensus_engine = engine
+        try:
+            self.epoch_activation_journal.mark_active(members.epoch, validator_set_hash(members))
+        except Exception as exc:
+            raise P2PError("BFT components switched but durable epoch activation remains pending: " + str(exc)) from exc
         return bool(active)
 
     def _verified_validator_set_for_epoch(self, epoch: int):
