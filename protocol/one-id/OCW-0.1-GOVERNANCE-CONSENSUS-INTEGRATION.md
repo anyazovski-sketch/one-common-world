@@ -61,3 +61,14 @@ After the lifecycle close command commits, GovernanceStore computes the decision
 - The P2P application methods provide proposal/ballot submission; user-facing application/API routes still need to call them. Legacy local methods remain for compatibility and must not be used by a production consensus-mode client.
 - The automatic Reward Bridge worker remains responsible for decision submission and reward processing after closure. Its retry and deployment configuration requirements still apply.
 - Multi-validator network testing, crash/rejoin ballot anti-entropy, epoch rotation integration and a full multi-validator governance-to-reward E2E test remain required before production rollout.
+
+
+## Multi-validator recovery and anti-entropy
+
+`GovernanceConsensusRecovery` provides a deterministic commitment over Governance proposal state, BFT creation/lifecycle anchors, and BFT-finalized ballots. A peer can expose this commitment through `governance.consensus.state.get`; the response includes the active validator epoch and certified BFT tip.
+
+A node synchronizes using `P2PNode.synchronize_governance_from_peer(peer_id, host, port)`. It requests the next missing contiguous BFT certificate range using the existing consensus sync protocol. The certificate archive verifies quorum proofs against the configured validator set; only then does `CommitCertificateStore.import_and_apply` replay governance proposal submissions, ballot submissions, lifecycle transitions, decisions, and other supported application commands. Exact replays remain idempotent.
+
+After replay reaches the peer's certified tip, the receiver compares deterministic Governance state roots. A mismatch is recorded in `governance_recovery_quarantine` and the synchronization attempt fails closed. A peer's authenticated identity or claimed state root is never sufficient to overwrite local records. The existing pinned-peer trust configuration authenticates transport only.
+
+The current implementation synchronizes the active validator epoch. Historical epoch recovery still requires the separately verified epoch-transition history and historical validator-set resolver. It does not yet provide automatic background peer selection/retry, crash/rejoin multi-validator integration tests, or an operator-independent infrastructure attestation. Legacy `governance.sync` proposal-bundle exchange remains available for bootstrap/compatibility and must not be treated as BFT-finality evidence.
