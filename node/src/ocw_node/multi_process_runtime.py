@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import base64
 import json
+import hashlib
 import os
 import signal
 import stat
@@ -28,6 +29,8 @@ from .crypto import strict_json_loads
 from .distributed_one_id import GuardianNode, SQLiteRegistry, _document_hash, sign_recovery_request, validate_recovery_request
 from .one_id import create_one_id, recover_one_id
 from .p2p import P2PNode, create_envelope, node_id_for_key, verify_envelope
+from .genesis_ceremony import build_genesis_proposal, sign_genesis_proposal, finalize_genesis_ceremony, build_network_genesis_command
+from .genesis_finalization import GenesisFinalizationStore
 from .runtime_config import RuntimeConfigError, validate_cluster_config
 
 
@@ -90,10 +93,46 @@ def init_cluster(directory: str | Path, base_port: int = 18765) -> Path:
             "state_dir": "validator-" + str(index),
             "bind_host": "127.0.0.1",
         })
+    initial_validators = {
+        item["validator_id"]: item["public_key"] for item in nodes
+    }
+    validator_entries = [
+        {"validator_id": validator_id, "public_key": public_key}
+        for validator_id, public_key in sorted(initial_validators.items())
+    ]
+    genesis = {
+        "network_id": "ocw-local-" + str(int(time.time())),
+        "genesis_epoch": 0,
+        "validator_fault_tolerance": 1,
+        "validator_set_hash": hashlib.sha256(rfc8785.dumps({
+            "epoch": 0, "fault_tolerance": 1, "validators": validator_entries,
+        })).hexdigest(),
+        "ruleset_hash": hashlib.sha256(b"OCW-LOCAL-QUALIFICATION-RULESET-V1").hexdigest(),
+        "original_creator_one_id": "oneid-local-creator-fixture",
+    }
+    proposal = build_genesis_proposal(genesis, initial_validators)
+    approvals = [
+        sign_genesis_proposal(proposal, item["validator_id"], private_key)
+        for item, private_key in zip(nodes, private_keys)
+    ]
+    ceremony = finalize_genesis_ceremony(proposal, approvals)
+    ceremony_path = root / "genesis-ceremony.json"
+    with ceremony_path.open("x", encoding="utf-8") as stream:
+        json.dump(ceremony, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    pin_path = root / "genesis-trust-pin.json"
+    with pin_path.open("x", encoding="utf-8") as stream:
+        json.dump({"proposal_digest": proposal["proposal_digest"]}, stream, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
     document = {
         "protocol": "ocw-portable-cluster",
         "protocol_version": "0.1.0",
-        "network_id": "ocw-local-" + str(int(time.time())),
+        "network_id": genesis["network_id"],
         "data_root": "data",
         "nodes": nodes,
     }
@@ -151,6 +190,11 @@ async def run_validator(manifest: str | Path, validator_id: str) -> None:
     state_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(state_root, 0o700)
 
+    ceremony = strict_json_loads((root / "genesis-ceremony.json").read_text(encoding="utf-8"))
+    pin = strict_json_loads((root / "genesis-trust-pin.json").read_text(encoding="utf-8"))
+    genesis_store = GenesisFinalizationStore(
+        state_root / "genesis-finalization.sqlite3", pin["proposal_digest"])
+
     bft = BFTStateMachine(
         validator_id=validator_id,
         private_key=private_key,
@@ -166,6 +210,7 @@ async def run_validator(manifest: str | Path, validator_id: str) -> None:
         consensus_engine=bft,
         consensus_peers=consensus_peers,
         guardian=GuardianNode(validator_id, private_key, state_root / "guardian.sqlite3"),
+        genesis_finalization_store=genesis_store,
     )
     address = await node.start(selected["bind_host"], selected["p2p_port"])
     # A returning validator first catches up from a pinned peer. Network absence is
@@ -174,7 +219,8 @@ async def run_validator(manifest: str | Path, validator_id: str) -> None:
     # Fresh validators have no committed local history and must not race peers
     # during simultaneous cluster startup. Only a previously initialized replica
     # performs automatic catch-up on rejoin.
-    if node.certificate_store.next_missing_height() > 0:
+    if (not node.genesis_finalization_store.is_finalized
+            or node.certificate_store.next_missing_height() > 0):
         for peer_validator_id, (peer_host, peer_port) in consensus_peers.items():
             try:
                 sync_result = await node.synchronize_one_id_from_peer(
