@@ -77,7 +77,7 @@ def revoke_proof(document, controller, token, now):
     }
     signature = base64.urlsafe_b64encode(
         controller.sign(
-            b"OCW-ONE-ID-SESSION-REVOKE-V1\\n" + rfc8785.dumps(statement))
+            b"OCW-ONE-ID-SESSION-REVOKE-V1\n" + rfc8785.dumps(statement))
     ).rstrip(b"=").decode("ascii")
     return statement, signature
 
