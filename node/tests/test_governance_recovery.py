@@ -43,6 +43,10 @@ class FakeCertificates:
 def test_commitment_is_deterministic_and_changes_with_governance_state(tmp_path):
     store = FakeStore(tmp_path / "g.sqlite")
     store.add_proposal()
+    with sqlite3.connect(store.database) as db:
+        db.execute("INSERT INTO governance_bft_anchors "
+                   "(proposal_id,created_epoch,created_height,created_tick,discussion_deadline_tick) "
+                   "VALUES('p1',0,1,1,2)")
     recovery = GovernanceConsensusRecovery(store, FakeConsensus(store), FakeCertificates())
     first = recovery.state_commitment()
     assert recovery.state_commitment() == first
