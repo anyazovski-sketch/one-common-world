@@ -20,7 +20,7 @@ GENESIS_TRUST_PROTOCOL = "ocw-genesis-trust"
 GENESIS_TRUST_VERSION = "1"
 GENESIS_TRUST_PREFIX = b"OCW-GENESIS-TRUST-V1\\n"
 _REQUIRED_GENESIS_FIELDS = {
-    "network_id", "genesis_epoch", "validator_set_hash",
+    "network_id", "genesis_epoch", "validator_fault_tolerance", "validator_set_hash",
     "ruleset_hash", "original_creator_one_id",
 }
 
@@ -56,6 +56,9 @@ def canonical_genesis_bytes(genesis: Mapping[str, Any]) -> bytes:
         raise GenesisTrustError("genesis network_id must be non-empty ASCII")
     if type(genesis["genesis_epoch"]) is not int or genesis["genesis_epoch"] != 0:
         raise GenesisTrustError("genesis_epoch must be exactly zero")
+    fault_tolerance = genesis["validator_fault_tolerance"]
+    if type(fault_tolerance) is not int or fault_tolerance < 0:
+        raise GenesisTrustError("validator_fault_tolerance must be a non-negative integer")
     for field in ("validator_set_hash", "ruleset_hash"):
         _sha256_hex(genesis[field], field)
     creator = genesis["original_creator_one_id"]
