@@ -61,6 +61,23 @@ Login requests a one-time challenge from `POST /v1/identity/login/challenge`, si
 
 Authenticated requests are signed over ONE ID, HTTP method, exact API path, SHA-256 digest of the canonical JSON body, timestamp and a random nonce. The node verifies the signature against the current BFT registry document, requires fresh BFT state, enforces a 60-second timestamp window and rejects replayed nonces. The browser runs a signed proof request after login. When the node has `OCW_IDENTITY_SESSION_DB` configured, one-use request nonces are persisted transactionally and replay remains blocked across that host's restarts. This is durable local storage only, not a distributed BFT session registry; it must not be shared as a SQLite file between independent hosts. Future state-changing API handlers must call the same signed-request verifier before applying side effects; this stage does not yet add social-post or wallet endpoints.
 
+### 2-of-3 ONE ID recovery
+
+The identity screen includes a recovery form. It accepts the previous public
+ONE ID document plus two or three encrypted guardian custody files and their
+separate passphrases. Guardian files are decrypted only in the browser;
+guardian signatures and a replacement controller key are created locally.
+The browser submits the new public transition document to
+`POST /v1/identity/recovery` and replaces its local encrypted controller vault
+only after the node reports BFT finalization. The prior ONE ID remains
+unchanged; only its controller-key revision changes.
+
+The recovery endpoint is available only through a running P2P node with a
+fresh BFT quorum and registry. A static GitHub Pages site or standalone API
+cannot finalize recovery. Store guardian files and passphrases with separate
+custodians; placing two files and passwords together defeats the threshold
+separation. Recovery has not undergone an independent security audit.
+
 ### Configure the node
 
 Set `apiBaseUrl` in `config.js` to the HTTPS origin of a running P2P node with a fresh BFT quorum, registry, certificate archive and allowed CORS origin. Leave it empty until such a node exists. GitHub Pages currently serves only the static UI; it is not a backend or a BFT validator.
