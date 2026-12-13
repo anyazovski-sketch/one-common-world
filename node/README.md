@@ -1133,3 +1133,20 @@ before opening its durable journal. All validators must configure equivalent
 trusted wallet-binding provider/verifier integrations. The bridge fails closed
 if decision certificates or wallet-binding evidence cannot be verified.
 See `../economy/ONE-GOVERNANCE-TO-REWARD-INTEGRATION.md`.
+
+
+## Original creator Mainnet reward
+
+The Reward Engine supports the one-time `ORIGINAL_CREATOR_MAINNET` claim for
+1,000,000 ONE. It is submitted as `economy.reward.claimed.v1` through the
+existing Treasury BFT command path and paid only from
+`REWARD_RESERVE_AVAILABLE`. The claim scope is global to the network's
+creator entitlement, rather than keyed by beneficiary, preventing a second
+ONE ID or replayed activation from creating another payout.
+
+Every validator must configure a creator eligibility verifier that checks the
+BFT-finalized Mainnet activation certificate, network genesis binding, and
+genesis-registered original creator ONE ID, plus the trusted wallet-binding
+verifier. Without this verifier the claim is rejected. This reference
+implementation does not mean Mainnet has launched or that the deployment
+verifier, creator genesis binding, or reserve funding is already configured.
