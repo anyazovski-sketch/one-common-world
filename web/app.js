@@ -83,10 +83,11 @@
       });
       if (!response.ok) throw new Error("HTTP " + response.status);
       const data = await response.json();
-      if (data.network_connected === true && data.state === "healthy") {
+      if (data.network_connected === true && data.state === "quorum_verified") {
         banner.dataset.state = "connected";
-        title.textContent = "API подключён · сеть сообщает о готовности";
-        description.textContent = "Данные получены от API узла. BFT-показатели будут показаны только после проверки сертификата состояния.";
+        title.textContent = "Подтверждён BFT-кворум · API подключён";
+        const bft = data.bft || {};
+        description.textContent = "Совпадающие валидаторы: " + (data.matching_validators || []).length + " из " + data.validator_count + " · кворум: " + data.quorum + " · эпоха: " + bft.epoch + " · высота: " + bft.height + ". Это проверка актуальности BFT-состояния настроенного набора валидаторов.";
       } else {
         banner.dataset.state = "disconnected";
         title.textContent = "API доступен, но живое состояние сети не подтверждено";
