@@ -40,7 +40,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get"}
 
 
 class P2PError(ValueError):
@@ -544,6 +544,9 @@ class P2PNode:
             db.execute("""CREATE TABLE IF NOT EXISTS received_messages (
                 sender TEXT NOT NULL, message_id TEXT NOT NULL, received_at TEXT NOT NULL,
                 PRIMARY KEY(sender, message_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS agent_handshake_nonces (
+                one_id TEXT NOT NULL, nonce TEXT NOT NULL, consumed_at TEXT NOT NULL,
+                PRIMARY KEY(one_id, nonce))""")
 
     def configure_validator_attestation_service(self) -> bool:
         """Attach VSAS once all verified stores and the validator engine are ready."""
@@ -688,10 +691,17 @@ class P2PNode:
     async def _handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         try:
             envelope = await asyncio.wait_for(self._read_frame(reader), timeout=10)
-            verify_envelope(envelope, self.trusted_peers)
-            await self._consume_message_id(envelope["sender"], envelope["message_id"])
-            result = await self._dispatch(envelope["message_type"], envelope["payload"])
-            response_payload = {"in_reply_to": envelope["message_id"], "ok": True, "result": result}
+            if envelope.get("protocol") == "ocw-agent-p2p-handshake":
+                from .agent_p2p_handshake import verify_agent_handshake_request
+                verified = verify_agent_handshake_request(envelope, self.node_id)
+                await self._consume_agent_handshake_nonce(verified["one_id"], verified["nonce"])
+                result = await self.authenticate_agent_connection(verified["identity_document"])
+                response_payload = {"in_reply_to": envelope["message_id"], "ok": True, "result": result}
+            else:
+                verify_envelope(envelope, self.trusted_peers)
+                await self._consume_message_id(envelope["sender"], envelope["message_id"])
+                result = await self._dispatch(envelope["message_type"], envelope["payload"])
+                response_payload = {"in_reply_to": envelope["message_id"], "ok": True, "result": result}
         except Exception as exc:
             response_payload = {"ok": False, "error": type(exc).__name__, "message": str(exc)[:256]}
         try:
@@ -705,6 +715,82 @@ class P2PNode:
                 await writer.wait_closed()
             except Exception:
                 pass
+
+    async def _consume_agent_handshake_nonce(self, one_id: str, nonce: str) -> None:
+        async with self._seen_lock:
+            with sqlite3.connect(self.state_db, timeout=30) as db:
+                try:
+                    db.execute("INSERT INTO agent_handshake_nonces VALUES(?,?,?)",
+                               (one_id, nonce, _utc_now()))
+                except sqlite3.IntegrityError as exc:
+                    raise P2PError("replayed AI-agent handshake nonce") from exc
+
+    async def require_fresh_bft_state(self) -> dict:
+        """Require this node to match a quorum of independently queried validator tips."""
+        self._require_bootstrap_ready()
+        if self.consensus_engine is None or self.certificate_store is None:
+            raise P2PError("fresh BFT admission requires consensus and a commit-certificate archive")
+        members = self.consensus_engine.members
+        try:
+            local_tip = self.certificate_store.latest_finalized_tip()
+        except Exception as exc:
+            raise P2PError("local BFT state has no verified finalized tip") from exc
+        local_tuple = (local_tip["epoch"], local_tip["height"], local_tip["value_hash"])
+        reports = []
+        if getattr(self.consensus_engine, "is_validator", False):
+            reports.append((self.consensus_engine.validator_id, local_tuple))
+        requests = []
+        for validator_id, address in self.consensus_peers.items():
+            public_key = members.validators.get(validator_id)
+            if public_key is None or not isinstance(address, (tuple, list)) or len(address) != 2:
+                continue
+            peer_id = node_id_for_key(public_key)
+            if peer_id == self.node_id:
+                continue
+            if peer_id not in self.trusted_peers:
+                continue
+            requests.append((validator_id, peer_id, address))
+        async def read_tip(item):
+            validator_id, peer_id, address = item
+            result = await self.request(peer_id, address[0], address[1], "consensus.tip.get", {})
+            tip = result.get("tip")
+            if not isinstance(tip, Mapping):
+                raise P2PError("validator returned no finalized tip")
+            epoch, height, digest = tip.get("epoch"), tip.get("height"), tip.get("value_hash")
+            if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0
+                    or isinstance(height, bool) or not isinstance(height, int) or height < 0
+                    or not isinstance(digest, str) or len(digest) != 64):
+                raise P2PError("validator returned a malformed finalized tip")
+            return validator_id, (epoch, height, digest)
+        outcomes = await asyncio.gather(*(read_tip(item) for item in requests), return_exceptions=True)
+        for outcome in outcomes:
+            if not isinstance(outcome, BaseException):
+                reports.append(outcome)
+        counts = {}
+        for validator_id, tip in reports:
+            counts.setdefault(tip, set()).add(validator_id)
+        matching = counts.get(local_tuple, set())
+        if len(matching) < members.quorum_size:
+            raise P2PError("local node is behind or cannot prove agreement with a BFT validator quorum")
+        return {"epoch": local_tuple[0], "height": local_tuple[1],
+                "value_hash": local_tuple[2], "matching_validators": sorted(matching),
+                "quorum": members.quorum_size, "fresh": True}
+
+    async def authenticate_agent_connection(self, identity_document: Mapping[str, Any]) -> dict:
+        """Native agent ingress: current signed ONE ID + BFT admission + fresh quorum tip."""
+        from .one_id import verify_one_id
+        if not isinstance(identity_document, Mapping) or not verify_one_id(identity_document):
+            raise P2PError("native agent handshake requires a valid signed ONE ID")
+        if identity_document.get("participant_type") != "ai_agent":
+            raise P2PError("native agent handshake only accepts AI-agent ONE IDs")
+        current = self.registry.get_current(identity_document["one_id"])
+        if current is None or current != dict(identity_document):
+            raise P2PError("AI-agent ONE ID is not the current BFT-registered identity revision")
+        admission = self.require_agent_admission(identity_document["one_id"])
+        freshness = await self.require_fresh_bft_state()
+        return {"admitted": True, "one_id": identity_document["one_id"],
+                "identity_revision": identity_document["revision"],
+                "admission": admission, "network_state": freshness}
 
     def require_agent_admission(self, one_id: str) -> dict:
         """Gate application-level AI-agent sessions on locally BFT-finalized state."""
@@ -933,6 +1019,14 @@ class P2PNode:
     async def _dispatch(self, message_type: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         if message_type == "ping":
             return {"node_id": self.node_id, "protocol_version": PROTOCOL_VERSION}
+        if message_type == "consensus.tip.get":
+            self._require_bootstrap_ready()
+            if self.certificate_store is None:
+                raise P2PError("commit-certificate archive is not configured")
+            try:
+                return {"tip": self.certificate_store.latest_finalized_tip()}
+            except Exception as exc:
+                raise P2PError("finalized BFT tip is unavailable: " + str(exc)) from exc
         if message_type == "genesis.finalized.get":
             if self.genesis_finalization_store is None:
                 raise P2PError("Genesis finalization store is not configured")
