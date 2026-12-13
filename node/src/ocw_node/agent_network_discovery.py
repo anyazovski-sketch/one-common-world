@@ -149,6 +149,14 @@ class AgentNetworkDiscovery:
         return sorted(found, key=lambda x: (x["bft_tip"].get("epoch", -1),
                                              x["bft_tip"].get("height", -1)), reverse=True)
 
+    async def endpoint_candidates(self, ssl_contexts: Mapping[str, Any] | None = None):
+        from .agent_session_failover import AgentNodeEndpoint
+        contexts = dict(ssl_contexts or {})
+        return [AgentNodeEndpoint(item["node_id"], item["host"], item["port"],
+                                  self.trusted_node_keys[item["node_id"]],
+                                  contexts.get(item["node_id"]))
+                for item in self.candidates()]
+
     def discover_from_seeds(self, seeds: Sequence[tuple[str, str, int]],
                             request: Callable[..., Any], now: int | None = None):
         raise DiscoveryError("use await async_discover_from_seeds(...) in an event loop")
