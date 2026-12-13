@@ -121,3 +121,20 @@ P2PNode now exposes activate_verified_validator_epoch(), which accepts only a va
 Historical rejoin validates each transition's source-epoch BFT anchor and exact transition hash before persisting the transition, preventing an invalid anchor from leaving an unanchored transition in the local epoch chain. It then rotates the BFT engine sequentially across each missed epoch, archives old-epoch certificates against their historical validator sets, and continues synchronization in the active epoch. The provider is responsible for secure key custody and must never return a key that is not authorized by the verified epoch set.
 
 Tests cover BFT demotion when a validator is removed, reactivation when its key is admitted in a later epoch, and rejection of skipped/replayed epoch rotations. This remains a reference implementation: key-provider/HSM integration, crash-safe atomic handoff across the BFT engine and application stores, long-running multi-host epoch rotation, and operational key distribution are not yet production-validated.
+
+
+## Multi-node epoch rotation, partition, and crash-recovery tests
+
+The deterministic network test suite now exercises a four-validator epoch transition with explicit message delivery between simulated nodes:
+
+- A 3/1 partition lets the three-validator quorum finalize the old-epoch transition while the isolated validator remains without a commit.
+- The online validators activate the next set only after the transition certificate and old-set BFT commit anchor are verified. Removed validators are unable to propose in the new epoch.
+- The isolated validator imports the missing commit certificate through the normal verify/archive/apply path, reconstructs the committed anchor, and then applies the same verified transition as an inactive observer.
+- A newly admitted validator can activate with a private key whose public key is present in the new validator set.
+- A 2/2 partition cannot finalize a transition; likewise, a 2/2 partition in the new epoch cannot finalize an application command.
+- A message signed in the previous epoch is rejected by a node configured for the new epoch.
+- A process restart after the old-epoch transition commit but before activation can reopen the durable BFT state and complete the verified activation.
+
+The tests are committed in node/tests/test_governance_epoch_rotation_network.py. GitHub Actions run 49080247459 completed successfully for commit 86d13d4017d817aff1a131a96d95164d18074012: 259 tests passed in 11.13 seconds.
+
+These are deterministic in-process network/fault-injection tests. They do not prove physical multi-host behavior, real packet loss/latency resilience, independent validator operators, production HSM/KMS custody, or atomic crash recovery across every runtime component. The tests also do not replace a deployed network-chaos campaign or a production security audit.
