@@ -177,8 +177,8 @@ class GovernancePeerRecoveryScheduler:
 
         self.recovery.require_not_quarantined()
         engine = getattr(self.node, "consensus_engine", None)
-        if engine is None or self.recovery.certificates is None:
-            raise GovernanceRecoveryError("active BFT engine and certificate archive are required")
+        if engine is None:
+            raise GovernanceRecoveryError("active BFT engine is required")
         members = engine.members
         peers = []
         for validator_id, address in sorted(getattr(self.node, "consensus_peers", {}).items()):
