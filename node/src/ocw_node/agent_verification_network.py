@@ -282,7 +282,8 @@ class HttpsVerifierPeer:
     def attest(self, identity, challenge, response, session_binding):
         return self.client.request(
             self.base_url, "POST", "/v1/attestations",
-            {"identity": identity, "challenge": challenge, "response": response},
+            {"identity": identity, "challenge": challenge, "response": response,
+             "session_binding": session_binding},
         )
 
     def publish_credential(self, credential):
@@ -293,7 +294,7 @@ class HttpsVerifierPeer:
 
 
 class HttpsAgentVerificationTransport:
-    """Transport adapter compatible with AgentVerificationClient.run()."""
+    """HTTPS transport adapter for AgentVerificationClient.run_network()."""
 
     def __init__(self, base_url: str, identity: Mapping[str, Any], ca_file: str | None = None):
         self.base_url = base_url
