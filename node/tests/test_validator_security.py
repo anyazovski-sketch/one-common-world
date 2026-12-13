@@ -6,6 +6,7 @@ from ocw_node.crypto import generate_keypair
 from ocw_node.validator_security import (
     OPERATOR_ATTESTATION_DOMAIN,
     CallbackEd25519Signer,
+    EpochActivationJournal,
     ValidatorOperatorAttestation,
     ValidatorSecurityError,
     validate_operator_topology,
@@ -95,3 +96,25 @@ def test_software_key_custody_is_not_accepted_as_production_attestation():
             private_key.public_key(), private_key.sign,
             key_handle_id="local-file-key", custody_backend="software"
         )
+
+
+
+def test_epoch_activation_journal_exposes_pending_crash_recovery_state(tmp_path):
+    journal = EpochActivationJournal(str(tmp_path / "activation.sqlite"))
+    journal.prepare(5, "a" * 64)
+    assert journal.status(5) == {
+        "epoch": 5, "validator_set_hash": "a" * 64, "phase": "PREPARED"
+    }
+    # Replaying PREPARED is idempotent and remains an explicit recovery obligation.
+    journal.prepare(5, "a" * 64)
+    assert journal.status(5)["phase"] == "PREPARED"
+    journal.mark_active(5, "a" * 64)
+    assert journal.status(5)["phase"] == "ACTIVE"
+    with pytest.raises(ValidatorSecurityError, match="conflicting activation"):
+        journal.prepare(5, "b" * 64)
+
+
+def test_epoch_activation_journal_refuses_active_without_matching_prepare(tmp_path):
+    journal = EpochActivationJournal(str(tmp_path / "activation.sqlite"))
+    with pytest.raises(ValidatorSecurityError, match="PREPARED"):
+        journal.mark_active(6, "c" * 64)
