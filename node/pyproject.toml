@@ -18,7 +18,7 @@ dependencies = [
 test = ["pytest>=8.0"]
 
 [project.scripts]
-ocw-node = "ocw_node.runtime_config:main"
+ocw-node = "ocw_node.runtime_config:main"\nocw-cluster = "ocw_node.multi_process_runtime:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
