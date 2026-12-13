@@ -1,0 +1,7 @@
+project_id = "REPLACE_WITH_GCP_PROJECT_ID"
+validator_zones = ["europe-west3-a", "europe-west3-b", "europe-west3-c", "europe-west4-a"]
+machine_type = "e2-standard-2"
+boot_disk_size_gb = 50
+p2p_port = 8765
+repository_ref = "main"
+name_prefix = "ocw-epoch-staging"
