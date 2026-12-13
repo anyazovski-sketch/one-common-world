@@ -196,6 +196,7 @@ def issue_agent_challenge(
     if binding["one_id"] != one_id_document["one_id"]:
         raise AgentVerificationError("session binding belongs to another ONE ID")
     try:
+        _public_key(binding["session_public_key"])
         controller = _public_key(one_id_document["controller"]["public_key"])
         controller.verify(_b64d(signature, 64), SESSION_DOMAIN + rfc8785.dumps(binding))
     except (InvalidSignature, TypeError, KeyError, ValueError) as exc:
