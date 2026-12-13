@@ -29,11 +29,42 @@ class Registry:
 def make_document():
     controller = Ed25519PrivateKey.generate()
     guardians = [Ed25519PrivateKey.generate() for _ in range(3)]
-    return create_one_id(
+    document = create_one_id(
         "human", controller,
         [(f"guardian-{i+1}", key.public_key()) for i, key in enumerate(guardians)],
         recovery_threshold=2,
     )
+    return document, controller, guardians
+
+
+def login_proof(document, controller, now):
+    challenge = {
+        "domain": "OCW-ONE-ID-LOGIN-V1",
+        "one_id": document["one_id"],
+        "nonce": "login-challenge-nonce-0123456789",
+        "issued_at": now,
+        "expires_at": now + 120,
+    }
+    signature = base64.urlsafe_b64encode(
+        controller.sign(IdentityLoginService.DOMAIN + rfc8785.dumps(challenge))
+    ).rstrip(b"=").decode("ascii")
+    return challenge, signature
+
+
+def signed_request_proof(document, controller, nonce, now):
+    body = {"operation": "profile.read"}
+    body_hash = base64.urlsafe_b64encode(
+        hashlib.sha256(rfc8785.dumps(body)).digest()
+    ).rstrip(b"=").decode("ascii")
+    request = {
+        "one_id": document["one_id"], "method": "POST",
+        "path": "/v1/identity/request/verify", "body_sha256": body_hash,
+        "timestamp": now, "nonce": nonce,
+    }
+    signature = base64.urlsafe_b64encode(
+        controller.sign(IdentityLoginService.REQUEST_DOMAIN + rfc8785.dumps(request))
+    ).rstrip(b"=").decode("ascii")
+    return request, signature
 
 
 def apply_to_all(replicas, height, command):
@@ -46,7 +77,7 @@ def apply_to_all(replicas, height, command):
 
 
 def test_session_create_and_revoke_replicate_to_independent_node_databases(tmp_path):
-    document = make_document()
+    document, controller, _guardians = make_document()
     identity_registry = Registry(document)
     replicas = [
         BFTIdentitySessionRegistry(tmp_path / f"node-{i}.sqlite3", identity_registry)
@@ -54,12 +85,15 @@ def test_session_create_and_revoke_replicate_to_independent_node_databases(tmp_p
     ]
     now = int(time.time())
     token_hash = hashlib.sha256(b"opaque-browser-bearer-token").hexdigest()
+    challenge, controller_signature = login_proof(document, controller, now)
     create = {
         "operation": "identity.session.create",
         "command_id": "create-session-command-000001",
         "one_id": document["one_id"],
         "token_hash": token_hash,
         "controller_public_key": document["controller"]["public_key"],
+        "challenge": challenge,
+        "controller_signature": controller_signature,
         "issued_at": now,
         "expires_at": now + 900,
     }
@@ -76,7 +110,7 @@ def test_session_create_and_revoke_replicate_to_independent_node_databases(tmp_p
 
 
 def test_request_nonce_consumption_is_replicated_and_duplicate_is_deterministic(tmp_path):
-    document = make_document()
+    document, controller, _guardians = make_document()
     identity_registry = Registry(document)
     replicas = [
         BFTIdentitySessionRegistry(tmp_path / f"nonce-node-{i}.sqlite3", identity_registry)
@@ -84,11 +118,14 @@ def test_request_nonce_consumption_is_replicated_and_duplicate_is_deterministic(
     ]
     now = int(time.time())
     nonce = "request-nonce-unique-123456"
+    request, request_signature = signed_request_proof(document, controller, nonce, now)
     command = {
         "operation": "identity.session.nonce.consume",
         "command_id": "consume-nonce-command-000001",
         "one_id": document["one_id"],
         "nonce": nonce,
+        "request": request,
+        "signature": request_signature,
         "issued_at": now,
         "expires_at": now + 120,
     }
@@ -101,15 +138,18 @@ def test_request_nonce_consumption_is_replicated_and_duplicate_is_deterministic(
 
 
 def test_session_commands_reject_bad_digest_and_unregistered_identity(tmp_path):
-    document = make_document()
+    document, controller, _guardians = make_document()
     replica = BFTIdentitySessionRegistry(tmp_path / "node.sqlite3", Registry(document))
     now = int(time.time())
+    challenge, controller_signature = login_proof(document, controller, now)
     command = {
         "operation": "identity.session.create",
         "command_id": "create-session-command-000002",
         "one_id": document["one_id"],
         "token_hash": "a" * 64,
         "controller_public_key": document["controller"]["public_key"],
+        "challenge": challenge,
+        "controller_signature": controller_signature,
         "issued_at": now,
         "expires_at": now + 900,
     }
@@ -130,7 +170,7 @@ def test_session_store_fails_closed_without_bft_submitter(tmp_path):
 
 
 def test_browser_login_logout_and_signed_nonce_use_replicated_bft_store(tmp_path):
-    document = make_document()
+    document, participant, guardians = make_document()
     identity_registry = Registry(document)
     replicas = [
         BFTIdentitySessionRegistry(tmp_path / f"auth-node-{i}.sqlite3", identity_registry)
@@ -152,15 +192,6 @@ def test_browser_login_logout_and_signed_nonce_use_replicated_bft_store(tmp_path
     for replica in replicas:
         replica.submitter = commit
 
-    # Keep the controller key available to sign the challenge and request.
-    participant = Ed25519PrivateKey.generate()
-    guardians = [Ed25519PrivateKey.generate() for _ in range(3)]
-    document = create_one_id(
-        "human", participant,
-        [(f"guardian-{i+1}", key.public_key()) for i, key in enumerate(guardians)],
-        recovery_threshold=2,
-    )
-    identity_registry.document = document
     service_a = IdentityLoginService(identity_registry, session_store=replicas[0])
     issued = service_a.create_challenge(document["one_id"])
     signature = base64.urlsafe_b64encode(
