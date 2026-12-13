@@ -89,8 +89,12 @@ def test_p2p_routes_proposals_to_bft_and_disables_direct_identity_publish(tmp_pa
         engine = BFTStateMachine("v0", keys["v0"], members, tmp_path / "bft.sqlite")
         node = P2PNode(keys["v0"], {}, SQLiteRegistry(tmp_path / "registry.sqlite"),
                        tmp_path / "p2p.sqlite", consensus_engine=engine)
+        participant_key, _ = generate_keypair()
+        guardian_key, _ = generate_keypair()
+        document = create_one_id(
+            "human", participant_key, [("guardian-a", guardian_key.public_key())], 1)
         result = await node._dispatch("consensus.propose", {
-            "height": 1, "value": {"operation": "identity.genesis", "one_id": "one:test"}
+            "height": 1, "value": {"operation": "identity.genesis", "document": document}
         })
         assert result["accepted"] is True
         assert result["outbound_count"] == 2
