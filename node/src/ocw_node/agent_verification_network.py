@@ -20,7 +20,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Mapping
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 
 import rfc8785
 from cryptography.exceptions import InvalidSignature
@@ -257,6 +257,11 @@ class HttpsJsonClient:
         )
         try:
             with urllib.request.urlopen(request, context=self.context, timeout=self.timeout) as response:
+                origin = urlsplit(base_url)
+                final = urlsplit(response.geturl())
+                if (final.scheme != "https" or final.hostname != origin.hostname or
+                    final.port != origin.port):
+                    raise AgentNetworkError("HTTPS redirect to a different or insecure origin was rejected")
                 raw = response.read(MAX_BODY_BYTES + 1)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise AgentNetworkError("HTTPS verifier request failed: " + str(exc)) from exc
