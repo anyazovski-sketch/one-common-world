@@ -1,43 +1,48 @@
 # OCW-0.1 — Agent Full Network Integration
 
-Status: implementation in progress; authenticated persistent-session APIs and standalone runtime wiring are implemented.
+Status: authenticated persistent-session APIs, BFT-verified discovery adapter, and fail-closed multi-peer delivery replication are implemented. Physical multi-operator deployment remains outstanding.
 
 ## Agent-scoped persistent P2P APIs
 
-After the existing signed AI ONE ID handshake and BFT admission, the node retains a persistent session. The session now accepts a strict action allowlist:
+After the signed AI ONE ID handshake and BFT admission, the node retains a persistent session. The session accepts a strict action allowlist:
 
 - `ping`
 - `network.discovery.get`
 - `agent.delivery.export`
 - `agent.delivery.import`
+- `agent.delivery.replicate`
 - `close`
 
-Every non-heartbeat request carries the node-issued session ID. The node checks that the session remains active, refreshes its lease, and binds message operations to the ONE ID admitted at handshake. An agent cannot export or import another participant's stream through this API.
+Every non-heartbeat request carries the node-issued session ID. The node checks that the session remains active and binds message operations to the ONE ID admitted at handshake. An agent cannot export or import another participant's stream through this API.
 
 The client verifies the node's signed response against the endpoint's pinned Ed25519 key. It never uses a node-to-node private key or impersonates a validator.
 
-## Runtime wiring
+## Verified discovery and failover
 
-The standalone `ocw-agent-runtime run` now installs an authenticated session adapter into the autonomous maintenance controller:
+`AgentSessionNetworkAdapter` can be supplied an `AgentNetworkDiscovery` instance. It passes each advertisement and BFT tip to the discovery verifier, which checks the signature, local node-key pinset, network ID, Genesis hash, advertisement freshness, and the caller-provided independent BFT certificate verifier. Accepted candidates are ordered by verified BFT tip and exposed as failover endpoints.
 
-- discovery worker queries the active admitted node;
-- delivery worker sends durable outbox messages through the admitted session;
-- local outbox acknowledgement occurs only after the node confirms durable inbox acceptance and the receipt matches the original sequence and payload hash;
-- recovery worker exports the agent's streams from the active node and imports them into the local durable inbox in sequence order;
-- existing failover establishes a fresh signed ONE ID handshake and admission on another configured, pinned node.
+The failover client still checks every discovered endpoint against the preconfigured node-key pinset before attempting a new signed ONE ID handshake. An advertisement never adds a new public key to the trust pinset. The application must supply a real BFT verifier and appropriate TLS contexts; there is no permissive default.
 
-## Discovery trust boundary
+## Distributed message replication
 
-A discovery response is data, not authority. The adapter does not automatically add unknown nodes to the trust pinset or use advertisements as BFT proof. Records are currently observed but not promoted to failover endpoints unless an application supplies the existing `AgentNetworkDiscovery` acceptance path with a valid network/Genesis binding and independent BFT-tip verifier. Static configured pins remain the failover authority.
+The agent sends an outbox message through `agent.delivery.replicate`. The receiving node:
 
-## Delivery and history limitations
+1. verifies the persistent admitted session and exact ONE ID scope;
+2. durably imports the message into its local SQLite inbox;
+3. forwards the same message batch to configured, distinct, trusted consensus peers;
+4. counts only peers that acknowledge the complete durable inbox import;
+5. returns success only when at least two remote peer acknowledgements are received.
 
-- The receiving node durably accepts an agent message in its local SQLite inbox. This receipt is not a BFT commit certificate.
-- Node-to-node replication remains governed by the node replication policy; this agent adapter does not claim that a single node acceptance is a multi-node quorum.
-- Recovery covers configured generic agent streams. Device-history export is also exposed through the session API only when the caller supplies the current signed ONE ID document and exact active BFT device credential; the node checks the current registry projection and fresh BFT state before exporting.
-- Encrypted message contents remain application payloads; the adapter does not decrypt or bypass E2EE.
-- Exactly-once guarantees apply to local SQLite-transactional effects, not arbitrary external side effects.
+If the remote acknowledgement quorum is not reached, the operation fails and the agent's local outbox remains pending for retry. The local receiving node retains its copy even when the remote quorum is unavailable. The server-side minimum is fixed at two remote acknowledgements and cannot be lowered by an agent request.
 
-## Operational qualification still required
+This is a durable replication quorum, not a BFT commit certificate and not proof that the replicas are operated by independent legal entities. Peer addresses must be configured and peer keys must be trusted by the receiving node.
 
-CI and localhost tests do not establish a public network deployment. A real network requires independently operated nodes, finalized Genesis, current BFT validator state, node TLS certificates, pinned node keys, valid signed advertisements, and an independently verified BFT discovery callback.
+## Runtime maintenance and recovery
+
+The standalone runtime's autonomous maintenance controller runs discovery refresh, persistent-session heartbeat/failover, delivery, and recovery workers. Recovery exports the agent's configured streams from the currently admitted node and imports them into the local durable inbox in order. Device-history export remains additionally gated by the current signed ONE ID document, exact active BFT device credential, and fresh BFT state.
+
+Encrypted payloads remain opaque to the transport adapter. Exactly-once effects apply only when the effect and processed marker commit in the same local SQLite transaction; external side effects require their own idempotency key or transactional outbox.
+
+## Qualification boundary
+
+Automated tests and localhost multi-process tests do not establish a public network deployment. Production operation still requires independently operated nodes, finalized Genesis, synchronized BFT validator state, node TLS certificates, pinned node keys, valid signed advertisements, an independently implemented BFT discovery verifier, and configured trusted peer addresses on every replicating node. A single host running several node processes is not an independent-operator network.
