@@ -741,8 +741,9 @@ class P2PNode:
             if selected is not None:
                 if (not isinstance(selected, tuple) or len(selected) != 2
                         or not isinstance(selected[0], str)
-                        or not isinstance(selected[1], Ed25519PrivateKey)):
-                    raise P2PError("epoch validator key provider must return (validator_id, Ed25519PrivateKey) or None")
+                        or not callable(getattr(selected[1], "public_key", None))
+                        or not callable(getattr(selected[1], "sign", None))):
+                    raise P2PError("epoch validator key provider must return (validator_id, Ed25519Signer) or None")
                 validator_id, private_key = selected
                 expected = members.validators.get(validator_id)
                 if expected is None or raw_public_key_bytes(expected) != raw_public_key_bytes(private_key.public_key()):
