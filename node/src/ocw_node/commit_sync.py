@@ -366,6 +366,18 @@ class CommitCertificateStore:
             highest = max(highest, anchor["height"])
         return highest + 1
 
+    def latest_finalized_tip(self) -> dict[str, Any]:
+        """Return the newest locally archived BFT commit for the active epoch."""
+        epoch = self.engine.members.epoch
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT height,value_hash FROM commit_certificates WHERE epoch=? ORDER BY height DESC LIMIT 1",
+                (epoch,),
+            ).fetchone()
+        if row is None:
+            raise CommitCertificateError("no locally archived BFT commit certificate")
+        return {"epoch": epoch, "height": row["height"], "value_hash": row["value_hash"]}
+
     def sync_from_peer(self, p2p_node, peer_id: str, host: str, port: int,
                        start_height: int | None = None, limit: int = 100) -> int:
         """Async P2PNode callers should use async_sync_from_peer; kept as a guard."""
