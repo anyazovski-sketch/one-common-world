@@ -1,0 +1,142 @@
+"""Native ONE ID controller-signed P2P admission handshake for AI agents."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import secrets
+from datetime import datetime, timezone
+from typing import Any, Mapping
+
+import rfc8785
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from .crypto import raw_public_key_bytes
+from .one_id import verify_one_id, _public_key_from_text
+from .p2p import create_envelope, verify_envelope, node_id_for_key, MAX_FRAME_BYTES
+
+HANDSHAKE_DOMAIN = b"OCW-AGENT-P2P-HANDSHAKE-V1\\n"
+
+
+class AgentHandshakeError(ValueError):
+    """Invalid or denied AI-agent native P2P handshake."""
+
+
+def _b64e(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64d(value: str) -> bytes:
+    if not isinstance(value, str):
+        raise AgentHandshakeError("handshake field must be base64url text")
+    try:
+        raw = base64.urlsafe_b64decode(value + "=" * ((4 - len(value) % 4) % 4))
+    except (ValueError, base64.binascii.Error) as exc:
+        raise AgentHandshakeError("invalid handshake base64url") from exc
+    if _b64e(raw) != value:
+        raise AgentHandshakeError("non-canonical handshake base64url")
+    return raw
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def create_agent_handshake_request(identity_document: Mapping[str, Any],
+                                   controller_key: Ed25519PrivateKey,
+                                   target_node_id: str) -> dict[str, Any]:
+    if not verify_one_id(identity_document) or identity_document.get("participant_type") != "ai_agent":
+        raise AgentHandshakeError("a valid signed AI-agent ONE ID is required")
+    if raw_public_key_bytes(controller_key.public_key()) != raw_public_key_bytes(
+        _public_key_from_text(identity_document["controller"]["public_key"])
+    ):
+        raise AgentHandshakeError("controller key does not control this ONE ID")
+    unsigned = {
+        "protocol": "ocw-agent-p2p-handshake",
+        "protocol_version": "0.1.0",
+        "message_id": _b64e(secrets.token_bytes(24)),
+        "identity_document": dict(identity_document),
+        "target_node_id": target_node_id,
+        "nonce": _b64e(secrets.token_bytes(32)),
+        "issued_at": _now(),
+    }
+    return {**unsigned, "signature": _b64e(
+        controller_key.sign(HANDSHAKE_DOMAIN + rfc8785.dumps(unsigned))
+    )}
+
+
+def verify_agent_handshake_request(request: Mapping[str, Any], expected_node_id: str,
+                                   now: datetime | None = None,
+                                   max_age_seconds: int = 60) -> dict[str, Any]:
+    required = {"protocol", "protocol_version", "message_id", "identity_document",
+                "target_node_id", "nonce", "issued_at", "signature"}
+    if not isinstance(request, Mapping) or set(request) != required:
+        raise AgentHandshakeError("malformed agent handshake")
+    if request["protocol"] != "ocw-agent-p2p-handshake" or request["protocol_version"] != "0.1.0":
+        raise AgentHandshakeError("unsupported agent handshake protocol")
+    if request["target_node_id"] != expected_node_id:
+        raise AgentHandshakeError("handshake is bound to another network node")
+    if not isinstance(request["message_id"], str) or not 20 <= len(request["message_id"]) <= 128:
+        raise AgentHandshakeError("invalid handshake message id")
+    nonce = _b64d(request["nonce"])
+    if len(nonce) != 32:
+        raise AgentHandshakeError("handshake nonce must contain 256 bits")
+    try:
+        issued = datetime.fromisoformat(request["issued_at"].replace("Z", "+00:00"))
+    except (AttributeError, ValueError) as exc:
+        raise AgentHandshakeError("invalid handshake timestamp") from exc
+    if issued.tzinfo is None or issued.utcoffset().total_seconds() != 0:
+        raise AgentHandshakeError("handshake timestamp must be UTC")
+    current = now or datetime.now(timezone.utc)
+    if abs((current - issued).total_seconds()) > max_age_seconds:
+        raise AgentHandshakeError("handshake is stale")
+    identity = request["identity_document"]
+    if not isinstance(identity, Mapping) or not verify_one_id(identity):
+        raise AgentHandshakeError("invalid signed ONE ID")
+    if identity.get("participant_type") != "ai_agent":
+        raise AgentHandshakeError("native AI-agent handshake requires ai_agent participant type")
+    unsigned = {key: request[key] for key in required if key != "signature"}
+    try:
+        _public_key_from_text(identity["controller"]["public_key"]).verify(
+            _b64d(request["signature"]), HANDSHAKE_DOMAIN + rfc8785.dumps(unsigned)
+        )
+    except Exception as exc:
+        raise AgentHandshakeError("invalid ONE ID controller handshake signature") from exc
+    return {"one_id": identity["one_id"], "revision": identity["revision"],
+            "nonce": request["nonce"], "message_id": request["message_id"],
+            "identity_document": dict(identity)}
+
+
+async def connect_ai_agent(host: str, port: int, identity_document: Mapping[str, Any],
+                           controller_key: Ed25519PrivateKey, target_node_id: str,
+                           target_node_public_key: Ed25519PublicKey,
+                           ssl_context=None, timeout: float = 10) -> dict[str, Any]:
+    """Open a native agent session; TLS is strongly recommended for deployed nodes."""
+    request = create_agent_handshake_request(identity_document, controller_key, target_node_id)
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(host, port, ssl=ssl_context), timeout=timeout)
+    try:
+        raw = rfc8785.dumps(request)
+        if len(raw) > MAX_FRAME_BYTES:
+            raise AgentHandshakeError("handshake frame exceeds maximum size")
+        writer.write(len(raw).to_bytes(4, "big") + raw)
+        await asyncio.wait_for(writer.drain(), timeout=timeout)
+        header = await asyncio.wait_for(reader.readexactly(4), timeout=timeout)
+        size = int.from_bytes(header, "big")
+        if size <= 0 or size > MAX_FRAME_BYTES:
+            raise AgentHandshakeError("invalid handshake response frame")
+        response = await asyncio.wait_for(reader.readexactly(size), timeout=timeout)
+        import json
+        envelope = json.loads(response)
+        trusted = {node_id_for_key(target_node_public_key): target_node_public_key}
+        verify_envelope(envelope, trusted)
+        payload = envelope["payload"]
+        if payload.get("in_reply_to") != request["message_id"] or payload.get("ok") is not True:
+            raise AgentHandshakeError("network node denied the AI-agent handshake: " +
+                                      str(payload.get("message", "invalid response")))
+        result = payload.get("result")
+        if not isinstance(result, Mapping) or result.get("admitted") is not True:
+            raise AgentHandshakeError("network node did not confirm admission")
+        return dict(result)
+    finally:
+        writer.close()
+        await writer.wait_closed()
