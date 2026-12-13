@@ -1402,7 +1402,7 @@ This is a deployable reference implementation, not a claim that a production net
 The Public Join Gateway exposes `GET /healthz` for a minimal TLS-protected listener and SQLite availability check. See `../protocol/OCW-0.1-PUBLIC-NETWORK-DEPLOYMENT-OPERATOR-CONTROL.md` and `../ops/systemd/ocw-operator-monitor.service` for the operator runbook and hardened monitor unit. The current local multi-process runtime remains loopback-only qualification tooling; these artifacts do not turn it into a public validator launcher.
 
 
-## Read-only browser API backed by the running P2P node
+## Browser API and ONE ID operations backed by the running P2P node
 
 Set `OCW_WEB_API_PORT=8765` before starting a configured `P2PNode` to start
 the read-only HTTP API in the same asyncio process. By default it binds to
