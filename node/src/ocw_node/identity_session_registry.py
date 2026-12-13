@@ -180,13 +180,38 @@ class BFTIdentitySessionRegistry:
                         (command["one_id"], "login:" + challenge["nonce"])).fetchone()):
                     raise IdentitySessionRegistryError("ONE ID login challenge has already been consumed")
         elif operation == "identity.session.revoke":
-            if set(command) != common | {"token_hash"} or not self._valid_hash(command["token_hash"]):
+            required = common | {"token_hash", "one_id", "statement", "signature"}
+            if set(command) != required or not self._valid_hash(command["token_hash"]):
                 raise IdentitySessionRegistryError("malformed identity session revoke command")
+            statement = command["statement"]
+            if (not isinstance(statement, Mapping)
+                    or set(statement) != {"one_id", "token_hash", "timestamp", "nonce"}
+                    or statement.get("one_id") != command["one_id"]
+                    or statement.get("token_hash") != command["token_hash"]
+                    or not self._valid_int(statement.get("timestamp"))
+                    or not isinstance(statement.get("nonce"), str)
+                    or not 16 <= len(statement["nonce"]) <= 128):
+                raise IdentitySessionRegistryError("malformed session revocation proof")
+            if not historical_replay and abs(int(time.time()) - statement["timestamp"]) > 60:
+                raise IdentitySessionRegistryError("session revocation proof timestamp is stale")
             with self._connect() as db:
-                row = db.execute("SELECT revoked FROM identity_sessions WHERE token_hash=?",
+                row = db.execute("SELECT one_id,revoked FROM identity_sessions WHERE token_hash=?",
                                  (command["token_hash"],)).fetchone()
-            if row is None:
-                raise IdentitySessionRegistryError("session to revoke does not exist in replicated state")
+                if (not historical_replay and db.execute(
+                        "SELECT 1 FROM identity_session_nonces WHERE one_id=? AND nonce=?",
+                        (command["one_id"], "revoke:" + statement["nonce"])).fetchone()):
+                    raise IdentitySessionRegistryError("session revocation proof has already been consumed")
+            if row is None or row["one_id"] != command["one_id"]:
+                raise IdentitySessionRegistryError("session to revoke does not belong to this ONE ID")
+            from .one_id import verify_one_id
+            document = self.identity_registry.get_current(command["one_id"])
+            if not isinstance(document, dict) or not verify_one_id(
+                    document, expected_one_id=command["one_id"]):
+                raise IdentitySessionRegistryError("revocation identity is not in the BFT ONE ID registry")
+            import rfc8785
+            self._verify_controller_signature(
+                document, command["signature"],
+                b"OCW-ONE-ID-SESSION-REVOKE-V1\\n" + rfc8785.dumps(dict(statement)))
         else:
             required = common | {
                 "one_id", "nonce", "request", "signature", "issued_at", "expires_at",
@@ -291,16 +316,32 @@ class BFTIdentitySessionRegistry:
                     "VALUES(?,?,?,0,?,?)",
                     (command["token_hash"], command["one_id"], command["expires_at"], epoch, height))
             elif operation == "identity.session.revoke":
+                statement = command["statement"]
+                revoke_nonce = "revoke:" + statement["nonce"]
+                duplicate = db.execute(
+                    "SELECT 1 FROM identity_session_nonces WHERE one_id=? AND nonce=?",
+                    (command["one_id"], revoke_nonce)).fetchone()
+                if duplicate:
+                    db.execute(
+                        "INSERT INTO identity_session_commands(command_id,command_hash,epoch,height,result) "
+                        "VALUES(?,?,?,?,?)",
+                        (command_id, digest, epoch, height, "rejected_replay"))
+                    db.commit()
+                    return False
                 cursor = db.execute(
-                    "UPDATE identity_sessions SET revoked=1 WHERE token_hash=? AND revoked=0",
-                    (command["token_hash"],))
+                    "UPDATE identity_sessions SET revoked=1 WHERE token_hash=? AND one_id=? AND revoked=0",
+                    (command["token_hash"], command["one_id"]))
                 if cursor.rowcount != 1:
-                    # An already revoked session is an idempotent state transition.
-                    exists = db.execute("SELECT 1 FROM identity_sessions WHERE token_hash=?",
-                                        (command["token_hash"],)).fetchone()
+                    exists = db.execute(
+                        "SELECT 1 FROM identity_sessions WHERE token_hash=? AND one_id=?",
+                        (command["token_hash"], command["one_id"])).fetchone()
                     if exists is None:
                         db.rollback()
                         raise IdentitySessionRegistryError("session disappeared during revocation")
+                db.execute(
+                    "INSERT INTO identity_session_nonces(one_id,nonce,expires_at,created_epoch,created_height) "
+                    "VALUES(?,?,?,?,?)",
+                    (command["one_id"], revoke_nonce, statement["timestamp"] + 120, epoch, height))
             else:
                 request_nonce = "request:" + command["nonce"]
                 duplicate = db.execute(
@@ -364,21 +405,28 @@ class BFTIdentitySessionRegistry:
         if self.command_result(command["command_id"]) != "applied":
             raise IdentitySessionRegistryError("ONE ID login challenge has already been consumed")
 
-    def revoke_session(self, token_hash: str) -> bool:
+    def revoke_session(self, token_hash: str, one_id: str | None = None,
+                       statement: Mapping[str, Any] | None = None,
+                       signature: str | None = None) -> bool:
         if not self._valid_hash(token_hash):
             raise ValueError("token_hash must be a SHA-256 hex digest")
         with self._connect() as db:
-            row = db.execute("SELECT revoked FROM identity_sessions WHERE token_hash=?",
+            row = db.execute("SELECT one_id,revoked FROM identity_sessions WHERE token_hash=?",
                              (token_hash,)).fetchone()
         if row is None or row["revoked"]:
             return False
+        if one_id != row["one_id"] or not isinstance(statement, Mapping) or not signature:
+            raise IdentitySessionRegistryError("controller-signed revocation proof is required")
         command = {
             "operation": "identity.session.revoke",
             "command_id": secrets.token_urlsafe(24),
             "token_hash": token_hash,
+            "one_id": one_id,
+            "statement": dict(statement),
+            "signature": signature,
         }
         self._submit(command)
-        return True
+        return self.command_result(command["command_id"]) == "applied"
 
     def consume_nonce(self, one_id: str, nonce: str, expires_at: int, now: int,
                       request_envelope: Mapping[str, Any] | None = None,
