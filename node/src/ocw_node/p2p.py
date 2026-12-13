@@ -1278,6 +1278,23 @@ class P2PNode:
             writer.close()
             await writer.wait_closed()
 
+    async def synchronize_one_id_history_from_peer(self, peer_id: str, host: str, port: int,
+                                                     limit: int = 100) -> dict[str, Any]:
+        """Recover ONE ID registry history across every certified validator epoch."""
+        self._require_bootstrap_ready()
+        if self.consensus_engine is None or self.certificate_store is None or self.registry is None:
+            raise P2PError("ONE ID history recovery requires BFT, certificate archive and registry")
+        if self.epoch_store is None:
+            raise P2PError("cross-epoch ONE ID recovery requires a trusted genesis epoch store")
+        from .one_id_recovery import OneIDHistoryRecovery, OneIDHistoryRecoveryError
+        recovery = OneIDHistoryRecovery(
+            self.certificate_store, self.epoch_store, self.registry, self.governance_store)
+        try:
+            return await recovery.synchronize_from_peer(
+                self, peer_id, host, port, limit=limit)
+        except OneIDHistoryRecoveryError as exc:
+            raise P2PError(str(exc)) from exc
+
     async def synchronize_one_id_from_peer(self, peer_id: str, host: str, port: int,
                                                limit: int = 100) -> dict[str, Any]:
         """Catch up this replica from a pinned peer using contiguous BFT commit certificates.
