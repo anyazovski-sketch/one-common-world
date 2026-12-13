@@ -177,7 +177,7 @@ async def run_validator(manifest: str | Path, validator_id: str) -> None:
                 peer_validator_id, peer_host, peer_port, limit=100)
             if sync_result["certificates_imported"]:
                 print(json.dumps({"event": "certified_history_synced", **sync_result}), flush=True)
-            break
+                break
         except (OSError, asyncio.TimeoutError) as exc:
             sync_errors.append(f"{peer_validator_id}: {exc}")
     print(json.dumps({
