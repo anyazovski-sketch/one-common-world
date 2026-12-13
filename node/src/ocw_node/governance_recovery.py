@@ -128,6 +128,7 @@ class GovernanceConsensusRecovery:
             chain = response.get("anchored_transitions")
             if not isinstance(chain, list):
                 raise GovernanceRecoveryError("peer returned malformed anchored epoch history")
+            imported = 0
             for item in chain:
                 if not isinstance(item, Mapping) or set(item) != {
                     "transition_certificate", "commit_certificate", "governance_bundle"
@@ -153,14 +154,13 @@ class GovernanceConsensusRecovery:
                 self.epoch_store.record_commit_anchor(to_epoch, anchor, old_set)
                 if isinstance(bundle, Mapping):
                     self.epoch_store.record_governance_authorization(to_epoch, bundle)
-                self.certificates.store_historical(anchor, old_set)
+                imported += int(self.certificates.store_historical(anchor, old_set))
 
             active_epoch = self.certificates.engine.members.epoch
             if self.epoch_store.latest_set.epoch != active_epoch:
                 raise GovernanceRecoveryError(
                     "verified epoch chain does not reach the locally active BFT epoch")
 
-            imported = 0
             replayed = 0
             first_epoch = self.epoch_store.genesis_set.epoch
             for epoch in range(first_epoch, active_epoch):
