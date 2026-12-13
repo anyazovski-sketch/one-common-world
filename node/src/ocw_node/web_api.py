@@ -195,6 +195,7 @@ class IdentityLoginService:
         }
 
     REQUEST_DOMAIN = b"OCW-ONE-ID-REQUEST-V1\n"
+    REVOKE_DOMAIN = b"OCW-ONE-ID-SESSION-REVOKE-V1\n"
 
     def verify_signed_request(self, one_id: str, method: str, path: str,
                               body: Mapping[str, Any], timestamp: int,
