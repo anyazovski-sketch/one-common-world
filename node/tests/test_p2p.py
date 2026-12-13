@@ -418,6 +418,17 @@ def test_native_ai_agent_p2p_handshake_requires_current_bft_quorum_tip(tmp_path)
             )
             heartbeat = await session.ping()
             assert heartbeat["ok"] is True
+            discovered = await session.discover_nodes()
+            assert isinstance(discovered, list)
+            import hashlib
+            message = {"one_id": identity["one_id"], "stream_id": "chat",
+                       "sequence": 1, "idempotency_key": "agent-message-1",
+                       "payload": {"body": "hello"},
+                       "payload_hash": hashlib.sha256(b'{"body":"hello"}').hexdigest()}
+            accepted = await session.import_messages([message])
+            assert accepted["accepted"] == 1
+            recovered = await session.export_messages("chat")
+            assert recovered == [message]
             assert nodes["v0"].agent_sessions.active_count == 1
             admitted.status_value = "revoked"
             closed = await nodes["v0"].agent_sessions.revalidate_once()
