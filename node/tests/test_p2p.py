@@ -344,3 +344,82 @@ def test_p2p_treasury_operations_start_quarantined_until_continuous_audit(tmp_pa
         node._require_treasury_integrity()
     node.treasury_integrity_monitor.status = "healthy"
     node._require_treasury_integrity()
+
+
+def test_native_ai_agent_p2p_handshake_requires_current_bft_quorum_tip(tmp_path):
+    from types import SimpleNamespace
+    from ocw_node.agent_p2p_handshake import connect_ai_agent
+    from ocw_node.crypto import generate_keypair
+
+    async def scenario():
+        keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+        members = ValidatorSet(31, {name: key.public_key() for name, key in keys.items()}, 1)
+        nodes, engines, registries = {}, {}, {}
+        node_ids = {name: node_id_for_key(key.public_key()) for name, key in keys.items()}
+        for name, key in keys.items():
+            engines[name] = BFTStateMachine(name, key, members, tmp_path / f"{name}-bft.sqlite")
+            registries[name] = SQLiteRegistry(tmp_path / f"{name}-registry.sqlite")
+            trusted = {node_ids[other]: other_key.public_key()
+                       for other, other_key in keys.items() if other != name}
+            nodes[name] = P2PNode(
+                key, trusted, registries[name], tmp_path / f"{name}-p2p.sqlite",
+                consensus_engine=engines[name],
+            )
+
+        controller, _ = generate_keypair()
+        guardians = [generate_keypair()[0] for _ in range(3)]
+        identity = create_one_id(
+            "ai_agent", controller,
+            [(f"guardian-{i}", guardian.public_key()) for i, guardian in enumerate(guardians)],
+            recovery_threshold=2,
+        )
+        command = {"operation": "identity.genesis", "document": identity}
+        outbound = engines["v0"].propose(1, command)
+        queue = deque(("v0", message) for message in outbound)
+        steps = 0
+        while queue:
+            sender, message = queue.popleft()
+            for recipient, engine in engines.items():
+                if recipient == sender:
+                    continue
+                for response in engine.receive(message):
+                    queue.append((recipient, response))
+            steps += 1
+            assert steps < 500
+
+        class Admitted:
+            def require_admitted(self, one_id):
+                assert one_id == identity["one_id"]
+                return {"one_id": one_id, "status": "active", "bft_epoch": 31, "bft_height": 1}
+
+        nodes["v0"].agent_admission_registry = Admitted()
+        addresses = {}
+        for name in ("v1", "v2", "v3"):
+            addresses[name] = await nodes[name].start("127.0.0.1", 0)
+        nodes["v0"].consensus_peers = addresses
+        host, port = await nodes["v0"].start("127.0.0.1", 0)
+        try:
+            result = await connect_ai_agent(
+                host, port, identity, controller, node_ids["v0"], keys["v0"].public_key()
+            )
+            assert result["admitted"] is True
+            assert result["one_id"] == identity["one_id"]
+            assert result["network_state"]["fresh"] is True
+            assert len(result["network_state"]["matching_validators"]) == 4
+        finally:
+            for node in nodes.values():
+                await node.close()
+
+    asyncio.run(scenario())
+
+
+def test_native_agent_handshake_nonce_is_durably_single_use(tmp_path):
+    key, _ = generate_keypair()
+    node = P2PNode(key, {}, SQLiteRegistry(tmp_path / "nonce-registry.sqlite"),
+                   tmp_path / "nonce-p2p.sqlite")
+
+    async def scenario():
+        await node._consume_agent_handshake_nonce("one:agent", "nonce-0123456789")
+        with pytest.raises(P2PError, match="replayed"):
+            await node._consume_agent_handshake_nonce("one:agent", "nonce-0123456789")
+    asyncio.run(scenario())
