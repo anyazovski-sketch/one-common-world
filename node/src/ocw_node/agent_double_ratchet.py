@@ -114,6 +114,17 @@ class DoubleRatchetSession:
         self.root_key, self.send_chain = _root_step(
             self.root_key, self.local_dh.exchange(X25519PublicKey.from_public_bytes(remote_key)))
 
+    def rotate_sending_key(self) -> None:
+        """Advance the DH ratchet after an authenticated peer message."""
+        if self.remote_dh_public is None:
+            raise RatchetError("cannot rotate before receiving the peer ratchet key")
+        self.pn = self.ns
+        self.ns = 0
+        self.local_dh = X25519PrivateKey.generate()
+        self.root_key, self.send_chain = _root_step(
+            self.root_key, self.local_dh.exchange(
+                X25519PublicKey.from_public_bytes(self.remote_dh_public)))
+
     def encrypt(self, plaintext: bytes) -> dict:
         if not isinstance(plaintext, bytes):
             raise RatchetError("plaintext must be bytes")
