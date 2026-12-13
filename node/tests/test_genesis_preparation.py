@@ -6,7 +6,10 @@ from cryptography.hazmat.primitives import serialization
 
 from ocw_node.crypto import generate_keypair
 from ocw_node.identity_provisioning import provision_human_one_id
-from ocw_node.genesis_ceremony import (\n    sign_genesis_proposal, finalize_genesis_ceremony, verify_genesis_ceremony_certificate,\n)\nfrom ocw_node.genesis_preparation import (
+from ocw_node.genesis_ceremony import (
+    sign_genesis_proposal, finalize_genesis_ceremony, verify_genesis_ceremony_certificate,
+)
+from ocw_node.genesis_preparation import (
     GenesisPreparationError, prepare_genesis_proposal, write_proposal,
 )
 
