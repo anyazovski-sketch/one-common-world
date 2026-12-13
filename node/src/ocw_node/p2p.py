@@ -2763,6 +2763,40 @@ class P2PNode:
         except Exception as exc:
             raise P2PError("agent message replication failed; outbox retained: " + str(exc)) from exc
 
+    async def replicate_agent_messages_to_peers(
+            self, peers: Mapping[str, tuple[str, int]], one_id: str, stream_id: str,
+            min_replicas: int = 2, limit: int = 100) -> dict[str, Any]:
+        """Replicate each ordered batch to a durable peer quorum before local ACK."""
+        self._require_bootstrap_ready()
+        if not isinstance(peers, Mapping) or not peers:
+            raise P2PError("at least one trusted replication peer is required")
+        if isinstance(min_replicas, bool) or not isinstance(min_replicas, int) or not 1 <= min_replicas <= len(peers):
+            raise P2PError("min_replicas must fit the configured peer set")
+        messages = self.agent_delivery.pending(one_id, stream_id, 0, limit)
+        if not messages:
+            return {"sent": 0, "replica_acks": 0, "acknowledged": 0}
+        async def send(peer_id, address):
+            try:
+                result = await self.request(peer_id, address[0], address[1],
+                                            "agent.delivery.import", {"messages": messages})
+                if result.get("accepted") != len(messages):
+                    raise P2PError("peer did not durably accept the complete batch")
+                return peer_id, True
+            except Exception:
+                return peer_id, False
+        results = await asyncio.gather(*(send(peer_id, address) for peer_id, address in peers.items()))
+        successful = [peer_id for peer_id, ok in results if ok]
+        if len(successful) < min_replicas:
+            raise P2PError(
+                f"message batch retained in local outbox: {len(successful)} replica acknowledgements; "
+                f"{min_replicas} required")
+        for message in messages:
+            self.agent_delivery.acknowledge(
+                one_id, stream_id, message["sequence"], message["payload_hash"])
+        return {"sent": len(messages), "replica_acks": len(successful),
+                "replicas": successful, "acknowledged": len(messages),
+                "last_sequence": messages[-1]["sequence"]}
+
     async def recover_agent_messages_from_peer(self, peer_id: str, host: str, port: int,
                                                one_id: str, stream_id: str,
                                                after_sequence: int = 0,
