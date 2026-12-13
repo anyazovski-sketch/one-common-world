@@ -11,6 +11,7 @@ The Reward Engine distributes existing ONE held in `REWARD_RESERVE_AVAILABLE`. I
 |---|---:|---|
 | One confirmed vote in one referendum | 1 ONE (100 atomic units) | The ONE ID that cast the confirmed vote; at most once per ONE ID per referendum |
 | One accepted initiative | 100 ONE (10,000 atomic units) | The original author recorded at initiative submission |
+| BFT-finalized Mainnet activation | 1,000,000 ONE (100,000,000 atomic units) | The original creator bound in the network Genesis; once per network |
 
 Amounts are integer atomic units. Floating-point arithmetic is not used.
 
@@ -36,7 +37,7 @@ The unique reward scope is the tuple:
 
 A deterministic SHA-256 claim ID and a separate scope fingerprint prevent repeat payment if a caller changes its request ID or resubmits at a later BFT height. The derived claim guard is included in Treasury snapshots and reconstructed from the durable journal during recovery.
 
-For vote rewards, a different referendum creates a different reward scope. A different ONE ID voting in the same referendum has its own independent reward scope.
+For vote rewards, a different referendum creates a different reward scope. A different ONE ID voting in the same referendum has its own independent reward scope. The creator reward is the exception: its scope is network-global and deliberately excludes the beneficiary ONE ID, so changing the claimant cannot create another entitlement.
 
 ## 4. Initiative co-authors
 
