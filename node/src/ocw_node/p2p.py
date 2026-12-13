@@ -785,6 +785,24 @@ class P2PNode:
                             stream_id = request_payload.get("stream_id")
                             if not isinstance(stream_id, str) or not stream_id:
                                 raise P2PError("delivery export requires a stream ID")
+                            if stream_id.startswith("device-history:"):
+                                credential = request_payload.get("device_credential")
+                                identity = request_payload.get("identity_document")
+                                device_id = stream_id.split(":", 1)[1]
+                                current = self.registry.get_current(verified["one_id"])
+                                state = self.agent_device_registry.status(verified["one_id"], device_id)
+                                if (not isinstance(credential, Mapping) or not isinstance(identity, Mapping)
+                                        or identity.get("one_id") != verified["one_id"]
+                                        or current is None or dict(current) != dict(identity)
+                                        or state.get("status") != "active"
+                                        or state.get("credential") != dict(credential)
+                                        or credential.get("device_id") != device_id
+                                        or credential.get("one_id") != verified["one_id"]):
+                                    raise P2PError("device history export requires the exact active BFT-certified device credential")
+                                from .agent_double_ratchet import verify_device_credential
+                                if not verify_device_credential(credential, identity):
+                                    raise P2PError("device history credential signature is invalid")
+                                await self.require_fresh_bft_state()
                             result = {"messages": self.agent_delivery.export_after(
                                 verified["one_id"], stream_id,
                                 request_payload.get("after_sequence", 0),
