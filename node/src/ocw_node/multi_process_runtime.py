@@ -1,0 +1,275 @@
+"""Local four-process BFT runtime using the repository's P2PNode and BFTStateMachine.
+
+This is a laptop qualification harness, not a production node profile.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import os
+import signal
+import stat
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import rfc8785
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from .bft import BFTStateMachine
+from .consensus import ValidatorSet
+from .crypto import strict_json_loads
+from .distributed_one_id import SQLiteRegistry
+from .one_id import create_one_id
+from .p2p import P2PNode, create_envelope, node_id_for_key, verify_envelope
+from .runtime_config import RuntimeConfigError, validate_cluster_config
+
+
+class MultiProcessRuntimeError(RuntimeError):
+    """Unsafe cluster setup or runtime failure."""
+
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _raw_public(key: Ed25519PublicKey) -> bytes:
+    return key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def _load_manifest(path: str | Path) -> tuple[dict[str, Any], dict[str, Any], Path]:
+    manifest_path = Path(path).resolve()
+    try:
+        document = strict_json_loads(manifest_path.read_text(encoding="utf-8"))
+        summary = validate_cluster_config(document, manifest_path)
+    except (OSError, ValueError) as exc:
+        raise MultiProcessRuntimeError("invalid cluster manifest: " + str(exc)) from exc
+    return document, summary, manifest_path.parent
+
+
+def init_cluster(directory: str | Path, base_port: int = 18765) -> Path:
+    """Create four distinct local test keys and a private manifest. Never overwrites."""
+    root = Path(directory).resolve()
+    if root.exists() and any(root.iterdir()):
+        raise MultiProcessRuntimeError("target directory is not empty; refusing to overwrite keys or state")
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    keys_dir = root / "keys"
+    keys_dir.mkdir(mode=0o700, exist_ok=True)
+    (root / "data").mkdir(mode=0o700, exist_ok=True)
+    nodes = []
+    private_keys: list[Ed25519PrivateKey] = []
+    for index in range(4):
+        private_key = Ed25519PrivateKey.generate()
+        private_keys.append(private_key)
+        node_id = node_id_for_key(private_key.public_key())
+        key_path = keys_dir / ("validator-" + str(index) + ".pem")
+        pem = private_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(pem)
+            stream.flush()
+            os.fsync(stream.fileno())
+        nodes.append({
+            "node_id": node_id,
+            "validator_id": node_id,
+            "public_key": _b64(_raw_public(private_key.public_key())),
+            "private_key_file": "keys/" + key_path.name,
+            "p2p_port": base_port + index,
+            "state_dir": "validator-" + str(index),
+            "bind_host": "127.0.0.1",
+        })
+    document = {
+        "protocol": "ocw-portable-cluster",
+        "protocol_version": "0.1.0",
+        "network_id": "ocw-local-" + str(int(time.time())),
+        "data_root": "data",
+        "nodes": nodes,
+    }
+    manifest = root / "cluster.json"
+    fd = os.open(manifest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(document, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    return manifest
+
+
+def _read_private_key(path: Path) -> Ed25519PrivateKey:
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if mode & 0o077:
+            raise MultiProcessRuntimeError("private key permissions must be 0600 or stricter: " + str(path))
+        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    except (OSError, ValueError, TypeError) as exc:
+        raise MultiProcessRuntimeError("cannot load local test private key: " + str(exc)) from exc
+    if not isinstance(key, Ed25519PrivateKey):
+        raise MultiProcessRuntimeError("validator key must be Ed25519")
+    return key
+
+
+def _cluster_objects(document: dict[str, Any], root: Path):
+    validators: dict[str, Ed25519PublicKey] = {}
+    normalized = []
+    for item in document["nodes"]:
+        raw = base64.urlsafe_b64decode(item["public_key"] + "=" * ((4 - len(item["public_key"]) % 4) % 4))
+        public = Ed25519PublicKey.from_public_bytes(raw)
+        validators[item["validator_id"]] = public
+        normalized.append((item, public))
+    members = ValidatorSet(epoch=0, validators=validators, fault_tolerance=1)
+    return members, normalized
+
+
+async def run_validator(manifest: str | Path, validator_id: str) -> None:
+    document, summary, root = _load_manifest(manifest)
+    members, normalized = _cluster_objects(document, root)
+    selected = next((item for item, _ in normalized if item["validator_id"] == validator_id), None)
+    if selected is None:
+        raise MultiProcessRuntimeError("validator_id is not present in the manifest")
+    private_key = _read_private_key((root / selected["private_key_file"]).resolve())
+    if node_id_for_key(private_key.public_key()) != selected["node_id"]:
+        raise MultiProcessRuntimeError("private key does not match manifest node_id")
+
+    trusted_peers = {item["node_id"]: public for item, public in normalized}
+    consensus_peers = {
+        item["validator_id"]: (item["bind_host"], item["p2p_port"])
+        for item, _ in normalized if item["validator_id"] != validator_id
+    }
+    state_root = (root / document["data_root"] / selected["state_dir"]).resolve()
+    state_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(state_root, 0o700)
+
+    bft = BFTStateMachine(
+        validator_id=validator_id,
+        private_key=private_key,
+        members=members,
+        database=state_root / "bft.sqlite3",
+    )
+    registry = SQLiteRegistry(state_root / "registry.sqlite3")
+    node = P2PNode(
+        private_key=private_key,
+        trusted_peers=trusted_peers,
+        registry=registry,
+        state_db=state_root / "p2p.sqlite3",
+        consensus_engine=bft,
+        consensus_peers=consensus_peers,
+    )
+    address = await node.start(selected["bind_host"], selected["p2p_port"])
+    print(json.dumps({
+        "event": "validator_started",
+        "network_id": document["network_id"],
+        "validator_id": validator_id,
+        "node_id": node.node_id,
+        "address": [address[0], address[1]],
+        "epoch": members.epoch,
+        "quorum_size": members.quorum_size,
+        "state_dir": str(state_root),
+        "private_key_mode": "0600",
+        "runtime": "local-qualification-only",
+    }), flush=True)
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except NotImplementedError:
+            pass
+    try:
+        await stop.wait()
+    finally:
+        await node.close()
+
+
+async def _rpc(private_key: Ed25519PrivateKey, trusted: dict[str, Ed25519PublicKey],
+               peer_id: str, host: str, port: int, message_type: str,
+               payload: dict[str, Any], timeout: float = 10) -> dict[str, Any]:
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=timeout)
+    try:
+        envelope = create_envelope(private_key, message_type, payload)
+        raw = rfc8785.dumps(envelope)
+        writer.write(len(raw).to_bytes(4, "big") + raw)
+        await writer.drain()
+        header = await asyncio.wait_for(reader.readexactly(4), timeout=timeout)
+        size = int.from_bytes(header, "big")
+        if not 0 < size <= 1_048_576:
+            raise MultiProcessRuntimeError("peer returned an invalid P2P frame size")
+        response = strict_json_loads(await asyncio.wait_for(reader.readexactly(size), timeout=timeout))
+        verify_envelope(response, trusted)
+        if response["sender"] != peer_id:
+            raise MultiProcessRuntimeError("P2P response came from an unexpected peer")
+        result = response["payload"]
+        if result.get("ok") is not True or result.get("in_reply_to") != envelope["message_id"]:
+            raise MultiProcessRuntimeError("peer rejected request: " + str(result.get("message", "invalid response")))
+        return dict(result.get("result", {}))
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+async def propose_demo(manifest: str | Path, timeout: float = 15) -> dict[str, Any]:
+    document, _, root = _load_manifest(manifest)
+    members, normalized = _cluster_objects(document, root)
+    ordered = sorted((item for item, _ in normalized), key=lambda item: item["validator_id"])
+    leader = ordered[0]
+    client = ordered[-1]
+    client_key = _read_private_key((root / client["private_key_file"]).resolve())
+    trusted = {item["node_id"]: public for item, public in normalized}
+    controller = client_key
+    guardians = [(item["validator_id"], public) for item, public in normalized]
+    identity = create_one_id(
+        "human", controller, guardians, recovery_threshold=2,
+        display_name="ONE COMMON WORLD local BFT runtime qualification",
+    )
+    command = {"operation": "identity.genesis", "document": identity}
+    result = await _rpc(
+        client_key, trusted, leader["node_id"], leader["bind_host"], leader["p2p_port"],
+        "consensus.propose", {"height": 0, "value": command}, timeout=timeout,
+    )
+    return {
+        "submitted": True,
+        "leader": leader["validator_id"],
+        "height": 0,
+        "one_id": identity["one_id"],
+        "rpc_result": result,
+        "note": "Check each validator registry.sqlite3 for the same finalized ONE ID.",
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="ocw-cluster", description="ONE COMMON WORLD local multi-process BFT qualification")
+    sub = parser.add_subparsers(dest="command", required=True)
+    init = sub.add_parser("init", help="generate four unique local test validator keys and manifest")
+    init.add_argument("--directory", required=True)
+    init.add_argument("--base-port", type=int, default=18765)
+    run = sub.add_parser("run-validator", help="run one independent P2P/BFT validator process")
+    run.add_argument("--manifest", required=True)
+    run.add_argument("--validator-id", required=True)
+    demo = sub.add_parser("propose-demo", help="submit a signed test ONE ID genesis through BFT")
+    demo.add_argument("--manifest", required=True)
+    demo.add_argument("--timeout", type=float, default=15)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "init":
+            path = init_cluster(args.directory, args.base_port)
+            print(json.dumps({"created": True, "manifest": str(path), "keys": 4, "validators": 4}))
+        elif args.command == "run-validator":
+            asyncio.run(run_validator(args.manifest, args.validator_id))
+        elif args.command == "propose-demo":
+            print(json.dumps(asyncio.run(propose_demo(args.manifest, args.timeout)), indent=2))
+        return 0
+    except (MultiProcessRuntimeError, RuntimeConfigError, ValueError, OSError) as exc:
+        print("ERROR: " + str(exc), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
