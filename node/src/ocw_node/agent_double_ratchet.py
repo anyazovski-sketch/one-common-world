@@ -62,7 +62,8 @@ class DoubleRatchetSession:
                  role: str, root_key: bytes, send_chain: bytes, recv_chain: bytes,
                  local_dh: X25519PrivateKey, remote_dh_public: bytes | None,
                  signing_key: Ed25519PrivateKey, peer_signing_key: Ed25519PublicKey,
-                 max_skip: int = 256):
+                 max_skip: int = 256, local_device_id: str | None = None,
+                 remote_device_id: str | None = None):
         if role not in {"initiator", "responder"}:
             raise RatchetError("role must be initiator or responder")
         if not session_id or not local_one_id or not remote_one_id or local_one_id == remote_one_id:
@@ -75,6 +76,11 @@ class DoubleRatchetSession:
         self.role, self.root_key = role, root_key
         self.send_chain, self.recv_chain = send_chain, recv_chain
         self.local_dh, self.remote_dh_public = local_dh, remote_dh_public
+        if (local_device_id is None) != (remote_device_id is None):
+            raise RatchetError("both local and remote device IDs must be supplied together")
+        if local_device_id is not None and (not local_device_id or not remote_device_id):
+            raise RatchetError("device IDs must be non-empty")
+        self.local_device_id, self.remote_device_id = local_device_id, remote_device_id
         self.signing_key, self.peer_signing_key = signing_key, peer_signing_key
         self.max_skip = max_skip
         self.ns = self.nr = self.pn = 0
@@ -83,7 +89,9 @@ class DoubleRatchetSession:
     @classmethod
     def initialize(cls, shared_secret: bytes, session_id: str, local_one_id: str,
                    remote_one_id: str, role: str, signing_key: Ed25519PrivateKey,
-                   peer_signing_key: Ed25519PublicKey, max_skip: int = 256):
+                   peer_signing_key: Ed25519PublicKey, max_skip: int = 256,
+                   local_device_id: str | None = None,
+                   remote_device_id: str | None = None):
         if not isinstance(shared_secret, bytes) or len(shared_secret) < 32:
             raise RatchetError("shared secret must contain at least 32 bytes")
         root, i2r, r2i = _initial_material(shared_secret, session_id)
@@ -93,7 +101,36 @@ class DoubleRatchetSession:
                    send_chain=send, recv_chain=recv,
                    local_dh=X25519PrivateKey.generate(), remote_dh_public=None,
                    signing_key=signing_key, peer_signing_key=peer_signing_key,
-                   max_skip=max_skip)
+                   max_skip=max_skip, local_device_id=local_device_id,
+                   remote_device_id=remote_device_id)
+
+    @classmethod
+    def initialize_for_devices(cls, shared_secret: bytes, session_id: str,
+                                local_identity: Mapping[str, Any],
+                                local_controller_key: Ed25519PrivateKey,
+                                local_device_credential: Mapping[str, Any],
+                                local_device_signing_key: Ed25519PrivateKey,
+                                remote_identity: Mapping[str, Any],
+                                remote_device_credential: Mapping[str, Any],
+                                role: str, max_skip: int = 256):
+        if not verify_device_credential(local_device_credential, local_identity):
+            raise RatchetError("local device credential is invalid")
+        if not verify_device_credential(remote_device_credential, remote_identity):
+            raise RatchetError("remote device credential is invalid")
+        controller_public = _public_key_from_text(local_identity["controller"]["public_key"])
+        if controller_public.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw) != (
+                local_controller_key.public_key().public_bytes(
+                    serialization.Encoding.Raw, serialization.PublicFormat.Raw)):
+            raise RatchetError("local ONE ID controller key mismatch")
+        if _raw_public(local_device_signing_key.public_key()) != _b64d(
+                local_device_credential["device_signing_public_key"]):
+            raise RatchetError("local device signing key does not match its credential")
+        remote_device_key = Ed25519PublicKey.from_public_bytes(
+            _b64d(remote_device_credential["device_signing_public_key"]))
+        return cls.initialize(
+            shared_secret, session_id, local_identity["one_id"], remote_identity["one_id"],
+            role, local_device_signing_key, remote_device_key, max_skip,
+            local_device_credential["device_id"], remote_device_credential["device_id"])
 
     def _skip_until(self, until: int, remote_key: bytes):
         if until < self.nr or until - self.nr > self.max_skip:
@@ -132,7 +169,9 @@ class DoubleRatchetSession:
         header = {
             "protocol": "ocw-agent-double-ratchet", "version": 1,
             "session_id": self.session_id, "sender_one_id": self.local_one_id,
-            "recipient_one_id": self.remote_one_id, "dh": _b64e(_raw_public(self.local_dh.public_key())),
+            "recipient_one_id": self.remote_one_id,
+            "sender_device_id": self.local_device_id, "recipient_device_id": self.remote_device_id,
+            "dh": _b64e(_raw_public(self.local_dh.public_key())),
             "pn": self.pn, "n": self.ns, "nonce": _b64e(secrets.token_bytes(12)),
         }
         aad = rfc8785.dumps(header)
@@ -145,13 +184,16 @@ class DoubleRatchetSession:
 
     def decrypt(self, envelope: Mapping[str, Any]) -> bytes:
         required = {"protocol", "version", "session_id", "sender_one_id", "recipient_one_id",
+                    "sender_device_id", "recipient_device_id",
                     "dh", "pn", "n", "nonce", "ciphertext", "signature"}
         if not isinstance(envelope, Mapping) or set(envelope) != required:
             raise RatchetError("malformed ratchet envelope")
         if (envelope["protocol"] != "ocw-agent-double-ratchet" or envelope["version"] != 1
                 or envelope["session_id"] != self.session_id
                 or envelope["sender_one_id"] != self.remote_one_id
-                or envelope["recipient_one_id"] != self.local_one_id):
+                or envelope["recipient_one_id"] != self.local_one_id
+                or envelope["sender_device_id"] != self.remote_device_id
+                or envelope["recipient_device_id"] != self.local_device_id):
             raise RatchetError("ratchet envelope identity/session mismatch")
         try:
             unsigned = {k: v for k, v in envelope.items() if k != "signature"}
@@ -177,7 +219,7 @@ class DoubleRatchetSession:
                 self.nr += 1
             header = {k: envelope[k] for k in (
                 "protocol", "version", "session_id", "sender_one_id", "recipient_one_id",
-                "dh", "pn", "n", "nonce")}
+                "sender_device_id", "recipient_device_id", "dh", "pn", "n", "nonce")}
             nonce = _b64d(envelope["nonce"])
             if len(nonce) != 12:
                 raise RatchetError("invalid ratchet nonce")
@@ -198,6 +240,7 @@ class DoubleRatchetSession:
         state = {
             "session_id": self.session_id, "local_one_id": self.local_one_id,
             "remote_one_id": self.remote_one_id, "role": self.role,
+            "local_device_id": self.local_device_id, "remote_device_id": self.remote_device_id,
             "root_key": _b64e(self.root_key), "send_chain": _b64e(self.send_chain),
             "recv_chain": _b64e(self.recv_chain), "local_dh_private": _b64e(_raw_private(self.local_dh)),
             "remote_dh_public": _b64e(self.remote_dh_public) if self.remote_dh_public else None,
@@ -235,7 +278,9 @@ class DoubleRatchetSession:
                 recv_chain=_b64d(state["recv_chain"]),
                 local_dh=X25519PrivateKey.from_private_bytes(_b64d(state["local_dh_private"])),
                 remote_dh_public=_b64d(state["remote_dh_public"]) if state["remote_dh_public"] else None,
-                signing_key=signing_key, peer_signing_key=peer_signing_key, max_skip=max_skip)
+                signing_key=signing_key, peer_signing_key=peer_signing_key, max_skip=max_skip,
+                local_device_id=state.get("local_device_id"),
+                remote_device_id=state.get("remote_device_id"))
             if session.session_id != backup["session_id"]:
                 raise RatchetError("ratchet backup session mismatch")
             session.ns, session.nr, session.pn = state["ns"], state["nr"], state["pn"]
