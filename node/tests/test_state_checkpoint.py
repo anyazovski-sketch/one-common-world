@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import rfc8785
 from collections import deque
 
 import pytest
@@ -33,12 +35,27 @@ def _committed_cluster(tmp_path):
         for recipient, engine in engines.items():
             if recipient != sender:
                 queue.extend((recipient, outgoing) for outgoing in engine.receive(message))
-    return keys, members, engines, registries, nodes, document
+    return keys, members, engines, registries, nodes, document, participant
+
+
+
+def _login_proof(document, controller_private, now):
+    challenge = {
+        "domain": "OCW-ONE-ID-LOGIN-V1",
+        "one_id": document["one_id"],
+        "nonce": "checkpoint-login-nonce-" + str(now) + "-012345",
+        "issued_at": now,
+        "expires_at": now + 120,
+    }
+    signature = base64.urlsafe_b64encode(
+        controller_private.sign(b"OCW-ONE-ID-LOGIN-V1\\n" + rfc8785.dumps(challenge))
+    ).rstrip(b"=").decode("ascii")
+    return challenge, signature
 
 
 def test_quorum_checkpoint_snapshot_bootstrap_and_followup_sync(tmp_path):
     async def scenario():
-        keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+        keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
         votes = [nodes[name].create_checkpoint_vote(0) for name in ("v0", "v1", "v2")]
         certificate = nodes["v0"].assemble_checkpoint_certificate(votes)
         nodes["v0"].export_checkpoint_package(certificate)
@@ -82,7 +99,7 @@ def test_quorum_checkpoint_snapshot_bootstrap_and_followup_sync(tmp_path):
 
 
 def test_checkpoint_rejects_tampered_snapshot_and_wrong_quorum(tmp_path):
-    keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+    keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
     votes = [nodes[name].create_checkpoint_vote(0) for name in ("v0", "v1", "v2")]
     certificate = nodes["v0"].assemble_checkpoint_certificate(votes)
     package = nodes["v0"].export_checkpoint_package(certificate)
@@ -107,7 +124,7 @@ def test_checkpoint_rejects_tampered_snapshot_and_wrong_quorum(tmp_path):
 
 
 def test_checkpoint_vote_lock_prevents_signing_conflicting_root(tmp_path):
-    keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+    keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
     manager = nodes["v0"].checkpoint_manager
     vote = manager.create_vote(0)
     # A second signature request at the same epoch/height can only return the
@@ -121,7 +138,7 @@ def test_checkpoint_vote_lock_prevents_signing_conflicting_root(tmp_path):
 
 
 def test_checkpoint_vote_refuses_registry_ledger_hash_mismatch(tmp_path):
-    keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+    keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
     with registries["v0"]._connect() as db:
         db.execute("UPDATE consensus_applied SET value_hash=? WHERE epoch=? AND height=?",
                    ("0" * 64, members.epoch, 0))
@@ -135,15 +152,18 @@ def test_bft_commit_replicates_one_id_sessions_to_all_validator_nodes(tmp_path):
     import time
     from ocw_node.bft import value_digest
 
-    keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+    keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
     now = int(time.time())
     token_hash = hashlib.sha256(b"shared-session-token").hexdigest()
     command = {
         "operation": "identity.session.create",
+        challenge, controller_signature = _login_proof(document, controller_private, now)
         "command_id": "cluster-session-create-command-0001",
         "one_id": document["one_id"],
         "token_hash": token_hash,
         "controller_public_key": document["controller"]["public_key"],
+"challenge": challenge,
+"controller_signature": controller_signature,
         "issued_at": now,
         "expires_at": now + 900,
     }
@@ -169,15 +189,18 @@ def test_checkpoint_bootstrap_restores_bft_one_id_sessions(tmp_path):
     import hashlib
     import time
 
-    keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+    keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
     now = int(time.time())
     token_hash = hashlib.sha256(b"checkpointed-browser-session").hexdigest()
     command = {
         "operation": "identity.session.create",
+        challenge, controller_signature = _login_proof(document, controller_private, now)
         "command_id": "checkpoint-session-create-command-0001",
         "one_id": document["one_id"],
         "token_hash": token_hash,
         "controller_public_key": document["controller"]["public_key"],
+"challenge": challenge,
+"controller_signature": controller_signature,
         "issued_at": now,
         "expires_at": now + 900,
     }
@@ -207,15 +230,18 @@ def test_peer_sync_replays_bft_one_id_session_commands(tmp_path):
         import hashlib
         import time
 
-        keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+        keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
         now = int(time.time())
         token_hash = hashlib.sha256(b"anti-entropy-browser-session").hexdigest()
         command = {
             "operation": "identity.session.create",
+            challenge, controller_signature = _login_proof(document, controller_private, now)
             "command_id": "sync-session-create-command-000001",
             "one_id": document["one_id"],
             "token_hash": token_hash,
             "controller_public_key": document["controller"]["public_key"],
+"challenge": challenge,
+"controller_signature": controller_signature,
             "issued_at": now,
             "expires_at": now + 900,
         }
