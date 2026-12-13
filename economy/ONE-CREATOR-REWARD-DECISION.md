@@ -50,3 +50,39 @@ Until those controls exist and pass the project's conformance tests, no creator 
 ## 5. Supply and accounting
 
 The reward is a transfer of already-existing ONE from the Reward Reserve to the original creator. It is not new emission. It is subject to the project's atomic-unit accounting and supply-conservation rules.
+
+
+## Independent validator verification
+
+The verifier is implemented in `node/src/ocw_node/creator_reward_verifier.py`
+as `MainnetCreatorRewardVerifier`. It uses the local BFT certificate archive
+and the validator's `EpochTransitionStore`; it verifies the genesis command
+and Mainnet activation command against the locally pinned manifest. Historical
+certificates are checked against the validator set for their own epoch, with
+the epoch chain and old-set transition anchors verified by the store.
+
+The manifest fields are `network_id`, `genesis_hash`,
+`original_creator_one_id`, and `genesis_command_digest`. The last field is
+the SHA-256 digest of the BFT-certified genesis command, not a hash of one
+particular quorum-signature subset. All validators must pin the same manifest
+out of band.
+
+The BFT command schemas are:
+
+- `network.genesis`: network ID, genesis hash, and original creator ONE ID;
+  accepted only at height 0 of the configured genesis validator epoch.
+- `network.mainnet.activated`: the same three bindings; accepted only after
+  the genesis certificate is archived, and rejected if any activation event
+  is already archived.
+
+Both commands are archived as BFT evidence and are not applied to the ONE ID
+registry. Reward eligibility is checked independently by each validator.
+`GovernanceRewardBridge` creates the verifier automatically when constructed
+with `certificate_store`, `epoch_store`, and `trusted_genesis`; this must be
+done before Treasury journal recovery. The bridge exposes
+`prepare_creator_reward()` and `submit_creator_reward(height)`.
+
+This is implementation support, not a claim that the actual OCW Genesis or
+Mainnet activation records have been created. The manifest values and the
+actual network genesis certificate must be established consistently by the
+network's launch process before the reward can be prepared.
