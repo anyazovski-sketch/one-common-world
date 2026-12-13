@@ -165,12 +165,12 @@ class GovernanceConsensusRecovery:
                 if isinstance(bundle, Mapping):
                     self.epoch_store.record_governance_authorization(to_epoch, bundle)
                 imported += int(self.certificates.store_historical(anchor, old_set))
-                activate = getattr(node, "activate_verified_validator_epoch", None)
-                if callable(activate):
-                    activate(self.epoch_store.validator_set_for_epoch(to_epoch))
-                else:
-                    engine = self.certificates.engine
-                    if to_epoch > engine.members.epoch:
+                engine = self.certificates.engine
+                if to_epoch > engine.members.epoch:
+                    activate = getattr(node, "activate_verified_validator_epoch", None)
+                    if callable(activate):
+                        activate(self.epoch_store.validator_set_for_epoch(to_epoch))
+                    else:
                         engine.members = self.epoch_store.validator_set_for_epoch(to_epoch)
                         if hasattr(engine, "active"):
                             engine.active = False
