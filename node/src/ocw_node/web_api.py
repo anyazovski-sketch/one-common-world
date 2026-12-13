@@ -385,7 +385,7 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
             if path == "/health":
-                self._send(200, {"ok": True, "service": "ocw-readonly-web-api", "api_version": "0.2.0"})
+                self._send(200, {"ok": True, "service": "ocw-node-web-api", "api_version": "0.2.0"})
             elif path == "/v1/identity/me":
                 auth_header = self.headers.get("Authorization", "")
                 token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
