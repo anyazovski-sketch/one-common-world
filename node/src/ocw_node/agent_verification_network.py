@@ -48,6 +48,10 @@ def _json_bytes(value: Mapping[str, Any]) -> bytes:
     return rfc8785.dumps(dict(value))
 
 
+def _network_stamp(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
 class NetworkStore:
     """Durable local verifier state: challenges, attestations, credentials and revocations."""
 
@@ -367,7 +371,7 @@ class NetworkVerificationNode:
             "one_id": result["one_id"],
             "challenge_id": result["challenge_id"],
             "response_digest": result["response_digest"],
-            "verified_at": _stamp(_now()),
+            "verified_at": _network_stamp(_now()),
             "status": "verified_agent",
         }
         attestation = dict(body)
@@ -442,8 +446,8 @@ class NetworkVerificationNode:
             "verifier_set": sorted(self.trusted_verifiers),
             "quorum": self.quorum,
             "attestations": [accepted[key] for key in sorted(accepted)],
-            "issued_at": _stamp(now),
-            "expires_at": _stamp(now + timedelta(seconds=self.credential_ttl_seconds)),
+            "issued_at": _network_stamp(now),
+            "expires_at": _network_stamp(now + timedelta(seconds=self.credential_ttl_seconds)),
             "status": "verified_agent",
             "credential_revision": self.store.next_credential_revision(identity["one_id"]),
         }
@@ -661,7 +665,7 @@ def make_revocation_request(identity, controller_private_key, credential_id, rea
         "one_id": identity["one_id"],
         "credential_id": credential_id,
         "reason_code": reason_code,
-        "issued_at": _stamp(_now()),
+        "issued_at": _network_stamp(_now()),
         "nonce": _b64e(secrets.token_bytes(24)),
     }
     signature = _b64e(
