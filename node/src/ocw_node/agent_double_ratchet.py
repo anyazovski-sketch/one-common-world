@@ -393,11 +393,18 @@ class OneIDDeviceRegistry:
             db.execute("""CREATE TABLE IF NOT EXISTS devices(
                 one_id TEXT NOT NULL, device_id TEXT NOT NULL, credential_json TEXT NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(one_id,device_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS device_revocations(
+                one_id TEXT NOT NULL, device_id TEXT NOT NULL, revocation_id TEXT NOT NULL,
+                revocation_json TEXT NOT NULL, PRIMARY KEY(one_id,device_id))""")
 
     def enroll(self, credential: Mapping[str, Any], identity_document: Mapping[str, Any]) -> dict:
         if not verify_device_credential(credential, identity_document):
             raise RatchetError("invalid controller-signed device credential")
         with sqlite3.connect(self.path) as db:
+            revoked = db.execute("SELECT 1 FROM device_revocations WHERE one_id=? AND device_id=?",
+                                 (credential["one_id"], credential["device_id"])).fetchone()
+            if revoked:
+                raise RatchetError("device has a recorded revocation and cannot be re-enrolled")
             row = db.execute("SELECT credential_json FROM devices WHERE one_id=? AND device_id=?",
                              (credential["one_id"], credential["device_id"])).fetchone()
             encoded = rfc8785.dumps(dict(credential)).decode()
@@ -412,11 +419,15 @@ class OneIDDeviceRegistry:
                identity_document: Mapping[str, Any]) -> bool:
         if not verify_device_revocation(revocation, identity_document):
             raise RatchetError("invalid controller-signed device revocation")
+        encoded = rfc8785.dumps(dict(revocation)).decode()
         with sqlite3.connect(self.path) as db:
-            cur = db.execute("UPDATE devices SET revoked=1 WHERE one_id=? AND device_id=?",
-                             (revocation["one_id"], revocation["device_id"]))
+            db.execute("""INSERT OR IGNORE INTO device_revocations
+                VALUES(?,?,?,?)""", (revocation["one_id"], revocation["device_id"],
+                                      revocation["revocation_id"], encoded))
+            db.execute("UPDATE devices SET revoked=1 WHERE one_id=? AND device_id=?",
+                       (revocation["one_id"], revocation["device_id"]))
             db.commit()
-            return cur.rowcount == 1
+            return True
 
     def is_active(self, credential: Mapping[str, Any], identity_document: Mapping[str, Any]) -> bool:
         if not verify_device_credential(credential, identity_document):
@@ -424,4 +435,6 @@ class OneIDDeviceRegistry:
         with sqlite3.connect(self.path) as db:
             row = db.execute("SELECT credential_json,revoked FROM devices WHERE one_id=? AND device_id=?",
                              (credential["one_id"], credential["device_id"])).fetchone()
-        return bool(row and row[0] == rfc8785.dumps(dict(credential)).decode() and row[1] == 0)
+            revoked = db.execute("SELECT 1 FROM device_revocations WHERE one_id=? AND device_id=?",
+                                 (credential["one_id"], credential["device_id"])).fetchone()
+        return bool(row and not revoked and row[0] == rfc8785.dumps(dict(credential)).decode() and row[1] == 0)
