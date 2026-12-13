@@ -206,10 +206,16 @@ class AgentPersistentSession:
         return nodes
 
     async def export_messages(self, stream_id: str, after_sequence: int = 0,
-                              limit: int = 100, timeout: float = 10) -> list[dict[str, Any]]:
-        result = await self.request("agent.delivery.export", {
-            "one_id": self.admission.get("one_id"), "stream_id": stream_id,
-            "after_sequence": after_sequence, "limit": limit}, timeout)
+                              limit: int = 100, timeout: float = 10,
+                              identity_document: Mapping[str, Any] | None = None,
+                              device_credential: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+        payload = {"one_id": self.admission.get("one_id"), "stream_id": stream_id,
+                   "after_sequence": after_sequence, "limit": limit}
+        if identity_document is not None:
+            payload["identity_document"] = dict(identity_document)
+        if device_credential is not None:
+            payload["device_credential"] = dict(device_credential)
+        result = await self.request("agent.delivery.export", payload, timeout)
         messages = result.get("messages")
         if not isinstance(messages, list):
             raise AgentHandshakeError("message export response is malformed")
