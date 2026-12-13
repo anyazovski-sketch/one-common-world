@@ -209,3 +209,36 @@ def test_consensus_prevote_validation_rejects_transition_without_registered_iden
     registry = SQLiteRegistry(tmp_path / "empty-pre-vote.sqlite")
     with pytest.raises(DistributedOneIDError, match="not registered"):
         registry.validate_consensus_command(1, 0, command, value_digest(command))
+
+
+def test_guardian_decision_survives_restart_and_exact_replay(tmp_path):
+    doc, _, guardians = make_identity()
+    replacement, _ = generate_keypair()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    request = make_request(doc, replacement, now)
+    db_path = tmp_path / "guardian-durable.sqlite"
+    first = GuardianNode("g0", guardians["g0"], db_path)
+    approval = first.approve(doc, request, now=now)
+    first._decision_db_connection.close()
+    restarted = GuardianNode("g0", guardians["g0"], db_path)
+    assert restarted.approve(doc, request, now=now) == approval
+
+
+def test_guardian_rejects_conflicting_request_id_after_restart(tmp_path):
+    doc, _, guardians = make_identity()
+    first_key, _ = generate_keypair()
+    second_key, _ = generate_keypair()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    first_request = make_request(doc, first_key, now)
+    db_path = tmp_path / "guardian-conflict.sqlite"
+    guardian = GuardianNode("g0", guardians["g0"], db_path)
+    guardian.approve(doc, first_request, now=now)
+    guardian._decision_db_connection.close()
+    second_request = make_request(doc, second_key, now)
+    second_request["request_id"] = first_request["request_id"]
+    second_request = sign_recovery_request(
+        {k: v for k, v in second_request.items() if k != "requester_signature"}, second_key
+    )
+    restarted = GuardianNode("g0", guardians["g0"], db_path)
+    with pytest.raises(DistributedOneIDError, match="conflicting request"):
+        restarted.approve(doc, second_request, now=now)
