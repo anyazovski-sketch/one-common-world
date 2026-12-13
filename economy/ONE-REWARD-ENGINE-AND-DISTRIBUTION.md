@@ -44,7 +44,13 @@ The adopted rule identifies the original author and permits co-authors only when
 
 Therefore, the reference implementation rejects an initiative claim when the submission-time proof reports registered co-authors, using `INITIATIVE_COAUTHOR_ALLOCATION_POLICY_REQUIRED`. It does not silently pay the full amount to the original author or invent equal/proportional shares. Once the network adopts a deterministic split rule, a versioned implementation and migration can enable those claims.
 
-## 5. Trust boundaries and production requirements
+## 5. Separate creator reward (not implemented)
+
+The project has adopted a separate creator reward of **1,000,000 ONE**, payable exclusively to the original creator of ONE COMMON WORLD. The beneficiary must be bound to the original creator's ONE ID by an auditable genesis decision record. This reward is not shared with later developers or a development team.
+
+The trigger, eligibility evidence, payment timing, and genesis reserve funding record have not yet been adopted. Accordingly, this reward is deliberately excluded from `ONERewardEngine`, has no claim type or automatic trigger, and MUST NOT be paid until a separate versioned decision approves all outstanding conditions. It must be funded only from existing, explicitly allocated Reward Reserve funds; it MUST NOT cause new ONE emission or debit the ONE Treasury.
+
+## 6. Trust boundaries and production requirements
 
 The Python module `node/src/ocw_node/reward_engine.py` provides:
 
