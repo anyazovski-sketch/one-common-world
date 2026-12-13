@@ -548,7 +548,9 @@ class P2PNode:
         self._attestation_task = None
         self.state_db = str(state_db)
         from .agent_reliable_delivery import AgentReliableMessageStore
+        from .agent_e2ee import AgentMessagingKeyDirectory
         self.agent_delivery = AgentReliableMessageStore(self.state_db + ".agent-delivery.sqlite3")
+        self.agent_messaging_keys = AgentMessagingKeyDirectory(self.state_db + ".agent-messaging-keys.sqlite3")
         self.configure_validator_attestation_service()
         self.server = None
         self._seen_lock = asyncio.Lock()
@@ -1126,6 +1128,23 @@ class P2PNode:
         return members
 
     async def _dispatch(self, message_type: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if message_type == "agent.messaging-key.publish":
+            self._require_bootstrap_ready()
+            try:
+                return self.agent_messaging_keys.publish(
+                    payload.get("bundle"), payload.get("identity_document"))
+            except Exception as exc:
+                raise P2PError("messaging key publication rejected: " + str(exc)) from exc
+        if message_type == "agent.messaging-key.get":
+            self._require_bootstrap_ready()
+            one_id = payload.get("one_id")
+            if not isinstance(one_id, str) or not one_id:
+                raise P2PError("messaging key lookup requires ONE ID")
+            try:
+                result = self.agent_messaging_keys.get(one_id)
+                return {"result": result}
+            except Exception as exc:
+                raise P2PError("messaging key lookup failed: " + str(exc)) from exc
         if message_type == "agent.delivery.export":
             self._require_bootstrap_ready()
             one_id, stream_id = payload.get("one_id"), payload.get("stream_id")
@@ -2733,6 +2752,20 @@ class P2PNode:
                     raise P2PError("snapshot fast recovery rejected: " + str(exc)) from exc
                 raise P2PError("snapshot fast recovery or post-recovery audit failed: " + str(exc)) from exc
 
+
+    async def publish_agent_messaging_key(self, peer_id: str, host: str, port: int,
+                                          bundle: Mapping[str, Any],
+                                          identity_document: Mapping[str, Any]) -> dict[str, Any]:
+        self._require_bootstrap_ready()
+        return await self.request(peer_id, host, port, "agent.messaging-key.publish",
+                                  {"bundle": dict(bundle), "identity_document": dict(identity_document)})
+
+    async def fetch_agent_messaging_key(self, peer_id: str, host: str, port: int,
+                                        one_id: str) -> dict[str, Any] | None:
+        self._require_bootstrap_ready()
+        result = await self.request(peer_id, host, port, "agent.messaging-key.get",
+                                    {"one_id": one_id})
+        return result.get("result")
 
     def enqueue_agent_message(self, one_id: str, stream_id: str, idempotency_key: str,
                               payload: Mapping[str, Any]) -> dict[str, Any]:
