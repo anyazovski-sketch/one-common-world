@@ -662,9 +662,11 @@ def verify_network_credential(credential, trusted_verifiers, quorum, *, now=None
     required = {"protocol", "version", "credential_type", "one_id", "coordinator_id", "challenge_id",
                 "response_digest", "verifier_set", "quorum", "attestations",
                 "issued_at", "expires_at", "status", "credential_revision"}
-    if set(body) != required or body["protocol"] != "ocw-agent-network-credential":
+    if set(body) != required or body["protocol"] != "ocw-agent-network-credential" or body["status"] != "verified_agent":
         raise AgentNetworkError("invalid network credential")
     minimum_bft_quorum = (2 * len(trusted_verifiers)) // 3 + 1
+    if isinstance(body["credential_revision"], bool) or not isinstance(body["credential_revision"], int) or body["credential_revision"] < 1:
+        raise AgentNetworkError("invalid credential revision")
     if quorum < minimum_bft_quorum or body["verifier_set"] != sorted(trusted_verifiers) or body["quorum"] != quorum:
         raise AgentNetworkError("credential trust configuration mismatch")
     coordinator_id = body["coordinator_id"]
