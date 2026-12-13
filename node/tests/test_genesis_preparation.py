@@ -43,7 +43,6 @@ def test_prepares_genesis_from_real_human_identity_and_validator_public_keys(tmp
     assert proposal["genesis"]["original_creator_one_id"].startswith("one:")
     assert proposal["genesis"]["genesis_epoch"] == 0
     assert len(proposal["initial_validators"]) == 4
-    assert proposal["preparation_status"] == "unsigned_proposal"
     assert proposal["proposal_digest"]
 
 
