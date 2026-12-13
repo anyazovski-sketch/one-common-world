@@ -1,13 +1,13 @@
 # ONE Creator Reward Decision
 
 **Decision status:** Adopted project policy  
-**Reward:** 1,000,000 ONE (100,000,000 atomic units)  
+**Reward:** 100,000,000,000 ONE (10,000,000,000,000 atomic units)  
 **Beneficiary:** The original creator of ONE COMMON WORLD only  
 **Trigger:** Successful launch of the ONE COMMON WORLD Mainnet
 
 ## 1. Adopted rule
 
-The original creator of ONE COMMON WORLD is entitled to a one-time reward of **1,000,000 ONE**.
+The original creator of ONE COMMON WORLD is entitled to a one-time reward of **100,000,000,000 ONE**.
 
 No later developer, contributor, employee, contractor, or development team member becomes a beneficiary of this creator reward by virtue of contributing to the project. The reward is not divided among developers.
 
@@ -39,7 +39,7 @@ A testnet, local development cluster, staging deployment, or unfinalized activat
 This document records the adopted reward policy and trigger. The reference code now includes the `ORIGINAL_CREATOR_MAINNET` claim path, a network-global deterministic claim scope, and an independent BFT proof verifier. It does not claim that Mainnet has launched, that the reserve has been funded, or that production launch configuration is complete.
 
 Implemented controls:
-- the creator claim is submitted as `economy.reward.claimed.v1` through the BFT Treasury path for 100,000,000 atomic units;
+- the creator claim is submitted as `economy.reward.claimed.v1` through the BFT Treasury path for 10,000,000,000,000 atomic units;
 - the deterministic claim scope is global to the creator entitlement, not beneficiary-specific;
 - `MainnetCreatorRewardVerifier` checks the pinned Genesis command and the Mainnet activation certificate against the local, anchored historical validator-set chain;
 - P2P validators check the Genesis and activation command schemas before voting;
