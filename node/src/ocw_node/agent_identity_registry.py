@@ -89,6 +89,11 @@ class AgentIdentityAdmissionRegistry:
                     command_json BLOB NOT NULL,
                     PRIMARY KEY(bft_epoch,bft_height)
                 );
+                CREATE TABLE IF NOT EXISTS agent_admission_revocation_nonces (
+                    nonce TEXT PRIMARY KEY,
+                    one_id TEXT NOT NULL,
+                    credential_id TEXT NOT NULL
+                );
             """)
 
     def _connect(self):
@@ -134,8 +139,8 @@ class AgentIdentityAdmissionRegistry:
             with closing(self._connect()) as db:
                 row = db.execute("SELECT credential_revision,status FROM agent_admission WHERE one_id=?",
                                  (identity["one_id"],)).fetchone()
-            if row and credential["credential_revision"] <= row[0]:
-                raise AgentAdmissionError("credential revision must increase monotonically")
+            if row and credential["credential_revision"] != row[0] + 1:
+                raise AgentAdmissionError("credential revision must advance exactly once")
         else:
             if set(command) != {"operation", "identity_document", "statement", "signature"}:
                 raise AgentAdmissionError("revocation command has unexpected fields")
@@ -154,6 +159,13 @@ class AgentIdentityAdmissionRegistry:
                 raise AgentAdmissionError("revocation statement targets another identity or credential")
             if not isinstance(statement["nonce"], str) or len(statement["nonce"]) < 16:
                 raise AgentAdmissionError("revocation nonce is invalid")
+            if (not isinstance(statement["reason_code"], str)
+                    or not 1 <= len(statement["reason_code"]) <= 64):
+                raise AgentAdmissionError("revocation reason code is invalid")
+            with closing(self._connect()) as db:
+                if db.execute("SELECT 1 FROM agent_admission_revocation_nonces WHERE nonce=?",
+                              (statement["nonce"],)).fetchone():
+                    raise AgentAdmissionError("revocation nonce has already been consumed")
             issued = _parse_time(statement["issued_at"])
             if abs((_utc_now() - issued).total_seconds()) > 300:
                 raise AgentAdmissionError("revocation statement is outside its five-minute window")
@@ -214,6 +226,9 @@ class AgentIdentityAdmissionRegistry:
                       command["identity_document"]["revision"], credential["credential_revision"],
                       epoch, height, value_hash, now))
             else:
+                statement = command["statement"]
+                db.execute("INSERT INTO agent_admission_revocation_nonces VALUES(?,?,?)",
+                           (statement["nonce"], one_id, statement["credential_id"]))
                 db.execute("UPDATE agent_admission SET status='revoked',bft_epoch=?,bft_height=?,value_hash=?,updated_at=? WHERE one_id=?",
                            (epoch, height, value_hash, now, one_id))
             db.execute("INSERT INTO agent_admission_history VALUES(?,?,?,?,?)",
