@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import time
+
+import rfc8785
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -11,6 +14,7 @@ from ocw_node.identity_session_registry import (
     BFTIdentitySessionRegistry, IdentitySessionRegistryError,
 )
 from ocw_node.one_id import create_one_id
+from ocw_node.web_api import IdentityLoginService
 
 
 class Registry:
@@ -119,3 +123,77 @@ def test_session_store_fails_closed_without_bft_submitter(tmp_path):
     token_hash = hashlib.sha256(b"opaque-token").hexdigest()
     with pytest.raises(IdentitySessionRegistryError, match="submitter is not configured"):
         replica.create_session(token_hash, document["one_id"], int(time.time()) + 900)
+
+
+
+def test_browser_login_logout_and_signed_nonce_use_replicated_bft_store(tmp_path):
+    document = make_document()
+    identity_registry = Registry(document)
+    replicas = [
+        BFTIdentitySessionRegistry(tmp_path / f"auth-node-{i}.sqlite3", identity_registry)
+        for i in range(4)
+    ]
+    next_height = 1
+
+    def commit(command):
+        nonlocal next_height
+        digest = value_digest(command)
+        results = [
+            replica.apply_consensus_command(1, next_height, command, digest)
+            for replica in replicas
+        ]
+        next_height += 1
+        return {"status": "finalized", "epoch": 1, "height": next_height - 1,
+                "applied": results}
+
+    for replica in replicas:
+        replica.submitter = commit
+
+    service_a = IdentityLoginService(identity_registry, session_store=replicas[0])
+    issued = service_a.create_challenge(document["one_id"])
+    controller = None
+    # The test identity's controller key is generated in make_document; make a
+    # second identity below so the signing key remains available to this test.
+    participant = Ed25519PrivateKey.generate()
+    guardians = [Ed25519PrivateKey.generate() for _ in range(3)]
+    document = create_one_id(
+        "human", participant,
+        [(f"guardian-{i+1}", key.public_key()) for i, key in enumerate(guardians)],
+        recovery_threshold=2,
+    )
+    identity_registry.document = document
+    service_a = IdentityLoginService(identity_registry, session_store=replicas[0])
+    issued = service_a.create_challenge(document["one_id"])
+    signature = base64.urlsafe_b64encode(
+        participant.sign(IdentityLoginService.DOMAIN + rfc8785.dumps(issued["challenge"]))
+    ).rstrip(b"=").decode("ascii")
+    session = service_a.verify_challenge(issued["challenge_id"], signature)
+
+    service_b = IdentityLoginService(identity_registry, session_store=replicas[1])
+    assert service_b.authenticate(session["access_token"]) == document["one_id"]
+    body = {"operation": "profile.read"}
+    timestamp = int(time.time())
+    nonce = "shared-bft-nonce-0123456789"
+    body_hash = base64.urlsafe_b64encode(
+        hashlib.sha256(rfc8785.dumps(body)).digest()
+    ).rstrip(b"=").decode("ascii")
+    signed = {
+        "one_id": document["one_id"], "method": "POST",
+        "path": "/v1/identity/request/verify", "body_sha256": body_hash,
+        "timestamp": timestamp, "nonce": nonce,
+    }
+    request_signature = base64.urlsafe_b64encode(
+        participant.sign(IdentityLoginService.REQUEST_DOMAIN + rfc8785.dumps(signed))
+    ).rstrip(b"=").decode("ascii")
+    service_b.verify_signed_request(
+        document["one_id"], "POST", "/v1/identity/request/verify",
+        body, timestamp, nonce, request_signature)
+    with pytest.raises(PermissionError, match="replay"):
+        service_b.verify_signed_request(
+            document["one_id"], "POST", "/v1/identity/request/verify",
+            body, timestamp, nonce, request_signature)
+
+    assert service_b.revoke(session["access_token"]) is True
+    assert all(replica.get_session(
+        hashlib.sha256(session["access_token"].encode()).hexdigest(), int(time.time())
+    ) is None for replica in replicas)
