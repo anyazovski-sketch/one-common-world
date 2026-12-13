@@ -113,6 +113,38 @@ class MainnetCreatorRewardVerifier:
             raise CreatorRewardVerificationError("network genesis does not match the locally pinned manifest")
         return certificate
 
+    def validate_genesis_command(self, command: Mapping[str, Any], epoch: int, height: int) -> bool:
+        expected = {
+            "operation": "network.genesis",
+            "network_id": self.trusted_genesis["network_id"],
+            "genesis_hash": self.trusted_genesis["genesis_hash"],
+            "original_creator_one_id": self.trusted_genesis["original_creator_one_id"],
+        }
+        return (epoch == self.epoch_store.genesis_set.epoch and height == 0
+                and isinstance(command, Mapping) and dict(command) == expected)
+
+    def validate_activation_command(self, command: Mapping[str, Any]) -> bool:
+        """Validate activation against pinned genesis and reject a second activation."""
+        try:
+            self._verify_genesis()
+            expected = {
+                "operation": "network.mainnet.activated",
+                "network_id": self.trusted_genesis["network_id"],
+                "genesis_hash": self.trusted_genesis["genesis_hash"],
+                "original_creator_one_id": self.trusted_genesis["original_creator_one_id"],
+            }
+            if not isinstance(command, Mapping) or dict(command) != expected:
+                return False
+            database = getattr(self.certificate_store, "database", None)
+            with sqlite3.connect(str(database)) as db:
+                rows = db.execute("SELECT certificate_json FROM commit_certificates").fetchall()
+            for (encoded,) in rows:
+                existing = json.loads(encoded).get("value")
+                if isinstance(existing, Mapping) and existing.get("operation") == "network.mainnet.activated":
+                    return False
+            return True
+        except Exception:
+            return False
     def verify_payload(self, payload: Mapping[str, Any]) -> bool:
         try:
             if not isinstance(payload, Mapping):
