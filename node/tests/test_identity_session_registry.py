@@ -149,11 +149,7 @@ def test_browser_login_logout_and_signed_nonce_use_replicated_bft_store(tmp_path
     for replica in replicas:
         replica.submitter = commit
 
-    service_a = IdentityLoginService(identity_registry, session_store=replicas[0])
-    issued = service_a.create_challenge(document["one_id"])
-    controller = None
-    # The test identity's controller key is generated in make_document; make a
-    # second identity below so the signing key remains available to this test.
+    # Keep the controller key available to sign the challenge and request.
     participant = Ed25519PrivateKey.generate()
     guardians = [Ed25519PrivateKey.generate() for _ in range(3)]
     document = create_one_id(
