@@ -324,7 +324,7 @@ class CommitCertificateStore:
             if operation in {
                 "governance.proposal.submit", "governance.ballot.submit",
                 "governance.lifecycle.transition", "governance.decision",
-                "governance.ruleset.activate", "treasury.ledger_event",
+                "governance.ruleset.activate", "treasury.ledger_event", "network.genesis",
             }:
                 if self.command_handler is None:
                     raise CommitCertificateError("governance application recovery has no application handler")
