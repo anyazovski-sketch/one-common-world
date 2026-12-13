@@ -211,7 +211,11 @@ class AgentReliableMessageStore:
         with self._connect() as db:
             rows = db.execute("""SELECT sequence,idempotency_key,payload_json,payload_hash
                 FROM agent_delivery_outbox WHERE one_id=? AND stream_id=? AND sequence>?
-                ORDER BY sequence LIMIT ?""", (one_id, stream_id, after_sequence, limit)).fetchall()
+                UNION
+                SELECT sequence,idempotency_key,payload_json,payload_hash
+                FROM agent_delivery_inbox WHERE one_id=? AND stream_id=? AND sequence>?
+                ORDER BY sequence LIMIT ?""",
+                (one_id, stream_id, after_sequence, one_id, stream_id, after_sequence, limit)).fetchall()
         return [{"one_id": one_id, "stream_id": stream_id, "sequence": row["sequence"],
                  "idempotency_key": row["idempotency_key"], "payload": json.loads(row["payload_json"]),
                  "payload_hash": row["payload_hash"]} for row in rows]
