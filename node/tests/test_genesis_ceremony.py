@@ -8,7 +8,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ocw_node.genesis_ceremony import (
     GenesisCeremonyError, build_genesis_proposal, finalize_genesis_ceremony,
-    sign_genesis_proposal, verify_genesis_ceremony_certificate,\n    build_network_genesis_command, network_genesis_command_digest,
+    sign_genesis_proposal, verify_genesis_ceremony_certificate,
+    build_network_genesis_command, network_genesis_command_digest,
 )
 
 
