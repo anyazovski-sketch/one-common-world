@@ -64,6 +64,42 @@
   document.getElementById("proposal-button").addEventListener("click", () => notify("Подача предложений будет подключена к реестру Конституции на следующем этапе."));
   document.querySelectorAll(".reaction-button,.comment-button,.share-button").forEach(button => button.addEventListener("click", () => notify("Действие доступно после подключения пользовательских данных к сети.")));
 
+
+  async function checkNetworkApi() {
+    const config = window.OCW_CONFIG || {};
+    const base = typeof config.apiBaseUrl === "string" ? config.apiBaseUrl.trim().replace(/\\/$/, "") : "";
+    const title = document.getElementById("live-network-title");
+    const description = document.getElementById("live-network-description");
+    const banner = document.getElementById("live-network-status");
+    if (!base) return;
+    title.textContent = "Проверяем подключение к API узла…";
+    description.textContent = "Запрашиваем только публичные данные о состоянии сервиса и сети.";
+    try {
+      const response = await fetch(base + "/v1/network/status", {
+        method: "GET",
+        headers: { "Accept": "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000)
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+      if (data.network_connected === true && data.state === "healthy") {
+        banner.dataset.state = "connected";
+        title.textContent = "API подключён · сеть сообщает о готовности";
+        description.textContent = "Данные получены от API узла. BFT-показатели будут показаны только после проверки сертификата состояния.";
+      } else {
+        banner.dataset.state = "disconnected";
+        title.textContent = "API доступен, но живое состояние сети не подтверждено";
+        description.textContent = data.reason || "Узел пока не предоставил подтверждённое состояние BFT.";
+      }
+    } catch (error) {
+      banner.dataset.state = "disconnected";
+      title.textContent = "Не удалось подключиться к API узла";
+      description.textContent = "Проверьте адрес API, HTTPS и разрешённый CORS origin. Сайт продолжает работать в режиме чтения без сетевых данных.";
+    }
+  }
+  checkNetworkApi();
+
   const search = document.getElementById("search-input");
   search.addEventListener("input", () => {
     const query = search.value.trim().toLocaleLowerCase("ru");
