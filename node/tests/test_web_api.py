@@ -337,3 +337,28 @@ def test_one_id_signed_request_is_verified_and_replay_is_rejected():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+
+def test_cors_preflight_allows_one_id_signature_headers():
+    server = create_server(port=0, allowed_origins={"https://example.test"})
+    thread = serve(server)
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/identity/request/verify",
+            headers={
+                "Origin": "https://example.test",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,x-ocw-request-signature",
+            },
+            method="OPTIONS",
+        )
+        with urllib.request.urlopen(req, timeout=2) as response:
+            allowed = response.headers.get("Access-Control-Allow-Headers", "")
+            assert response.status == 204
+            assert "X-OCW-Request-Signature" in allowed
+            assert "Authorization" in allowed
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
