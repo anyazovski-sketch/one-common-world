@@ -37,7 +37,10 @@ resource "google_compute_router_nat" "regional" {
   region = each.key
   nat_ip_allocate_option = "AUTO_ONLY"
   source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
-  log_config { enable = true, filter = "ERRORS_ONLY" }
+  log_config {
+    enable = true
+    filter = "ERRORS_ONLY"
+  }
 }
 resource "google_compute_firewall" "iap_ssh" {
   name = "${var.name_prefix}-iap-ssh"
@@ -45,7 +48,10 @@ resource "google_compute_firewall" "iap_ssh" {
   direction = "INGRESS"
   source_ranges = ["35.235.240.0/20"]
   target_tags = ["ocw-validator"]
-  allow { protocol = "tcp", ports = ["22"] }
+  allow {
+    protocol = "tcp"
+    ports = ["22"]
+  }
 }
 resource "google_compute_firewall" "validator_p2p" {
   name = "${var.name_prefix}-private-p2p"
@@ -53,7 +59,10 @@ resource "google_compute_firewall" "validator_p2p" {
   direction = "INGRESS"
   source_ranges = local.all_subnet_cidrs
   target_tags = ["ocw-validator"]
-  allow { protocol = "tcp", ports = [tostring(var.p2p_port)] }
+  allow {
+    protocol = "tcp"
+    ports = [tostring(var.p2p_port)]
+  }
 }
 resource "google_kms_key_ring" "regional" {
   for_each = local.regions
@@ -76,7 +85,9 @@ resource "google_kms_crypto_key" "validator_signing" {
     algorithm = "EC_SIGN_ED25519"
     protection_level = "SOFTWARE"
   }
-  lifecycle { prevent_destroy = true }
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 resource "google_kms_crypto_key_iam_member" "validator_signer" {
   for_each = toset(var.validator_zones)
@@ -147,7 +158,11 @@ resource "google_compute_instance" "validator" {
     enable_vtpm = true
     enable_integrity_monitoring = true
   }
-  labels = { application = "one-common-world", environment = "staging", role = "validator" }
+  labels = {
+    application = "one-common-world"
+    environment = "staging"
+    role = "validator"
+  }
   depends_on = [
     google_project_service.required,
     google_compute_router_nat.regional,
