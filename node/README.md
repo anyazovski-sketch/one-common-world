@@ -1419,3 +1419,15 @@ validator tips reach the active quorum. Loss of quorum or any verification
 error fails closed to `unavailable`. This is a verified freshness view of
 the configured validator set, not proof that the project has a deployed
 public production network or a complete network-wide consensus state machine.
+
+
+### ONE ID browser login API
+
+When the browser API is started as part of a P2PNode, it also exposes challenge-response authentication against that node's current ONE ID registry:
+
+- POST /v1/identity/login/challenge with {"one_id":"one:..."} returns a one-time, 120-second challenge only for a valid identity currently present in the local registry.
+- The controller key must sign OCW-ONE-ID-LOGIN-V1 followed by the RFC 8785 canonical JSON bytes of the returned challenge object.
+- POST /v1/identity/login/verify with the challenge_id and base64url signature verifies controller-key possession and returns a 15-minute Bearer token.
+- GET /v1/identity/me validates that token and returns the authenticated ONE ID.
+
+Challenge identifiers are one-use; malformed proofs are rejected. Tokens are held only in process memory and are invalidated on node restart. This is an authentication primitive, not yet a durable cross-node session, and no registration/write endpoint is exposed by this API. Identity creation still requires a locally generated encrypted key vault and a BFT-finalized identity.genesis command; the browser must not upload private keys or treat a locally generated document as registered. A production login rollout also needs durable distributed session/revocation semantics, abuse controls at the TLS edge, and browser-side secure key custody before enabling sign-in controls.
