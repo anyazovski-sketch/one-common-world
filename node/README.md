@@ -1393,3 +1393,10 @@ To revoke only the current credential, the agent signs a request with its own co
 ### Current security boundary
 
 This is a deployable reference implementation, not a claim that a production network is already running. No verifier hosts, DNS names, TLS certificates, independent operator keys, public endpoints or production trust inventory have been provisioned by this repository change. The peer quorum is cryptographic multi-verifier attestation, not yet a BFT-finalized registry event; network-wide status can be temporarily inconsistent while a peer is offline, and the revocation response reports peers still pending propagation. A production rollout still requires independent host qualification, audited key custody, firewall/rate-limit/monitoring policy, certificate rotation, durable revocation anti-entropy and integration of credential admission into the P2P node. Offline signature verification proves a credential was issued by a quorum; consumers should also query a trusted verifier's status endpoint to detect later revocation.
+
+
+## Independent operator deployment and monitoring
+
+`src/ocw_node/operator_control.py` provides `ocw-operator-check` for per-host configuration validation, owner-only private-key permission checks, Genesis-pinned peer roster validation, and bounded TCP reachability monitoring. Four-validator profiles require three distinct peer pins. `--watch` emits JSON reports suitable for journald. TCP reachability is explicitly not cryptographic peer authentication or BFT health.
+
+The Public Join Gateway exposes `GET /healthz` for a minimal TLS-protected listener and SQLite availability check. See `../protocol/OCW-0.1-PUBLIC-NETWORK-DEPLOYMENT-OPERATOR-CONTROL.md` and `../ops/systemd/ocw-operator-monitor.service` for the operator runbook and hardened monitor unit. The current local multi-process runtime remains loopback-only qualification tooling; these artifacts do not turn it into a public validator launcher.
