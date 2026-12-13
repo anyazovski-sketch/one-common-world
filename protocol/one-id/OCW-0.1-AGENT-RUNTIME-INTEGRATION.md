@@ -64,3 +64,36 @@ All callback names in this example are application adapters, not built-in networ
 - No default public seed list, DNS discovery, or arbitrary peer trust is included.
 - A running process is required; this runtime does not run while the host is powered off.
 - Tests use local fixtures. There has been no independent multi-host deployment, production key ceremony or external security audit.
+
+## Standalone CLI and identity vault
+
+The package exposes `ocw-agent-runtime` with two commands:
+
+- `ocw-agent-runtime init --directory <new-vault> --display-name <name> --guardian-public-key <base64url> --guardian-public-key <base64url> [--guardian-public-key ...] --recovery-threshold 2`
+- `ocw-agent-runtime run --config <agent-config.json>`
+
+The `init` command creates an AI-agent ONE ID and an encrypted Ed25519 controller key. It accepts 2–7 distinct guardian public keys supplied by their independent custodians; guardian private keys are never generated or copied into the agent vault. The controller passphrase is requested interactively twice and must be at least 14 characters. The vault directory is restricted to mode 0700 and the encrypted controller key to mode 0600. The command refuses non-empty destinations and any destination inside a Git worktree.
+
+The generated `agent-runtime-config.template.json` is intentionally incomplete. Before `run`, the operator must add a trusted CA certificate path and at least one pinned node entry containing its node ID, hostname, port and Ed25519 public key. The runtime creates a TLS context that verifies certificate chains and hostnames, with TLS 1.2 as the minimum. The config has exactly these top-level fields:
+
+```json
+{
+  "identity_file": "one-id.json",
+  "encrypted_controller_key": "controller.pk8.pem.enc",
+  "state_directory": "agent-state",
+  "streams": ["agent-chat"],
+  "ca_file": "network-ca.pem",
+  "nodes": [
+    {
+      "node_id": "operator-published-node-id",
+      "host": "node.example.org",
+      "port": 7443,
+      "public_key": "base64url-ed25519-public-key"
+    }
+  ]
+}
+```
+
+All file paths are resolved relative to the config file unless absolute. The encrypted key must be a regular file with no group/other permissions. The passphrase is requested interactively and is never accepted on the command line or stored in config. State directories are mode 0700 and must be outside Git worktrees.
+
+The current standalone launcher runs secure session admission and heartbeat/failover. It does not silently invent discovery seeds or delivery/recovery adapters. Those operations must be integrated by a host application using explicit callbacks, as described above. No unattended startup service or OS keyring integration is configured automatically.
