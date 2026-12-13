@@ -223,11 +223,15 @@ class AgentIdentityAdmissionRegistry:
         status, credential_raw, identity_revision, credential_revision, epoch, height, value_hash, updated_at = row
         credential = json.loads(credential_raw)
         if status == "active":
-            try:
-                verify_network_credential(credential, self.trusted_verifiers, self.verifier_quorum,
-                                          expected_coordinator_id=self.coordinator_id)
-            except AgentNetworkError:
-                status = "expired_or_invalid"
+            current_identity = self.one_id_registry.get_current(one_id)
+            if (current_identity is None or current_identity.get("revision") != identity_revision):
+                status = "identity_revision_stale"
+            else:
+                try:
+                    verify_network_credential(credential, self.trusted_verifiers, self.verifier_quorum,
+                                              expected_coordinator_id=self.coordinator_id)
+                except AgentNetworkError:
+                    status = "expired_or_invalid"
         return {"one_id": one_id, "status": status, "identity_revision": identity_revision,
                 "credential_revision": credential_revision, "bft_epoch": epoch,
                 "bft_height": height, "bft_value_hash": value_hash, "updated_at": updated_at}
