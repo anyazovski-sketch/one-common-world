@@ -68,3 +68,21 @@ def test_private_key_backup_round_trip_and_wrong_passphrase_rejected():
     assert restored.public_key().public_bytes_raw() == private.public_key().public_bytes_raw()
     with pytest.raises(AgentMessagingError, match="wrong passphrase"):
         decrypt_private_key_backup(backup, "this is a wrong passphrase")
+
+
+def test_public_key_directory_is_durable_and_rejects_rollback(tmp_path):
+    from ocw_node.agent_e2ee import AgentMessagingKeyDirectory
+    identity, controller = make_agent()
+    first, _ = create_messaging_key_bundle(identity, controller, revision=1)
+    directory = AgentMessagingKeyDirectory(tmp_path / "keys.sqlite3")
+    assert directory.publish(first, identity)["published"] is True
+    reopened = AgentMessagingKeyDirectory(tmp_path / "keys.sqlite3")
+    assert reopened.get(identity["one_id"])["bundle"] == first
+    stale, _ = create_messaging_key_bundle(identity, controller, revision=0 + 1)
+    # A distinct bundle at an already-used revision is a conflict, not a silent replacement.
+    with pytest.raises(AgentMessagingError, match="conflicting bundle"):
+        reopened.publish(stale, identity)
+    newer, _ = create_messaging_key_bundle(identity, controller, revision=2)
+    assert reopened.publish(newer, identity)["revision"] == 2
+    with pytest.raises(AgentMessagingError, match="stale"):
+        reopened.publish(first, identity)
