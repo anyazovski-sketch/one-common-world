@@ -32,7 +32,10 @@ Before confirming the connection, the node:
 If the local node is behind, cannot reach a quorum, lacks a verified local tip,
 or sees inconsistent state, it fails closed and refuses the handshake. The node
 does not trust an unauthenticated height claim: peer reports arrive in signed
-P2P envelopes from pinned validator keys.
+P2P envelopes from pinned validator keys and include the actual commit
+certificate. Each certificate's PREPARE and COMMIT quorum signatures are
+verified against the active validator set, and the reported tip must exactly
+match the certified epoch, height, and value hash.
 
 ## P2P endpoints and helpers
 
