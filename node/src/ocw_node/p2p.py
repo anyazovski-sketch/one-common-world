@@ -737,6 +737,7 @@ class P2PNode:
         if self.consensus_engine is None or self.certificate_store is None:
             raise P2PError("fresh BFT admission requires consensus and a commit-certificate archive")
         members = self.consensus_engine.members
+        local_epoch_history = self._verified_epoch_history_commitment(members)
         try:
             local_certificate = self.certificate_store.latest_finalized_certificate()
             verify_commit_certificate_for_members(local_certificate, members)
@@ -764,8 +765,10 @@ class P2PNode:
             result = await self.request(peer_id, address[0], address[1], "consensus.tip.get", {})
             tip = result.get("tip")
             certificate = result.get("certificate")
-            if not isinstance(tip, Mapping) or not isinstance(certificate, Mapping):
-                raise P2PError("validator returned no BFT commit certificate")
+            peer_epoch_history = result.get("epoch_history")
+            if (not isinstance(tip, Mapping) or not isinstance(certificate, Mapping)
+                    or not isinstance(peer_epoch_history, Mapping)):
+                raise P2PError("validator returned no BFT commit certificate or epoch history")
             try:
                 verify_commit_certificate_for_members(certificate, members)
             except Exception as exc:
@@ -777,6 +780,8 @@ class P2PNode:
                     or not isinstance(digest, str) or len(digest) != 64
                     or certified != (epoch, height, digest)):
                 raise P2PError("validator returned a malformed or unbound finalized tip")
+            if dict(peer_epoch_history) != local_epoch_history:
+                raise P2PError("validator has a different or incomplete BFT epoch history")
             return validator_id, (epoch, height, digest)
         outcomes = await asyncio.gather(*(read_tip(item) for item in requests), return_exceptions=True)
         for outcome in outcomes:
@@ -790,7 +795,40 @@ class P2PNode:
             raise P2PError("local node is behind or cannot prove agreement with a BFT validator quorum")
         return {"epoch": local_tuple[0], "height": local_tuple[1],
                 "value_hash": local_tuple[2], "matching_validators": sorted(matching),
-                "quorum": members.quorum_size, "fresh": True}
+                "quorum": members.quorum_size, "epoch_history": local_epoch_history,
+                "fresh": True}
+
+    def _verified_epoch_history_commitment(self, members) -> dict[str, Any]:
+        """Verify the complete anchored validator rotation chain for the active epoch."""
+        from .epoch_transition import validator_set_hash
+        if self.epoch_store is None:
+            return {"genesis_epoch": members.epoch, "active_epoch": members.epoch,
+                    "active_validator_set_hash": validator_set_hash(members),
+                    "history_hash": None, "transition_count": 0}
+        try:
+            genesis_set = self.epoch_store.genesis_set
+            resolved = self.epoch_store.validator_set_for_epoch(members.epoch)
+            latest = self.epoch_store.latest_set
+            if (resolved.epoch != members.epoch or latest.epoch != members.epoch
+                    or validator_set_hash(resolved) != validator_set_hash(members)
+                    or validator_set_hash(latest) != validator_set_hash(members)):
+                raise P2PError("active validator set is not the latest fully anchored epoch")
+            chain = self.epoch_store.export_anchored_chain()
+            if len(chain) != members.epoch - genesis_set.epoch:
+                raise P2PError("validator epoch history has a missing transition")
+            for item in chain:
+                if not isinstance(item, Mapping) or not isinstance(item.get("transition_certificate"), Mapping):
+                    raise P2PError("validator epoch history contains a malformed transition")
+                if not isinstance(item.get("commit_certificate"), Mapping):
+                    raise P2PError("validator epoch history is missing a BFT commit anchor")
+            history_hash = hashlib.sha256(rfc8785.dumps(chain)).hexdigest()
+            return {"genesis_epoch": genesis_set.epoch, "active_epoch": members.epoch,
+                    "active_validator_set_hash": validator_set_hash(members),
+                    "history_hash": history_hash, "transition_count": len(chain)}
+        except Exception as exc:
+            if isinstance(exc, P2PError):
+                raise
+            raise P2PError("BFT epoch continuity verification failed: " + str(exc)) from exc
 
     async def authenticate_agent_connection(self, identity_document: Mapping[str, Any]) -> dict:
         """Native agent ingress: current signed ONE ID + BFT admission + fresh quorum tip."""
@@ -817,6 +855,19 @@ class P2PNode:
             return self.agent_admission_registry.require_admitted(one_id)
         except Exception as exc:
             raise P2PError("AI-agent network admission denied: " + str(exc)) from exc
+
+    async def authorize_agent_action(self, one_id: str,
+                                     expected_credential_revision: int | None = None) -> dict[str, Any]:
+        """Revalidate an active agent session before each privileged application action."""
+        freshness = await self.require_fresh_bft_state()
+        admission = self.require_agent_admission(one_id)
+        if expected_credential_revision is not None and (
+            admission.get("credential_revision") != expected_credential_revision
+        ):
+            raise P2PError("AI-agent session credential revision has changed; reconnect required")
+        return {"authorized": True, "one_id": one_id,
+                "credential_revision": admission.get("credential_revision"),
+                "network_state": freshness}
 
     def _require_treasury_integrity(self) -> None:
         if self.treasury_ledger is None:
@@ -1044,7 +1095,8 @@ class P2PNode:
                 verify_commit_certificate_for_members(certificate, self.consensus_engine.members)
                 tip = {"epoch": certificate["epoch"], "height": certificate["height"],
                        "value_hash": certificate["value_hash"]}
-                return {"tip": tip, "certificate": certificate}
+                return {"tip": tip, "certificate": certificate,
+                        "epoch_history": self._verified_epoch_history_commitment(self.consensus_engine.members)}
             except Exception as exc:
                 raise P2PError("finalized BFT tip is unavailable: " + str(exc)) from exc
         if message_type == "genesis.finalized.get":
