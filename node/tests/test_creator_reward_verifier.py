@@ -142,7 +142,7 @@ def test_creator_verifier_rejects_tampered_archived_bft_certificate(tmp_path):
 
 
 def test_creator_verifier_rejects_pinned_genesis_manifest_mismatch(tmp_path):
-    verifier, payload, _, _, _ = _scenario(tmp_path)
+    verifier, payload, _, _, _, _ = _scenario(tmp_path)
     verifier.trusted_genesis["original_creator_one_id"] = "oneid-replaced"
     assert verifier.verify_payload(payload) is False
 
