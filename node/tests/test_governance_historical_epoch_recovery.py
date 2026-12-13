@@ -23,14 +23,15 @@ def _set(epoch, keys):
 def _commit_certificate(tmp_path, keys, members, value):
     engines = {name: BFTStateMachine(name, key, members, tmp_path / f"{name}-{members.epoch}.db")
                for name, key in keys.items()}
-    queue = deque(("v0", message) for message in engines["v0"].propose(0, value))
+    proposer = sorted(engines)[0]
+    queue = deque((proposer, message) for message in engines[proposer].propose(0, value))
     while queue:
         sender, message = queue.popleft()
         for recipient, engine in engines.items():
             if recipient != sender:
                 queue.extend((recipient, outgoing) for outgoing in engine.receive(message))
     return CommitCertificateStore(tmp_path / f"source-certs-{members.epoch}.db",
-                                  engines["v0"]).build_local(0)
+                                  engines[proposer]).build_local(0)
 
 
 class _Governance:
