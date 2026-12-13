@@ -24,6 +24,7 @@
       "required": [
         "network_id",
         "genesis_epoch",
+        "validator_fault_tolerance",
         "validator_set_hash",
         "ruleset_hash",
         "original_creator_one_id"
@@ -49,6 +50,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "validator_fault_tolerance": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
