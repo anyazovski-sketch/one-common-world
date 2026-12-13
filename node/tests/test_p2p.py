@@ -488,6 +488,7 @@ def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(
         latest_finalized_tip=lambda: local_tip,
         latest_finalized_certificate=lambda: local_certificate,
     )
+    node.registry.record_consensus_application(44, 90, "a" * 64)
     node.consensus_peers = {f"v{i}": ("127.0.0.1", 9000 + i) for i in range(1, 4)}
 
     async def stale_request(peer_id, host, port, message_type, payload):
