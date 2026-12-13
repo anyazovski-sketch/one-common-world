@@ -235,6 +235,12 @@ class BFTIdentitySessionRegistry:
             self._verify_controller_signature(
                 document, command["signature"],
                 b"OCW-ONE-ID-REQUEST-V1\n" + rfc8785.dumps(dict(request)))
+            if not historical_replay:
+                with self._connect() as db:
+                    if db.execute(
+                            "SELECT 1 FROM identity_session_nonces WHERE one_id=? AND nonce=?",
+                            (command["one_id"], "request:" + nonce)).fetchone():
+                        raise IdentitySessionRegistryError("signed request nonce already consumed")
         return True
 
     def apply_consensus_command(self, epoch: int, height: int,
