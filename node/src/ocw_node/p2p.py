@@ -928,6 +928,8 @@ class P2PNode:
         except Exception as exc:
             raise P2PError("local BFT state has no valid finalized commit certificate") from exc
         local_tuple = (local_tip["epoch"], local_tip["height"], local_tip["value_hash"])
+        if not self.registry.has_consensus_application(*local_tuple):
+            raise P2PError("local application registry has not applied the latest finalized BFT command")
         reports = []
         if getattr(self.consensus_engine, "is_validator", False):
             reports.append((self.consensus_engine.validator_id, local_tuple))
