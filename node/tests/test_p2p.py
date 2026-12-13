@@ -348,7 +348,7 @@ def test_p2p_treasury_operations_start_quarantined_until_continuous_audit(tmp_pa
 
 def test_native_ai_agent_p2p_handshake_requires_current_bft_quorum_tip(tmp_path):
     from types import SimpleNamespace
-    from ocw_node.agent_p2p_handshake import connect_ai_agent
+    from ocw_node.agent_p2p_handshake import connect_ai_agent, connect_ai_agent_session
     from ocw_node.crypto import generate_keypair
 
     async def scenario():
@@ -388,11 +388,17 @@ def test_native_ai_agent_p2p_handshake_requires_current_bft_quorum_tip(tmp_path)
             assert steps < 500
 
         class Admitted:
+            status_value = "active"
+            def status(self, one_id):
+                return {"one_id": one_id, "status": self.status_value, "credential_revision": 2}
             def require_admitted(self, one_id):
                 assert one_id == identity["one_id"]
-                return {"one_id": one_id, "status": "active", "bft_epoch": 31, "bft_height": 1}
+                if self.status_value != "active":
+                    raise ValueError("revoked")
+                return self.status(one_id)
 
-        nodes["v0"].agent_admission_registry = Admitted()
+        admitted = Admitted()
+        nodes["v0"].agent_admission_registry = admitted
         addresses = {}
         for name in ("v1", "v2", "v3"):
             addresses[name] = await nodes[name].start("127.0.0.1", 0)
@@ -406,6 +412,23 @@ def test_native_ai_agent_p2p_handshake_requires_current_bft_quorum_tip(tmp_path)
             assert result["one_id"] == identity["one_id"]
             assert result["network_state"]["fresh"] is True
             assert len(result["network_state"]["matching_validators"]) == 4
+
+            session = await connect_ai_agent_session(
+                host, port, identity, controller, node_ids["v0"], keys["v0"].public_key()
+            )
+            heartbeat = await session.ping()
+            assert heartbeat["ok"] is True
+            assert nodes["v0"].agent_sessions.active_count == 1
+            admitted.status_value = "revoked"
+            closed = await nodes["v0"].agent_sessions.revalidate_once()
+            assert closed["closed"] == [session.session_id]
+            assert nodes["v0"].agent_sessions.active_count == 0
+            try:
+                await session.ping(timeout=1)
+            except Exception:
+                pass
+            else:
+                raise AssertionError("revoked persistent agent session remained usable")
         finally:
             for node in nodes.values():
                 await node.close()
