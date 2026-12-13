@@ -738,9 +738,12 @@ class P2PNode:
             raise P2PError("fresh BFT admission requires consensus and a commit-certificate archive")
         members = self.consensus_engine.members
         try:
-            local_tip = self.certificate_store.latest_finalized_tip()
+            local_certificate = self.certificate_store.latest_finalized_certificate()
+            verify_commit_certificate_for_members(local_certificate, members)
+            local_tip = {"epoch": local_certificate["epoch"], "height": local_certificate["height"],
+                         "value_hash": local_certificate["value_hash"]}
         except Exception as exc:
-            raise P2PError("local BFT state has no verified finalized tip") from exc
+            raise P2PError("local BFT state has no valid finalized commit certificate") from exc
         local_tuple = (local_tip["epoch"], local_tip["height"], local_tip["value_hash"])
         reports = []
         if getattr(self.consensus_engine, "is_validator", False):
@@ -760,13 +763,20 @@ class P2PNode:
             validator_id, peer_id, address = item
             result = await self.request(peer_id, address[0], address[1], "consensus.tip.get", {})
             tip = result.get("tip")
-            if not isinstance(tip, Mapping):
-                raise P2PError("validator returned no finalized tip")
+            certificate = result.get("certificate")
+            if not isinstance(tip, Mapping) or not isinstance(certificate, Mapping):
+                raise P2PError("validator returned no BFT commit certificate")
+            try:
+                verify_commit_certificate_for_members(certificate, members)
+            except Exception as exc:
+                raise P2PError("validator returned an invalid BFT commit certificate") from exc
             epoch, height, digest = tip.get("epoch"), tip.get("height"), tip.get("value_hash")
+            certified = (certificate.get("epoch"), certificate.get("height"), certificate.get("value_hash"))
             if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0
                     or isinstance(height, bool) or not isinstance(height, int) or height < 0
-                    or not isinstance(digest, str) or len(digest) != 64):
-                raise P2PError("validator returned a malformed finalized tip")
+                    or not isinstance(digest, str) or len(digest) != 64
+                    or certified != (epoch, height, digest)):
+                raise P2PError("validator returned a malformed or unbound finalized tip")
             return validator_id, (epoch, height, digest)
         outcomes = await asyncio.gather(*(read_tip(item) for item in requests), return_exceptions=True)
         for outcome in outcomes:
@@ -1030,7 +1040,11 @@ class P2PNode:
             if self.certificate_store is None:
                 raise P2PError("commit-certificate archive is not configured")
             try:
-                return {"tip": self.certificate_store.latest_finalized_tip()}
+                certificate = self.certificate_store.latest_finalized_certificate()
+                verify_commit_certificate_for_members(certificate, self.consensus_engine.members)
+                tip = {"epoch": certificate["epoch"], "height": certificate["height"],
+                       "value_hash": certificate["value_hash"]}
+                return {"tip": tip, "certificate": certificate}
             except Exception as exc:
                 raise P2PError("finalized BFT tip is unavailable: " + str(exc)) from exc
         if message_type == "genesis.finalized.get":
