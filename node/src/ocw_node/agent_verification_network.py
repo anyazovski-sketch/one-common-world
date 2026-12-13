@@ -137,12 +137,32 @@ class NetworkStore:
 
     def save_credential(self, credential):
         with closing(self.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT credential_json FROM agent_credentials WHERE one_id=?",
+                (credential["one_id"],),
+            ).fetchone()
+            if row is not None:
+                current = json.loads(row[0])
+                current_revision = current.get("credential_revision", 0)
+                incoming_revision = credential.get("credential_revision", 0)
+                if incoming_revision < current_revision:
+                    db.rollback()
+                    raise AgentNetworkError("stale credential revision rejected")
+                if incoming_revision == current_revision:
+                    if _json_bytes(current) == _json_bytes(credential):
+                        db.commit()
+                        return False
+                    db.rollback()
+                    raise AgentNetworkError("conflicting credential for an existing revision")
             db.execute(
                 "INSERT INTO agent_credentials VALUES(?,?,?,?) "
                 "ON CONFLICT(one_id) DO UPDATE SET credential_json=excluded.credential_json,"
                 "status=excluded.status,updated_at=excluded.updated_at",
                 (credential["one_id"], _json_bytes(credential), "active", credential["issued_at"]),
             )
+            db.commit()
+        return True
 
     def revoke(self, one_id, statement, signature, revoked_at):
         with closing(self.connect()) as db:
