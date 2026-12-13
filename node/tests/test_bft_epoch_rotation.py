@@ -40,7 +40,7 @@ def test_bft_epoch_rotation_rejects_skipped_or_replayed_epoch(tmp_path):
     engine = BFTStateMachine("local", local_key, initial, tmp_path / "bft.sqlite")
     next_set = _members(5, {"local": local_key, **{f"next-{i}": key for i, key in enumerate(peers)}})
     with pytest.raises(BFTError, match="exactly one"):
-        engine.rotate_epoch(_members(6, next_set.validators))
+        engine.rotate_epoch(ValidatorSet(6, next_set.validators, 1))
     assert engine.members.epoch == 4
     assert engine.rotate_epoch(next_set) is True
     with pytest.raises(BFTError, match="exactly one"):
