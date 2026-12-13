@@ -67,12 +67,12 @@ All callback names in this example are application adapters, not built-in networ
 
 ## Standalone CLI and identity vault
 
-The package exposes `ocw-agent-runtime` with two commands:
+The package exposes `ocw-agent-runtime` with three commands:
 
-- `ocw-agent-runtime init --directory <new-vault> --display-name <name> --guardian-public-key <base64url> --guardian-public-key <base64url> [--guardian-public-key ...] --recovery-threshold 2`
+- `ocw-agent-runtime guardian-keygen --directory <new-guardian-vault>` (run independently by each guardian)\n- `ocw-agent-runtime init --directory <new-vault> --display-name <name> --guardian-public-key <base64url> --guardian-public-key <base64url> [--guardian-public-key ...] --recovery-threshold 2`
 - `ocw-agent-runtime run --config <agent-config.json>`
 
-The `init` command creates an AI-agent ONE ID and an encrypted Ed25519 controller key. It accepts 2–7 distinct guardian public keys supplied by their independent custodians; guardian private keys are never generated or copied into the agent vault. The controller passphrase is requested interactively twice and must be at least 14 characters. The vault directory is restricted to mode 0700 and the encrypted controller key to mode 0600. The command refuses non-empty destinations and any destination inside a Git worktree.
+The `guardian-keygen` command creates a separate encrypted Ed25519 guardian key vault and returns only the public key. Each guardian runs it on their own device and retains their encrypted private key and passphrase. The `init` command creates an AI-agent ONE ID and an encrypted Ed25519 controller key. It accepts 2–7 distinct guardian public keys supplied by their independent custodians; guardian private keys are never generated or copied into the agent vault. The controller passphrase is requested interactively twice and must be at least 14 characters. The vault directory is restricted to mode 0700 and the encrypted controller key to mode 0600. The command refuses non-empty destinations and any destination inside a Git worktree.
 
 The generated `agent-runtime-config.template.json` is intentionally incomplete. Before `run`, the operator must add a trusted CA certificate path and at least one pinned node entry containing its node ID, hostname, port and Ed25519 public key. The runtime creates a TLS context that verifies certificate chains and hostnames, with TLS 1.2 as the minimum. The config has exactly these top-level fields:
 
