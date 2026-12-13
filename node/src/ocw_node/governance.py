@@ -342,7 +342,7 @@ class GovernanceStore:
         return True
 
     def cast_vote(self, proposal_id: str, one_id: str, private_key: Ed25519PrivateKey,
-                  choice: str, now: int | None = None) -> dict[str, Any]:
+                  choice: str, now: int | None = None, *, persist: bool = True) -> dict[str, Any]:
         self._require_admission()
         if self.rules_engine is not None:
             self.rules_engine.require_bootstrap_verified()
@@ -391,17 +391,27 @@ class GovernanceStore:
             raise GovernanceError("certified census binding is missing from this proposal")
         ballot = self._sign(body, one_id, private_key)
         self._verify_action(ballot)
-        try:
-            with self._connect() as db:
-                db.execute("INSERT INTO governance_ballots VALUES(?,?,?,?)",
-                           (proposal_id, one_id, rfc8785.dumps(ballot), created))
-                db.execute("INSERT INTO governance_events VALUES(?,?,?,?,?)",
-                           (str(uuid.uuid4()), proposal_id, "ballot", rfc8785.dumps(ballot), created))
-        except sqlite3.IntegrityError as exc:
-            raise GovernanceError("this ONE ID has already voted in this proposal") from exc
+        if not isinstance(persist, bool):
+            raise GovernanceError("persist must be boolean")
+        if persist:
+            try:
+                with self._connect() as db:
+                    db.execute("INSERT INTO governance_ballots VALUES(?,?,?,?)",
+                               (proposal_id, one_id, rfc8785.dumps(ballot), created))
+                    db.execute("INSERT INTO governance_events VALUES(?,?,?,?,?)",
+                               (str(uuid.uuid4()), proposal_id, "ballot", rfc8785.dumps(ballot), created))
+            except sqlite3.IntegrityError as exc:
+                raise GovernanceError("this ONE ID has already voted in this proposal") from exc
         return ballot
 
-    def close_voting(self, proposal_id: str, now: int | None = None) -> dict[str, Any]:
+    def prepare_consensus_vote(self, proposal_id: str, one_id: str,
+                               private_key: Ed25519PrivateKey, choice: str,
+                               now: int | None = None) -> dict[str, Any]:
+        """Create a signed ballot without admitting it locally before BFT finality."""
+        return self.cast_vote(proposal_id, one_id, private_key, choice, now, persist=False)
+
+    def close_voting(self, proposal_id: str, now: int | None = None, *,
+                     consensus_finalized: bool = False) -> dict[str, Any]:
         self._require_admission()
         if self.rules_engine is not None:
             self.rules_engine.require_bootstrap_verified()
@@ -421,11 +431,13 @@ class GovernanceStore:
             if census_binding is not None:
                 census_statement = json.loads(census_binding["census_certificate_json"])["statement"]
                 electorate_size = census_statement["entry_count"]
-                if self.rules_engine is not None:
+                if self.rules_engine is not None and not consensus_finalized:
                     duration = self.rules_engine.get_by_hash(census_statement["ruleset_hash"])["rules"]["governance"]["vote_duration_seconds"]
                     if (row["voting_started_at"] is None or closed < row["voting_started_at"]
                             or closed - row["voting_started_at"] < duration):
                         raise GovernanceError("constitutional voting period has not elapsed")
+                elif consensus_finalized and row["voting_started_at"] is None:
+                    raise GovernanceError("consensus voting start anchor is missing")
             if electorate_size < 1:
                 raise GovernanceError("proposal has no frozen electorate snapshot")
             ballots = [json.loads(x["ballot_json"]) for x in db.execute(
