@@ -135,3 +135,9 @@ def test_controller_revocation_requires_bft_commit_before_access_is_denied(tmp_p
     assert registry.status(identity["one_id"])["status"] == "revoked"
     with pytest.raises(AgentAdmissionError, match="revoked"):
         registry.require_admitted(identity["one_id"])
+
+    replay = {"operation": "agent.identity.revoke", "identity_document": identity,
+              "statement": statement, "signature": signature}
+    replay_digest = hashlib.sha256(rfc8785.dumps(replay)).hexdigest()
+    with pytest.raises(AgentAdmissionError, match="nonce has already been consumed"):
+        registry.validate_consensus_command(1, 3, replay, replay_digest)
