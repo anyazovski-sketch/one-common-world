@@ -1914,6 +1914,72 @@ class P2PNode:
             "BFT finalization was not observed before timeout; the proposal may still be pending"
         )
 
+    async def submit_one_id_transition(self, document: Mapping[str, Any],
+                                       request_id: str,
+                                       finality_timeout: float = 30.0) -> dict[str, Any]:
+        """Submit a signed ONE ID controller transition and wait for BFT finality."""
+        from .one_id import verify_one_id, verify_one_id_transition
+        if self.consensus_engine is None or self.certificate_store is None or self.registry is None:
+            raise P2PError("ONE ID recovery requires an active BFT engine, certificate archive and registry")
+        if not isinstance(document, Mapping) or document.get("revision", 0) < 2:
+            raise P2PError("ONE ID transition requires a revision-2-or-later document")
+        if not isinstance(request_id, str) or not 16 <= len(request_id) <= 128:
+            raise P2PError("ONE ID recovery request_id is invalid")
+        if not verify_one_id(document):
+            raise P2PError("ONE ID transition document signature or structure is invalid")
+        self._require_bootstrap_ready()
+        freshness = await self.require_fresh_bft_state()
+        if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+            raise P2PError("ONE ID transition requires a fresh authenticated BFT quorum")
+        one_id = document["one_id"]
+        current = self.registry.get_current(one_id)
+        if current is None:
+            raise P2PError("ONE ID does not exist in the current BFT registry")
+        if dict(current) == dict(document):
+            return {"status": "already_finalized", "one_id": one_id}
+        if not verify_one_id_transition(current, document):
+            raise P2PError("ONE ID transition does not extend the current registry revision")
+        if (isinstance(finality_timeout, bool) or not isinstance(finality_timeout, (int, float))
+                or finality_timeout < 1 or finality_timeout > 120):
+            raise P2PError("finality_timeout must be between 1 and 120 seconds")
+
+        height = self.certificate_store.next_missing_height()
+        command = {"operation": "identity.transition", "document": dict(document),
+                   "request_id": request_id}
+        self.registry.validate_consensus_command(
+            self.consensus_engine.members.epoch, height, command, value_digest(command))
+        leader_id = self.consensus_engine.leader(
+            self.consensus_engine._state(height)["view"])
+        if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
+            await self._dispatch("consensus.propose", {"height": height, "value": command})
+        else:
+            if leader_id not in self.consensus_peers:
+                raise P2PError("current BFT leader is not configured as a consensus peer")
+            peer_id = node_id_for_key(self.consensus_engine.members.validators[leader_id])
+            if peer_id not in self.trusted_peers:
+                raise P2PError("current BFT leader P2P identity is not pinned")
+            host, port = self.consensus_peers[leader_id]
+            await self.request(peer_id, host, port, "consensus.propose",
+                               {"height": height, "value": command})
+
+        deadline = asyncio.get_running_loop().time() + float(finality_timeout)
+        while asyncio.get_running_loop().time() < deadline:
+            current = self.registry.get_current(one_id)
+            if current is not None and dict(current) == dict(document):
+                certificates = self.certificate_store.export_range(height, 1)
+                certificate = next((item for item in certificates
+                                    if item.get("height") == height
+                                    and item.get("value") == command), None)
+                if certificate is None:
+                    raise P2PError("identity transition appeared without its matching archived BFT certificate")
+                return {
+                    "status": "finalized", "one_id": one_id,
+                    "epoch": certificate["epoch"], "height": certificate["height"],
+                    "value_hash": certificate["value_hash"], "certificate": certificate,
+                }
+            await asyncio.sleep(0.1)
+        raise P2PError("ONE ID transition finality was not observed before timeout")
+
     async def submit_governance_proposal(self, proposal: Mapping[str, Any], height: int) -> dict[str, Any]:
         """Submit a signed proposal for BFT admission and creation anchoring."""
         scheduler = self.governance_lifecycle_scheduler
