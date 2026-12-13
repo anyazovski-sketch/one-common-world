@@ -665,7 +665,7 @@ def make_revocation_request(identity, controller_private_key, credential_id, rea
     return {"identity": dict(identity), "statement": statement, "signature": signature}
 
 
-def verify_network_credential(credential, trusted_verifiers, quorum, *, now=None):
+def verify_network_credential(credential, trusted_verifiers, quorum, *, expected_coordinator_id=None, now=None):
     """Offline verifier for a network credential, independent of the issuing node."""
     body = dict(credential)
     signature = body.pop("coordinator_signature", None)
@@ -680,6 +680,8 @@ def verify_network_credential(credential, trusted_verifiers, quorum, *, now=None
     if quorum < minimum_bft_quorum or body["verifier_set"] != sorted(trusted_verifiers) or body["quorum"] != quorum:
         raise AgentNetworkError("credential trust configuration mismatch")
     coordinator_id = body["coordinator_id"]
+    if expected_coordinator_id is not None and coordinator_id != expected_coordinator_id:
+        raise AgentNetworkError("credential was issued by an unexpected coordinator")
     coordinator_key = trusted_verifiers.get(coordinator_id)
     if coordinator_key is None:
         raise AgentNetworkError("coordinator key is not trusted")
@@ -728,7 +730,7 @@ def main():
     config = json.loads(Path(args.config).expanduser().read_text(encoding="utf-8"))
     required = {"verifier_id", "encrypted_private_key", "database", "trusted_verifiers",
                 "quorum", "host", "port", "tls_certificate", "tls_private_key"}
-    if not isinstance(config, dict) or set(config) - (required | {"peers", "ca_file", "credential_ttl_seconds"}):
+    if not isinstance(config, dict) or set(config) - (required | {"peers", "ca_file", "credential_ttl_seconds", "coordinator_id"}):
         raise SystemExit("Verifier config contains missing or unknown fields")
     if not required.issubset(config):
         raise SystemExit("Verifier config is missing required fields")
