@@ -90,3 +90,28 @@ def test_device_credential_cannot_be_reused_for_another_one_id():
         identity, controller, device_key.public_key(), "device-1", "Laptop")
     assert verify_device_credential(credential, identity)
     assert not verify_device_credential(credential, other)
+
+
+def test_double_ratchet_is_bound_to_independently_enrolled_devices():
+    alice, alice_controller = agent()
+    bob, bob_controller = agent()
+    alice_device_key, _ = generate_keypair()
+    bob_device_key, _ = generate_keypair()
+    alice_device = create_device_credential(
+        alice, alice_controller, alice_device_key.public_key(), "alice-phone", "Phone")
+    bob_device = create_device_credential(
+        bob, bob_controller, bob_device_key.public_key(), "bob-laptop", "Laptop")
+    secret = b"shared handshake secret material: 32 bytes minimum"
+    a = DoubleRatchetSession.initialize_for_devices(
+        secret, "device-session", alice, alice_controller, alice_device, alice_device_key,
+        bob, bob_device, "initiator")
+    b = DoubleRatchetSession.initialize_for_devices(
+        secret, "device-session", bob, bob_controller, bob_device, bob_device_key,
+        alice, alice_device, "responder")
+    assert b.decrypt(a.encrypt(b"device-authenticated message")) == b"device-authenticated message"
+    assert a.decrypt(b.encrypt(b"reply from enrolled device")) == b"reply from enrolled device"
+    impostor_key, _ = generate_keypair()
+    with pytest.raises(RatchetError, match="does not match"):
+        DoubleRatchetSession.initialize_for_devices(
+            secret, "bad-session", alice, alice_controller, alice_device, impostor_key,
+            bob, bob_device, "initiator")
