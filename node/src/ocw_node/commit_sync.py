@@ -295,8 +295,9 @@ class CommitCertificateStore:
         recovered = 0
         with self._connect() as db:
             archived = db.execute(
-                "SELECT certificate_json FROM commit_certificates WHERE epoch=? ORDER BY height",
+                "SELECT height,certificate_json FROM commit_certificates WHERE epoch=? ORDER BY height",
                 (self.engine.members.epoch,)).fetchall()
+        archived_heights = {row["height"] for row in archived}
         for row in archived:
             certificate = json.loads(row["certificate_json"])
             if self.import_and_apply(certificate):
@@ -312,6 +313,11 @@ class CommitCertificateStore:
                 "SELECT height FROM bft_state WHERE epoch=? AND committed_hash IS NOT NULL ORDER BY height",
                 (self.engine.members.epoch,)).fetchall()]
         for height in heights:
+            # Imported certificates already contain independently verified quorum
+            # evidence. An observer/rejoining validator need not possess the
+            # original peer-to-peer PREPARE/COMMIT inbox for those heights.
+            if height in archived_heights:
+                continue
             certificate = self.build_local(height)
             self.store(certificate)
             operation = certificate["value"].get("operation")
