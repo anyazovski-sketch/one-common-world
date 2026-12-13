@@ -284,8 +284,9 @@ class CommitCertificateStore:
                     certificate["epoch"], certificate["height"], certificate["value"],
                     certificate["value_hash"])
         elif callable(getattr(self.registry, "record_consensus_application", None)):
-            applied = self.registry.record_consensus_application(
+            self.registry.record_consensus_application(
                 certificate["epoch"], certificate["height"], certificate["value_hash"])
+            applied = False
         self.engine._save_state(
             certificate["height"], view=certificate["view"],
             prepared_view=certificate["view"], prepared_hash=certificate["value_hash"],
