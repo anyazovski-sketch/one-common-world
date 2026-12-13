@@ -130,13 +130,23 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
                     if row and row[0] == 2:
                         recovered.add(node["validator_id"])
                         assert json.loads(row[1])["revision"] == 2
-            if len(recovered) == 4:
+            if len(recovered) == 3:
                 break
-            if any(p.poll() is not None for p in processes):
-                errors = [p.stderr.read() for p in processes if p.poll() is not None]
+            unexpected_exits = [
+                p for index, p in enumerate(processes)
+                if index != 1 and p.poll() is not None
+            ]
+            if unexpected_exits:
+                errors = [p.stderr.read() for p in unexpected_exits]
                 pytest.fail("validator process exited during ONE ID recovery: " + "\n".join(errors))
             time.sleep(0.1)
-        assert len(recovered) == 4, "threshold recovery was not committed to all four independent registries"
+        assert len(recovered) == 3, "threshold recovery was not committed to all three live validator registries"
+        offline_db = root / document["data_root"] / document["nodes"][1]["state_dir"] / "registry.sqlite3"
+        with sqlite3.connect(offline_db) as db:
+            offline_row = db.execute(
+                "SELECT revision FROM identities WHERE one_id=?", (one_id,)
+            ).fetchone()
+        assert offline_row and offline_row[0] == 1, "offline validator should remain unchanged until certified catch-up"
         for node in document["nodes"]:
             db_path = root / document["data_root"] / node["state_dir"] / "registry.sqlite3"
             with sqlite3.connect(db_path) as db:
