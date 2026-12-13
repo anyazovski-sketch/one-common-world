@@ -21,7 +21,8 @@ test = ["pytest>=8.0"]
 ocw-node = "ocw_node.runtime_config:main"
 ocw-cluster = "ocw_node.multi_process_runtime:main"
 ocw-developer-account = "ocw_node.developer_account:main"
-ocw-one-id = "ocw_node.identity_provisioning:main"\nocw-genesis = "ocw_node.genesis_preparation:main"
+ocw-one-id = "ocw_node.identity_provisioning:main"
+ocw-genesis = "ocw_node.genesis_preparation:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
