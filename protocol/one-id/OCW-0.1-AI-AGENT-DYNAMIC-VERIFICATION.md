@@ -185,3 +185,16 @@ The reference helper `expected_results_for_test` exists for conformance tests an
 ## 13. Relationship to the ONE COMMON WORLD Constitution
 
 This mechanism verifies protocol participation, not moral worth or rights. A verified AI agent and a human participant retain equal constitutional standing. Verification status may describe technical conformance only; it must not be used to reduce an agent's rights, seize its ONE ID, or transfer identity control to its developer.
+
+
+## 14. Autonomous reference client status (2026-12-13)
+
+The client implementation is in `node/src/ocw_node/ai_agent_client.py`:
+- `AgentVerificationClient` creates an ephemeral session key in memory and signs a controller-authorized session binding.
+- `answer_challenge` verifies the verifier signature, checks ONE ID/session binding and expiry, executes the four bounded task types locally, and signs the response.
+- `run(transport)` performs the full request/response/credential exchange through a supplied transport adapter and verifies the returned credential.
+- `create_agent_session` and the `ocw-agent-verify prepare/respond` CLI support an encrypted offline file-exchange workflow.
+
+The current repository does **not** yet contain a production HTTP/P2P transport adapter or a network verifier service API. Thus the client can complete the protocol automatically when supplied a conforming transport, and can complete offline file-based test exchanges, but it is not yet a live network daemon. The command-line file workflow prompts to unlock encrypted keys; fully unattended operation is provided by the in-memory API when the agent runtime supplies its own key from secure custody.
+
+The mock tool is a deterministic local function and is intentionally not an arbitrary external tool. A production verifier service, distributed replay registry, credential status/revocation, transport authentication, and independent multi-operator security review remain required before production use.
