@@ -29,6 +29,7 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 - [ONE Treasury Ledger Specification](ONE-TREASURY-LEDGER-SPEC.md)
 - [ONE Treasury Snapshot & Disaster Recovery Protocol](ONE-TREASURY-SNAPSHOT-DISASTER-RECOVERY.md)
 - [ONE Reward Engine & Reward Reserve Distribution](ONE-REWARD-ENGINE-AND-DISTRIBUTION.md)
+- [ONE Creator Reward Decision](ONE-CREATOR-REWARD-DECISION.md)
 - [ONE Governance-to-Reward Integration](ONE-GOVERNANCE-TO-REWARD-INTEGRATION.md)
 - [ONE Treasury Distributed Replication & Consensus Protocol](ONE-TREASURY-DISTRIBUTED-REPLICATION-CONSENSUS.md)
 - [OCW 0.1 Technical Specification](../docs/OCW-0.1-TECHNICAL-SPECIFICATION.md)
@@ -38,7 +39,7 @@ The ONE economy is an optional protocol module. It MUST NOT be required for regi
 - 1 ONE for each confirmed vote in each separate referendum, at most once per ONE ID per referendum.
 - 100 ONE for an accepted initiative, paid to its originally registered author; co-authors are eligible only if registered at submission.
 - **Creator reward: 1,000,000 ONE, payable exclusively to the original creator of ONE COMMON WORLD.** The beneficiary must be bound to the original creator's ONE ID in an auditable genesis decision record; the reward is not transferable to later developers or a development team.
-- The creator reward trigger, eligibility evidence, payment timing, and genesis reserve funding record remain unapproved. No claim, automatic payout, or production implementation may be activated until those conditions are separately adopted.
+- **Trigger approved:** successful launch of the ONE COMMON WORLD Mainnet. The launch must be evidenced by a BFT-finalized `network.mainnet.activated` record bound to the network genesis and validator epoch. The one-time reward is payable after that finality, to the original creator's genesis-bound ONE ID, from explicitly funded existing Reward Reserve funds. See [ONE Creator Reward Decision](ONE-CREATOR-REWARD-DECISION.md).
 
 ## Reward Engine reference implementation
 
