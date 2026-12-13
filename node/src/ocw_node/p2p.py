@@ -763,7 +763,7 @@ class P2PNode:
                             or frame.get("protocol") != "ocw-agent-session"
                             or frame.get("session_id") != persistent_session_id
                             or frame.get("action") not in {"ping", "close", "network.discovery.get",
-                                                           "agent.delivery.export", "agent.delivery.import"}):
+                                                           "agent.delivery.export", "agent.delivery.import", "agent.delivery.replicate"}):
                         raise P2PError("invalid persistent agent session frame")
                     if frame["action"] == "close":
                         break
@@ -807,7 +807,7 @@ class P2PNode:
                                 verified["one_id"], stream_id,
                                 request_payload.get("after_sequence", 0),
                                 request_payload.get("limit", 100))}
-                        else:
+                        elif frame["action"] == "agent.delivery.import":
                             self._require_bootstrap_ready()
                             messages = request_payload.get("messages")
                             if not isinstance(messages, list) or any(
@@ -815,6 +815,15 @@ class P2PNode:
                                     or item.get("one_id") != verified["one_id"] for item in messages):
                                 raise P2PError("delivery import is restricted to the admitted ONE ID")
                             result = self.agent_delivery.import_batch(messages)
+                        else:
+                            self._require_bootstrap_ready()
+                            messages = request_payload.get("messages")
+                            if not isinstance(messages, list) or not messages or any(
+                                    not isinstance(item, Mapping)
+                                    or item.get("one_id") != verified["one_id"] for item in messages):
+                                raise P2PError("delivery replication is restricted to non-empty batches for the admitted ONE ID")
+                            result = await self.replicate_agent_batch_to_quorum(
+                                verified["one_id"], messages, min_replicas=2)
                         payload = {"ok": True, "session_id": persistent_session_id,
                                    "result": result}
                     await self._write_frame(writer, create_envelope(self.private_key, "ping", payload))
@@ -3002,6 +3011,42 @@ class P2PNode:
             return self.agent_delivery.enqueue(one_id, stream_id, idempotency_key, payload)
         except Exception as exc:
             raise P2PError("agent message enqueue failed: " + str(exc)) from exc
+
+    async def replicate_agent_batch_to_quorum(
+            self, one_id: str, messages: list[Mapping[str, Any]],
+            min_replicas: int = 2) -> dict[str, Any]:
+        """Persist locally and require distinct trusted peer inbox receipts."""
+        self._require_bootstrap_ready()
+        if not isinstance(messages, list) or not messages or len(messages) > 100:
+            raise P2PError("replication batch must contain 1..100 messages")
+        if any(not isinstance(item, Mapping) or item.get("one_id") != one_id
+               for item in messages):
+            raise P2PError("replication batch contains another ONE ID")
+        peers = dict(self.consensus_peers or {})
+        peers = {peer_id: address for peer_id, address in peers.items()
+                 if peer_id in self.trusted_peers and peer_id != self.node_id}
+        if isinstance(min_replicas, bool) or not isinstance(min_replicas, int) or min_replicas < 2:
+            raise P2PError("at least two independent replica acknowledgements are required")
+        if len(peers) < min_replicas:
+            raise P2PError("insufficient configured trusted peers for distributed replication")
+        local = self.agent_delivery.import_batch([dict(item) for item in messages])
+        async def send(peer_id: str, address: tuple[str, int]):
+            try:
+                result = await self.request(peer_id, address[0], address[1],
+                                            "agent.delivery.import",
+                                            {"messages": [dict(item) for item in messages]})
+                return peer_id if result.get("accepted") == len(messages) else None
+            except Exception:
+                return None
+        replies = await asyncio.gather(*(send(peer_id, address) for peer_id, address in peers.items()))
+        replicas = sorted(peer_id for peer_id in replies if peer_id is not None)
+        if len(replicas) < min_replicas:
+            raise P2PError(
+                f"local inbox retained batch but delivery is unconfirmed: "
+                f"{len(replicas)} replica acknowledgements; {min_replicas} required")
+        return {"accepted": local["accepted"], "replica_acks": len(replicas),
+                "replicas": replicas, "required_replicas": min_replicas,
+                "last_sequence": local["last_sequence"], "durable": True}
 
     async def replicate_agent_messages(self, peer_id: str, host: str, port: int,
                                        one_id: str, stream_id: str,
