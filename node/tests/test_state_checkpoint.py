@@ -161,3 +161,39 @@ def test_bft_commit_replicates_one_id_sessions_to_all_validator_nodes(tmp_path):
     )
     assert all(nodes[name].certificate_store.export_range(1, 1)[0]["value"] == command
                for name in engines)
+
+
+
+def test_checkpoint_bootstrap_restores_bft_one_id_sessions(tmp_path):
+    import hashlib
+    import time
+
+    keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+    now = int(time.time())
+    token_hash = hashlib.sha256(b"checkpointed-browser-session").hexdigest()
+    command = {
+        "operation": "identity.session.create",
+        "command_id": "checkpoint-session-create-command-0001",
+        "one_id": document["one_id"],
+        "token_hash": token_hash,
+        "issued_at": now,
+        "expires_at": now + 900,
+    }
+    queue = deque(("v0", message) for message in engines["v0"].propose(1, command))
+    while queue:
+        sender, message = queue.popleft()
+        for recipient, engine in engines.items():
+            if recipient != sender:
+                queue.extend((recipient, outgoing) for outgoing in engine.receive(message))
+
+    votes = [nodes[name].create_checkpoint_vote(1) for name in ("v0", "v1", "v2")]
+    certificate = nodes["v0"].assemble_checkpoint_certificate(votes)
+    package = nodes["v0"].export_checkpoint_package(certificate)
+
+    target_registry = SQLiteRegistry(tmp_path / "session-checkpoint-target.sqlite")
+    target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "session-checkpoint-bft.sqlite")
+    target = P2PNode(keys["v3"], {}, target_registry,
+                     tmp_path / "session-checkpoint-p2p.sqlite",
+                     consensus_engine=target_engine)
+    assert target.checkpoint_manager.import_package(package) is True
+    assert target.identity_session_registry.get_session(token_hash, now) == document["one_id"]
