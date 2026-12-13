@@ -109,9 +109,11 @@ class DeveloperAccountStore:
         with sqlite3.connect(self.database, timeout=30) as db:
             row = db.execute(
                 "SELECT login,one_id,created_at,salt,password_hash,failed_attempts,locked_until "
-                "FROM developer_account WHERE singleton=1"
+                "FROM developer_account WHERE singleton=1 AND login=?",
+                (login,),
             ).fetchone()
             if row is None:
+                _hash_password(password if isinstance(password, str) else "", b"OCW-dummy-salt!!")
                 raise DeveloperAccountError("invalid login or password")
             now = int(time.time())
             if row[6] > now:
