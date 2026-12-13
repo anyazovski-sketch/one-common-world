@@ -5,14 +5,12 @@ Operator attestations are signed declarations, not proof of physical independenc
 """
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from typing import Callable, Mapping, Protocol, runtime_checkable
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from .crypto import raw_public_key_bytes
 from .consensus import ValidatorSet
 
 OPERATOR_ATTESTATION_DOMAIN = b"OCW-VALIDATOR-OPERATOR-ATTESTATION-V1\\n"
@@ -117,6 +115,7 @@ def validate_operator_topology(members: ValidatorSet,
         operator_ids.add(attestation.operator_id)
         failure_domains.add(attestation.failure_domain)
         key_handles.add(attestation.key_handle_id)
+    from .epoch_transition import validator_set_hash
     return {
         "status": "declared_topology_verified",
         "validator_count": len(attestations),
@@ -125,9 +124,7 @@ def validate_operator_topology(members: ValidatorSet,
         "hardware_custody_declared": True,
         "physical_independence_proven": False,
         "audit_required": True,
-        "validator_set_hash": hashlib.sha256(
-            b"".join(sorted(raw_public_key_bytes(key) for key in members.validators.values()))
-        ).hexdigest(),
+        "validator_set_hash": validator_set_hash(members),
     }
 
 
