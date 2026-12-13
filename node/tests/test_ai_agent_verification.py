@@ -76,7 +76,7 @@ def test_tampered_challenge_is_rejected(tmp_path):
     _, session, verifier, registry, challenge = setup_challenge(tmp_path, now)
     altered = deepcopy(challenge)
     altered["tasks"]["transform"]["input"] = "tampered"
-    response = sign_agent_response(altered, expected_results_for_test(altered), session)
+    response = sign_agent_response(altered, expected_results_for_test(challenge), session)
     with pytest.raises(AgentVerificationError, match="challenge signature"):
         verify_agent_response(altered, response, verifier.public_key(), registry, now=now)
 
