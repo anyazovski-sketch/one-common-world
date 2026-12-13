@@ -455,7 +455,7 @@ class P2PNode:
             if integration is not None:
                 try:
                     self.governance_recovery = GovernanceConsensusRecovery(
-                        self.governance_store, integration, self.certificate_store)
+                        self.governance_store, integration, self.certificate_store, epoch_store=self.epoch_store)
                 except GovernanceRecoveryError as exc:
                     raise P2PError("Governance recovery configuration failed: " + str(exc)) from exc
                 try:
