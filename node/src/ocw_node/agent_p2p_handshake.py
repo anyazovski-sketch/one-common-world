@@ -175,7 +175,7 @@ class AgentPersistentSession:
     async def request(self, action: str, payload: Mapping[str, Any] | None = None,
                       timeout: float = 10) -> dict[str, Any]:
         """Call an allowlisted agent-scoped API over the admitted persistent session."""
-        allowed = {"network.discovery.get", "agent.delivery.export", "agent.delivery.import"}
+        allowed = {"network.discovery.get", "agent.delivery.export", "agent.delivery.import", "agent.delivery.replicate"}
         if self.closed or action not in allowed:
             raise AgentHandshakeError("session is closed or action is not allowed")
         frame = {"protocol": "ocw-agent-session", "session_id": self.session_id,
@@ -225,6 +225,15 @@ class AgentPersistentSession:
                               timeout: float = 10) -> dict[str, Any]:
         return await self.request("agent.delivery.import", {
             "one_id": self.admission.get("one_id"), "messages": [dict(item) for item in messages]}, timeout)
+
+    async def replicate_messages(self, messages: list[Mapping[str, Any]],
+                                 min_replicas: int = 2, timeout: float = 15) -> dict[str, Any]:
+        result = await self.request("agent.delivery.replicate", {
+            "one_id": self.admission.get("one_id"), "messages": [dict(item) for item in messages],
+            "min_replicas": min_replicas}, timeout)
+        if result.get("replica_acks", 0) < min_replicas or result.get("durable") is not True:
+            raise AgentHandshakeError("distributed message replication quorum was not reached")
+        return result
 
     async def close(self, timeout: float = 5) -> None:
         if self.closed:
