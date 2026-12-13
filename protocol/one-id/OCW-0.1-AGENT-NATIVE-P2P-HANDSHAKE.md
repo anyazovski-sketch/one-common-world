@@ -58,10 +58,27 @@ revalidate after reconnects, credential expiry, validator epoch changes, or
 revocation events. The handshake does not create an always-on global session
 revocation channel.
 
-The freshness check currently compares the active epoch's latest archived
-commit tip; cross-epoch tip reconciliation must use the epoch-history and
-checkpoint recovery path before production rollout. A validator peer that is
-offline can make admission unavailable if fewer than quorum responses remain.
+Cross-epoch continuity is checked against the trusted genesis validator set.
+For every rotation, the node verifies the sequential transition certificate and
+the old-set BFT commit anchor, confirms that the active validator set is exactly
+the latest fully anchored set, and compares a canonical hash of the complete
+anchored history with each responding validator. Missing transitions, anchors,
+or a divergent epoch history cause admission to fail closed. A validator peer
+that is offline can make admission unavailable if fewer than quorum responses
+remain.
+
+## Live session authorization and revocation
+
+A successful native handshake is an authentication result, not a permanent
+authorization grant. Applications must call
+await P2PNode.authorize_agent_action(one_id, expected_credential_revision)
+before each privileged action. This rechecks fresh BFT quorum state and the
+current local BFT admission projection. Once a revocation command is BFT
+committed and applied locally, subsequent authorization checks reject the
+agent; an updated credential revision requires a new session authorization.
+This is action-boundary revalidation, not an unsolicited push disconnect: an
+application that does not invoke the guard must not treat a prior handshake
+as indefinite authorization.
 
 The code and CI integration fixture do not prove four independent operators,
 hosts, networks, or hardware security boundaries. TLS certificates, production
