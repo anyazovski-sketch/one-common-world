@@ -190,6 +190,40 @@ class AgentReliableMessageStore:
             db.commit()
             return {"duplicate": False, "result": json.loads(result_json)}
 
+    def process_message_once(self, one_id: str, stream_id: str, sequence: int,
+                             effect: Callable[[sqlite3.Connection, Mapping[str, Any]], Any]) -> dict:
+        """Atomically process an inbox message, persist its result and mark it processed."""
+        self._validate_scope(one_id, stream_id, "process")
+        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+            raise AgentDeliveryError("invalid message sequence")
+        if not callable(effect):
+            raise AgentDeliveryError("effect must be callable")
+        operation_id = f"{stream_id}:{sequence}"
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute("""SELECT result_json FROM agent_delivery_operations
+                WHERE one_id=? AND operation_id=?""", (one_id, operation_id)).fetchone()
+            if prior:
+                db.commit()
+                return {"duplicate": True, "result": json.loads(prior["result_json"])}
+            message = db.execute("""SELECT payload_json,idempotency_key FROM agent_delivery_inbox
+                WHERE one_id=? AND stream_id=? AND sequence=?""",
+                (one_id, stream_id, sequence)).fetchone()
+            if message is None:
+                raise AgentDeliveryError("message is not present in the durable inbox")
+            result = effect(db, {"one_id": one_id, "stream_id": stream_id,
+                                 "sequence": sequence, "operation_id": operation_id,
+                                 "idempotency_key": message["idempotency_key"],
+                                 "payload": json.loads(message["payload_json"])})
+            result_json = _canonical(result if isinstance(result, Mapping) else {"value": result})
+            db.execute("""INSERT INTO agent_delivery_operations
+                VALUES(?,?,?,?)""", (one_id, operation_id, result_json, time.time()))
+            db.execute("""UPDATE agent_delivery_inbox SET processed_at=?
+                WHERE one_id=? AND stream_id=? AND sequence=?""",
+                (time.time(), one_id, stream_id, sequence))
+            db.commit()
+            return {"duplicate": False, "result": json.loads(result_json)}
+
     def inbox(self, one_id: str, stream_id: str, after_sequence: int = 0,
               limit: int = 100) -> list[dict]:
         self._validate_scope(one_id, stream_id, "query")
