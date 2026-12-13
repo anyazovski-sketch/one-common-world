@@ -11,6 +11,8 @@ import json
 import os
 import signal
 import stat
+import secrets
+from datetime import datetime, timedelta, timezone
 import sys
 import time
 from pathlib import Path
@@ -23,8 +25,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from .bft import BFTStateMachine
 from .consensus import ValidatorSet
 from .crypto import strict_json_loads
-from .distributed_one_id import SQLiteRegistry
-from .one_id import create_one_id
+from .distributed_one_id import GuardianNode, SQLiteRegistry, _document_hash, sign_recovery_request, validate_recovery_request
+from .one_id import create_one_id, recover_one_id
 from .p2p import P2PNode, create_envelope, node_id_for_key, verify_envelope
 from .runtime_config import RuntimeConfigError, validate_cluster_config
 
@@ -163,6 +165,7 @@ async def run_validator(manifest: str | Path, validator_id: str) -> None:
         state_db=state_root / "p2p.sqlite3",
         consensus_engine=bft,
         consensus_peers=consensus_peers,
+        guardian=GuardianNode(validator_id, private_key, state_root / "guardian.sqlite3"),
     )
     address = await node.start(selected["bind_host"], selected["p2p_port"])
     print(json.dumps({
@@ -241,8 +244,67 @@ async def propose_demo(manifest: str | Path, timeout: float = 15) -> dict[str, A
         "leader": leader["validator_id"],
         "height": 0,
         "one_id": identity["one_id"],
+        "document": identity,
         "rpc_result": result,
-        "note": "Check each validator registry.sqlite3 for the same finalized ONE ID.",
+        "note": "Local qualification only; this identity is a test fixture.",
+    }
+
+
+async def propose_recovery_demo(
+    manifest: str | Path, previous_document: dict[str, Any], timeout: float = 20
+) -> dict[str, Any]:
+    """Collect threshold approvals from distinct P2P guardian processes, then BFT-commit recovery."""
+    document, _, root = _load_manifest(manifest)
+    _, normalized = _cluster_objects(document, root)
+    ordered = sorted((item for item, _ in normalized), key=lambda item: item["validator_id"])
+    leader = ordered[0]
+    requester = ordered[-1]
+    requester_key = _read_private_key((root / requester["private_key_file"]).resolve())
+    trusted = {item["node_id"]: public for item, public in normalized}
+    new_controller = Ed25519PrivateKey.generate()
+    issued = datetime.now(timezone.utc).replace(microsecond=0)
+    issued_at = issued.isoformat().replace("+00:00", "Z")
+    request_id = _b64(secrets.token_bytes(32))
+    request = {
+        "protocol": "ocw",
+        "protocol_version": "0.1.0",
+        "request_id": request_id,
+        "one_id": previous_document["one_id"],
+        "previous_revision": previous_document["revision"],
+        "previous_document_hash": _document_hash(previous_document),
+        "new_controller_public_key": _b64(_raw_public(new_controller.public_key())),
+        "issued_at": issued_at,
+        "expires_at": (issued + timedelta(seconds=3600)).isoformat().replace("+00:00", "Z"),
+    }
+    request = sign_recovery_request(request, new_controller)
+    validate_recovery_request(request, now=issued)
+    approvals = []
+    guardian_nodes = [item for item in ordered if item["validator_id"] != requester["validator_id"]]
+    for guardian in guardian_nodes[:2]:
+        response = await _rpc(
+            requester_key, trusted, guardian["node_id"], guardian["bind_host"], guardian["p2p_port"],
+            "recovery.request", {"previous_document": previous_document, "request": request},
+            timeout=timeout,
+        )
+        approval = response.get("approval")
+        if not isinstance(approval, dict) or approval.get("guardian_id") != guardian["validator_id"]:
+            raise MultiProcessRuntimeError("guardian returned an invalid approval")
+        approvals.append(approval)
+    candidate = recover_one_id(previous_document, new_controller, approvals, request_id, issued_at)
+    command = {"operation": "identity.transition", "document": candidate, "request_id": request_id}
+    result = await _rpc(
+        requester_key, trusted, leader["node_id"], leader["bind_host"], leader["p2p_port"],
+        "consensus.propose", {"height": 1, "value": command}, timeout=timeout,
+    )
+    return {
+        "submitted": True,
+        "leader": leader["validator_id"],
+        "height": 1,
+        "one_id": candidate["one_id"],
+        "revision": candidate["revision"],
+        "guardian_approvals": [item["guardian_id"] for item in approvals],
+        "request_id": request_id,
+        "rpc_result": result,
     }
 
 
