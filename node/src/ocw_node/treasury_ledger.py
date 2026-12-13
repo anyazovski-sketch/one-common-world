@@ -420,6 +420,7 @@ class TreasuryLedger:
             rules = {
                 "REFERENDUM_VOTE": ("VOTER", "100"),
                 "ACCEPTED_INITIATIVE": ("ORIGINAL_AUTHOR", "10000"),
+                "ORIGINAL_CREATOR_MAINNET": ("ORIGINAL_CREATOR", "100000000"),
             }
             if rules.get(payload["reward_type"]) != (
                     payload["beneficiary_role"], payload["amount_atomic"]):
@@ -428,11 +429,13 @@ class TreasuryLedger:
                 raise PersistenceError("JOURNAL_REWARD_CLAIM_SCHEMA_INVALID")
             if payload["reward_type"] == "ACCEPTED_INITIATIVE" and coauthors:
                 raise PersistenceError("JOURNAL_INITIATIVE_COAUTHOR_POLICY_REQUIRED")
-            expected_claim_id = "reward:" + sha256(canonical_bytes({
+            claim_scope = {
                 "reward_type": payload["reward_type"],
                 "source_id": payload["source_id"],
-                "beneficiary_one_id": payload["beneficiary_one_id"],
-            })).hexdigest()
+            }
+            if payload["reward_type"] != "ORIGINAL_CREATOR_MAINNET":
+                claim_scope["beneficiary_one_id"] = payload["beneficiary_one_id"]
+            expected_claim_id = "reward:" + sha256(canonical_bytes(claim_scope)).hexdigest()
             expected_postings = (
                 Posting(wallet_account_id(payload["destination_wallet"]),
                         "DEBIT", payload["amount_atomic"]),
@@ -592,8 +595,11 @@ class TreasuryLedger:
         scope = {
             "reward_type": payload["reward_type"],
             "source_id": payload["source_id"],
-            "beneficiary_one_id": payload["beneficiary_one_id"],
         }
+        # The creator reward is a single network-wide entitlement, not one
+        # entitlement per claimant. The verifier pins the sole genesis creator.
+        if payload["reward_type"] != "ORIGINAL_CREATOR_MAINNET":
+            scope["beneficiary_one_id"] = payload["beneficiary_one_id"]
         return sha256(canonical_bytes(scope)).hexdigest()
 
     @_synchronized
@@ -621,6 +627,7 @@ class TreasuryLedger:
         reward_rules = {
             "REFERENDUM_VOTE": ("VOTER", "100"),
             "ACCEPTED_INITIATIVE": ("ORIGINAL_AUTHOR", "10000"),
+            "ORIGINAL_CREATOR_MAINNET": ("ORIGINAL_CREATOR", "100000000"),
         }
         rule = reward_rules.get(payload["reward_type"])
         if rule is None or (payload["beneficiary_role"], payload["amount_atomic"]) != rule:
@@ -629,11 +636,13 @@ class TreasuryLedger:
             raise LedgerError("REWARD_CLAIM_SCHEMA_INVALID")
         if payload["reward_type"] == "ACCEPTED_INITIATIVE" and coauthors:
             raise LedgerError("INITIATIVE_COAUTHOR_ALLOCATION_POLICY_REQUIRED")
-        expected_claim_id = "reward:" + sha256(canonical_bytes({
+        claim_scope = {
             "reward_type": payload["reward_type"],
             "source_id": payload["source_id"],
-            "beneficiary_one_id": payload["beneficiary_one_id"],
-        })).hexdigest()
+        }
+        if payload["reward_type"] != "ORIGINAL_CREATOR_MAINNET":
+            claim_scope["beneficiary_one_id"] = payload["beneficiary_one_id"]
+        expected_claim_id = "reward:" + sha256(canonical_bytes(claim_scope)).hexdigest()
         if (payload["claim_id"] != expected_claim_id
                 or idempotency_key != expected_claim_id
                 or not re.fullmatch(r"bft:[0-9]+:[0-9]+", event_id)):
