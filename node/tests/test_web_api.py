@@ -362,3 +362,19 @@ def test_cors_preflight_allows_one_id_signature_headers():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+
+def test_one_id_existing_session_is_rejected_when_bft_view_is_stale():
+    import hashlib
+    import time
+
+    document, _ = make_identity()
+    service = IdentityLoginService(
+        FakeIdentityRegistry(document),
+        freshness_provider=lambda: {"fresh": False},
+    )
+    token = "test-existing-session-token"
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    service._sessions[digest] = (document["one_id"], int(time.time()) + 300)
+    assert service.authenticate(token) is None
