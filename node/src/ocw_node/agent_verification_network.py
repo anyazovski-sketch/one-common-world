@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from .ai_agent_verification import (
-    CREDENTIAL_DOMAIN, RESPONSE_DOMAIN, AgentVerificationError, ChallengeRegistry,
+    CREDENTIAL_DOMAIN, RESPONSE_DOMAIN, SESSION_DOMAIN, AgentVerificationError, ChallengeRegistry,
     _b64d, _b64e, _now, _parse_stamp, _public_key, _public_text, _stamp,
     issue_agent_challenge, verify_agent_response,
 )
@@ -46,6 +46,27 @@ class AgentNetworkError(ValueError):
 
 def _json_bytes(value: Mapping[str, Any]) -> bytes:
     return rfc8785.dumps(dict(value))
+
+
+def _verify_session_binding(identity, challenge, session_binding):
+    binding = dict(session_binding)
+    signature = binding.pop("controller_signature", None)
+    required = {"protocol", "version", "one_id", "challenge_id", "session_public_key"}
+    if set(binding) != required:
+        raise AgentNetworkError("session binding has missing or unknown fields")
+    if (binding["one_id"] != identity["one_id"] or
+        binding["one_id"] != challenge["one_id"] or
+        binding["challenge_id"] != challenge["challenge_id"] or
+        binding["session_public_key"] != challenge["session_public_key"]):
+        raise AgentNetworkError("session binding does not match the challenge")
+    if binding["protocol"] != "ocw-ai-agent-verification" or binding["version"] != "1":
+        raise AgentNetworkError("unsupported session binding protocol")
+    try:
+        _public_key(identity["controller"]["public_key"]).verify(
+            _b64d(signature, 64), SESSION_DOMAIN + rfc8785.dumps(binding)
+        )
+    except (InvalidSignature, ValueError, TypeError) as exc:
+        raise AgentNetworkError("invalid ONE ID controller session-binding signature") from exc
 
 
 def _network_stamp(value: datetime) -> str:
@@ -258,7 +279,7 @@ class HttpsVerifierPeer:
     def __init__(self, verifier_id: str, base_url: str, client: HttpsJsonClient):
         self.verifier_id, self.base_url, self.client = verifier_id, base_url, client
 
-    def attest(self, identity, challenge, response):
+    def attest(self, identity, challenge, response, session_binding):
         return self.client.request(
             self.base_url, "POST", "/v1/attestations",
             {"identity": identity, "challenge": challenge, "response": response},
@@ -277,9 +298,11 @@ class HttpsAgentVerificationTransport:
     def __init__(self, base_url: str, identity: Mapping[str, Any], ca_file: str | None = None):
         self.base_url = base_url
         self.identity = dict(identity)
+        self.session_binding = None
         self.client = HttpsJsonClient(ca_file)
 
     def request_challenge(self, session_binding):
+        self.session_binding = dict(session_binding)
         return self.client.request(
             self.base_url, "POST", "/v1/challenges",
             {"identity": self.identity, "session_binding": dict(session_binding)},
@@ -288,7 +311,8 @@ class HttpsAgentVerificationTransport:
     def submit_response(self, challenge, response):
         return self.client.request(
             self.base_url, "POST", "/v1/responses",
-            {"identity": self.identity, "challenge": dict(challenge), "response": dict(response)},
+            {"identity": self.identity, "challenge": dict(challenge), "response": dict(response),
+             "session_binding": self.session_binding},
         )
 
     def credential_status(self):
@@ -373,8 +397,9 @@ class NetworkVerificationNode:
             raise AgentNetworkError("challenge and identity ONE ID differ")
         self.store.save_challenge(challenge, identity, self.registry)
 
-    def attest(self, identity, challenge, response):
+    def attest(self, identity, challenge, response, session_binding):
         self.register_challenge(identity, challenge)
+        _verify_session_binding(identity, challenge, session_binding)
         try:
             result = verify_agent_response(
                 challenge, response,
@@ -432,16 +457,16 @@ class NetworkVerificationNode:
             raise AgentNetworkError("invalid verifier attestation signature") from exc
         return verifier_id
 
-    def submit_response(self, identity, challenge, response):
+    def submit_response(self, identity, challenge, response, session_binding):
         if self.verifier_id != self.coordinator_id:
             raise AgentNetworkError("only the pinned coordinator may finalize network credentials")
-        local = self.attest(identity, challenge, response)
+        local = self.attest(identity, challenge, response, session_binding)
         attestations = [local]
         for verifier_id, peer in self.peers.items():
             if verifier_id == self.verifier_id or verifier_id not in self.trusted_verifiers:
                 continue
             try:
-                attestations.append(peer.attest(identity, challenge, response))
+                attestations.append(peer.attest(identity, challenge, response, session_binding))
             except AgentNetworkError:
                 continue
         accepted = {}
@@ -623,9 +648,9 @@ class AgentVerifierHttpServer:
                     if self.path == "/v1/challenges":
                         result = node.issue_challenge(body["identity"], body["session_binding"])
                     elif self.path == "/v1/responses":
-                        result = node.submit_response(body["identity"], body["challenge"], body["response"])
+                        result = node.submit_response(body["identity"], body["challenge"], body["response"], body["session_binding"])
                     elif self.path == "/v1/attestations":
-                        result = node.attest(body["identity"], body["challenge"], body["response"])
+                        result = node.attest(body["identity"], body["challenge"], body["response"], body["session_binding"])
                     elif self.path == "/v1/credentials":
                         result = node.accept_credential(body["credential"])
                     elif self.path == "/v1/revocations":
