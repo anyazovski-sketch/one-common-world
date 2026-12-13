@@ -14,6 +14,8 @@ from typing import Any
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .agent_runtime import AgentRuntime
+from .agent_autonomous_maintenance import AgentAutonomousNetworkMaintenance
+from .agent_network_adapter import AgentSessionNetworkAdapter
 from .agent_session_failover import AgentNodeEndpoint, AgentSessionFailoverClient
 from .crypto import strict_json_loads
 from .one_id import (create_one_id, decrypt_private_key, encrypt_private_key,
@@ -232,6 +234,12 @@ async def _run(config_path: str) -> None:
         state_directory=state_path,
         streams=streams,
     )
+    network = AgentSessionNetworkAdapter(
+        one_id=identity["one_id"], streams=streams,
+        store=runtime.delivery_store, session_client=failover)
+    runtime.maintenance = AgentAutonomousNetworkMaintenance(
+        failover, discovery_refresh=network.refresh_discovery,
+        delivery_cycle=network.delivery_cycle, recovery_cycle=network.recovery_cycle)
     print(json.dumps({
         "status": "starting",
         "one_id": identity["one_id"],
