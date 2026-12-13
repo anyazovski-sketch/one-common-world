@@ -48,3 +48,7 @@
 /* One canonical OCW logo asset is used throughout the interface. */
 .brand-mark-image{width:150px;height:auto;max-height:70px;object-fit:contain;border-radius:0;background:transparent}.brand-name{display:none}.hero-emblem-wrap{max-width:330px}.hero-emblem{width:100%;height:auto;max-height:none;object-fit:contain}.hero-wordmark-text{display:none!important}.section-emblem{width:180px;max-width:30%;height:auto}.identity-emblem{width:180px}.profile-emblem{width:110px;height:auto;object-fit:contain;border:0;border-radius:0;background:transparent}.participant-emblem{display:none}
 @media(max-width:760px){.brand-mark-image{width:120px;max-height:56px}.hero-emblem-wrap{width:100%;max-width:260px;margin:26px auto 8px}.section-emblem,.identity-emblem{width:130px}}
+
+/* Blend the white canvas of the official logo into each page surface. */
+.brand-mark-image{background:transparent;mix-blend-mode:multiply}
+.hero-emblem,.section-emblem,.identity-emblem,.participant-emblem{mix-blend-mode:multiply}
