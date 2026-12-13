@@ -168,3 +168,43 @@ def test_consensus_applier_commits_valid_transition_and_rejects_replay(tmp_path)
     assert registry.apply_consensus_command(4, 2, command, digest) is True
     assert registry.get_current(doc["one_id"]) == rotated
     assert registry.apply_consensus_command(4, 2, command, digest) is False
+
+
+def test_consensus_prevote_validation_is_read_only_and_rejects_duplicate_genesis(tmp_path):
+    from ocw_node.bft import value_digest
+
+    doc, _, _ = make_identity()
+    registry = SQLiteRegistry(tmp_path / "pre-vote.sqlite")
+    command = {"operation": "identity.genesis", "document": doc}
+    registry.validate_consensus_command(2, 7, command, value_digest(command))
+    assert registry.get_current(doc["one_id"]) is None
+    registry.register_genesis(doc)
+    with pytest.raises(DistributedOneIDError, match="already registered"):
+        registry.validate_consensus_command(2, 8, command, value_digest(command))
+
+
+def test_consensus_prevote_validation_accepts_valid_rotation_and_rejects_stale_revision(tmp_path):
+    from ocw_node.bft import value_digest
+
+    doc, controller, _ = make_identity()
+    registry = SQLiteRegistry(tmp_path / "pre-vote-rotation.sqlite")
+    registry.register_genesis(doc)
+    replacement, _ = generate_keypair()
+    rotated = rotate_controller_key(doc, controller, replacement)
+    command = {"operation": "identity.transition", "document": rotated}
+    registry.validate_consensus_command(3, 1, command, value_digest(command))
+    assert registry.get_current(doc["one_id"]) == doc
+    with pytest.raises(DistributedOneIDError, match="stale or skips"):
+        registry.validate_consensus_command(3, 1, command, value_digest(command))
+
+
+def test_consensus_prevote_validation_rejects_transition_without_registered_identity(tmp_path):
+    from ocw_node.bft import value_digest
+
+    doc, controller, _ = make_identity()
+    replacement, _ = generate_keypair()
+    rotated = rotate_controller_key(doc, controller, replacement)
+    command = {"operation": "identity.transition", "document": rotated}
+    registry = SQLiteRegistry(tmp_path / "empty-pre-vote.sqlite")
+    with pytest.raises(DistributedOneIDError, match="not registered"):
+        registry.validate_consensus_command(1, 0, command, value_digest(command))
