@@ -48,7 +48,7 @@ class GovernanceConsensusRecovery:
     def state_document(self) -> dict[str, Any]:
         with sqlite3.connect(self.store.database) as db:
             proposals = db.execute(
-                "SELECT proposal_id,proposal_json,state,created_at,voting_started_at,closed_at,decision_json "
+                "SELECT p.proposal_id,p.proposal_json,p.state,p.created_at,p.voting_started_at,p.closed_at,p.decision_json "
                 "FROM governance_proposals p INNER JOIN governance_bft_anchors a "
                 "ON a.proposal_id=p.proposal_id ORDER BY p.proposal_id").fetchall()
             anchors = db.execute(
