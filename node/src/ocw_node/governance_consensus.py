@@ -74,10 +74,13 @@ class GovernanceConsensusIntegration:
         self.store._verify_action(proposal)
         if proposal.get("protocol") != "ocw-governance-proposal":
             raise GovernanceConsensusError("invalid proposal protocol")
-        return {"operation": PROPOSAL_SUBMIT, "proposal": dict(proposal)}
+        policy = self.policy_provider(dict(proposal))
+        if not isinstance(policy, Mapping) or self.policy_verifier(dict(proposal), dict(policy)) is not True:
+            raise GovernanceConsensusError("discussion policy is missing or not approved")
+        return {"operation": PROPOSAL_SUBMIT, "proposal": dict(proposal), "policy": dict(policy)}
 
     def validate_proposal_command(self, command: Mapping[str, Any]) -> bool:
-        if (not isinstance(command, Mapping) or set(command) != {"operation", "proposal"}
+        if (not isinstance(command, Mapping) or set(command) != {"operation", "proposal", "policy"}
                 or command.get("operation") != PROPOSAL_SUBMIT):
             raise GovernanceConsensusError("malformed proposal submission command")
         proposal = command["proposal"]
@@ -90,7 +93,7 @@ class GovernanceConsensusIntegration:
             existing = self.store.get_proposal(proposal["proposal_id"])
             if existing["proposal"] != dict(proposal):
                 raise GovernanceConsensusError("proposal ID conflicts with existing content")
-        policy = self.policy_provider(dict(proposal))
+        policy = command["policy"]
         if not isinstance(policy, Mapping) or self.policy_verifier(dict(proposal), dict(policy)) is not True:
             raise GovernanceConsensusError("discussion policy is missing or not approved")
         duration = policy.get("discussion_duration_ticks")
@@ -106,7 +109,7 @@ class GovernanceConsensusIntegration:
         proposal = dict(command["proposal"])
         proposal_id = proposal["proposal_id"]
         tick = self.tick(epoch, height)
-        policy = self.policy_provider(proposal)
+        policy = command["policy"]
         deadline = tick + policy["discussion_duration_ticks"]
         self.store.import_proposal_bundle({
             "proposal": proposal, "state": "discussion", "electorate_snapshot": [],
