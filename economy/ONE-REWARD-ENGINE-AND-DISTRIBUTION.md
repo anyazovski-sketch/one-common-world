@@ -57,11 +57,14 @@ The Python module `node/src/ocw_node/reward_engine.py` provides:
 - `RewardEligibilityPolicy`: adapter for an independently trusted verifier;
 - `ONERewardEngine.prepare_vote_reward(...)`;
 - `ONERewardEngine.prepare_initiative_reward(...)`;
+- `ONERewardEngine.prepare_creator_reward(...)` for the one-time 1,000,000 ONE Mainnet creator award.
 - `ONERewardEngine.submit_claim(...)`;
 - `ONERewardEngine.apply_bft_committed_claim(...)`.
 
 The Treasury Ledger requires `reward_eligibility_validator` to be configured before recovery and before accepting BFT commands. Every validator must use a consistent, independently trusted governance/ONE ID data view. The verifier must check the finality and semantics of the governance proof, the submission-time author/co-author snapshot, and the ONE ID-to-wallet binding; merely checking that a digest is syntactically valid is insufficient.
 
-The reference repository does not yet include a production Governance proof provider, live ONE ID registry, wallet key custody service, independent proof archive, or a production Reward Reserve funding/genesis allocation service. Test fixtures seed the reserve by an internal accounting reclassification only to test payouts; that helper is not a production funding interface.
+The creator reward uses the same BFT Treasury event path as other reward claims, with reward type `ORIGINAL_CREATOR_MAINNET`. Its deterministic scope is network-global (not beneficiary-specific), so a replay or a second claimant cannot create another entitlement. The `RewardEligibilityPolicy` requires a separate creator verifier; the Governance bridge exposes this as the optional `creator_reward_verifier` callback. This callback must verify the BFT-finalized `network.mainnet.activated` certificate, the network genesis binding, and the original creator ONE ID. If it is absent or rejects the payload, the claim fails closed. The ordinary wallet-binding verifier must also accept the creator's wallet binding.
+
+The reference repository does not yet include a production Governance proof provider, live ONE ID registry, wallet key custody service, independent proof archive, or a production Reward Reserve funding/genesis allocation service. In particular, the creator verifier and genesis-bound creator identity provider are deployment integrations, not implemented production services. Test fixtures seed the reserve by an internal accounting reclassification only to test payouts; that helper is not a production funding interface.
 
 Reward claims are a separate subsystem from OAAA Treasury allocations. They cannot debit `TREASURY_AVAILABLE` or create autonomous Treasury reservations.
