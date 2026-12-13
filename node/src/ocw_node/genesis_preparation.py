@@ -81,7 +81,7 @@ def prepare_genesis_proposal(
         ],
     }
     validator_set_hash = hashlib.sha256(
-        __import__("rfc8785").dumps(validator_statement)
+        rfc8785.dumps(validator_statement)
     ).hexdigest()
     genesis = {
         "network_id": network_id,
