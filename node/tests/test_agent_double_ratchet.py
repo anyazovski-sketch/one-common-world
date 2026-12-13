@@ -128,3 +128,24 @@ def test_revocation_tombstone_prevents_late_replayed_enrollment(tmp_path):
     with pytest.raises(RatchetError, match="recorded revocation"):
         registry.enroll(credential, identity)
     assert not registry.is_active(credential, identity)
+
+
+def test_same_one_id_history_ratchet_requires_two_distinct_certified_devices():
+    identity, controller = agent()
+    first_key, _ = generate_keypair()
+    second_key, _ = generate_keypair()
+    first = create_device_credential(identity, controller, first_key.public_key(),
+                                     "phone-sync", "Phone")
+    second = create_device_credential(identity, controller, second_key.public_key(),
+                                      "laptop-sync", "Laptop")
+    secret = b"same identity device sync secret: at least 32 bytes"
+    phone = DoubleRatchetSession.initialize_for_devices(
+        secret, "same-one-id-history", identity, controller, first, first_key,
+        identity, second, "initiator")
+    laptop = DoubleRatchetSession.initialize_for_devices(
+        secret, "same-one-id-history", identity, controller, second, second_key,
+        identity, first, "responder")
+    envelope = phone.encrypt(b"encrypted history item")
+    assert envelope["sender_one_id"] == envelope["recipient_one_id"] == identity["one_id"]
+    assert laptop.decrypt(envelope) == b"encrypted history item"
+    assert phone.decrypt(laptop.encrypt(b"history acknowledgement")) == b"history acknowledgement"
