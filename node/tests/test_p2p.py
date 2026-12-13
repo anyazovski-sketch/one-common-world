@@ -441,6 +441,10 @@ def test_agent_admission_fails_closed_when_local_bft_tip_lacks_validator_quorum(
         is_validator=True,
         validator_id="v0",
     )
+    node.trusted_peers = {
+        node_id_for_key(validator.public_key()): validator.public_key()
+        for validator in validator_keys.values()
+    }
     local_tip = {"epoch": 44, "height": 90, "value_hash": "a" * 64}
     node.certificate_store = SimpleNamespace(latest_finalized_tip=lambda: local_tip)
     node.consensus_peers = {f"v{i}": ("127.0.0.1", 9000 + i) for i in range(1, 4)}
