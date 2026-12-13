@@ -170,7 +170,7 @@ class BFTIdentitySessionRegistry:
             import rfc8785
             self._verify_controller_signature(
                 document, command["controller_signature"],
-                b"OCW-ONE-ID-LOGIN-V1\\n" + rfc8785.dumps(dict(challenge)))
+                b"OCW-ONE-ID-LOGIN-V1\n" + rfc8785.dumps(dict(challenge)))
             with self._connect() as db:
                 if db.execute("SELECT 1 FROM identity_sessions WHERE token_hash=?",
                               (command["token_hash"],)).fetchone():
@@ -234,7 +234,7 @@ class BFTIdentitySessionRegistry:
             import rfc8785
             self._verify_controller_signature(
                 document, command["signature"],
-                b"OCW-ONE-ID-REQUEST-V1\\n" + rfc8785.dumps(dict(request)))
+                b"OCW-ONE-ID-REQUEST-V1\n" + rfc8785.dumps(dict(request)))
         return True
 
     def apply_consensus_command(self, epoch: int, height: int,
