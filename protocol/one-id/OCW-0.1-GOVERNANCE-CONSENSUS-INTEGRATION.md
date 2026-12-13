@@ -72,3 +72,15 @@ A node synchronizes using `P2PNode.synchronize_governance_from_peer(peer_id, hos
 After replay reaches the peer's certified tip, the receiver compares deterministic Governance state roots. A mismatch is recorded in `governance_recovery_quarantine` and the synchronization attempt fails closed. A peer's authenticated identity or claimed state root is never sufficient to overwrite local records. The existing pinned-peer trust configuration authenticates transport only.
 
 The current implementation synchronizes the active validator epoch. Historical epoch recovery still requires the separately verified epoch-transition history and historical validator-set resolver. It does not yet provide automatic background peer selection/retry, crash/rejoin multi-validator integration tests, or an operator-independent infrastructure attestation. Legacy `governance.sync` proposal-bundle exchange remains available for bootstrap/compatibility and must not be treated as BFT-finality evidence.
+
+
+## Network partition and crash-recovery test coverage
+
+The reference test suite now includes:
+- a 2/2 partition in a four-validator committee with f=1, where neither side reaches the commit quorum;
+- a 3/1 partition, where the quorum side finalizes while the isolated validator remains uncommitted;
+- rejoining by pulling the missing contiguous commit certificate over authenticated P2P transport, verifying it, and replaying the state transition;
+- process restart after certificate import, reopening the durable BFT log, certificate archive and application registry;
+- observer recovery replaying proposal, ballot, lifecycle, decision, ruleset activation and Treasury event commands in height order, with duplicate replay remaining idempotent.
+
+These are deterministic in-process integration tests using separate SQLite databases and real BFT signatures/certificates. They are not a physical multi-host deployment, network-chaos campaign, disk power-loss test, or proof of independent validator operators. Historical validator-epoch recovery and automatic background peer retry remain outside this stage.
