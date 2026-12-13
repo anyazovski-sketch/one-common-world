@@ -109,8 +109,13 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
             time.sleep(0.1)
         assert len(committed) == 4, "BFT commit did not reach all four independent registry databases"
 
+        # Simulate one unavailable guardian; the threshold must be met by other guardians.
+        unavailable = processes[1]
+        unavailable.terminate()
+        unavailable.wait(timeout=5)
         recovery = asyncio.run(propose_recovery_demo(manifest, result["document"], timeout=20))
         assert recovery["revision"] == 2
+        assert document["nodes"][1]["validator_id"] not in recovery["guardian_approvals"]
         assert len(set(recovery["guardian_approvals"])) == 2
         recovered = set()
         recovery_deadline = time.monotonic() + 20
