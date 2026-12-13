@@ -40,8 +40,16 @@ class OneIDHistoryRecovery:
             raise OneIDHistoryRecoveryError("peer returned malformed epoch chain during quorum comparison")
         first_epoch = self.epochs.genesis_set.epoch
         active_epoch = self.certificates.engine.members.epoch
+        target_epoch = active_epoch
+        if packages:
+            last_transition = packages[-1].get("transition_certificate", {}).get("transition", {})
+            advertised_epoch = last_transition.get("to_epoch")
+            if (isinstance(advertised_epoch, bool) or not isinstance(advertised_epoch, int)
+                    or advertised_epoch < first_epoch or advertised_epoch > first_epoch + 256):
+                raise OneIDHistoryRecoveryError("peer advertised an invalid latest validator epoch")
+            target_epoch = max(target_epoch, advertised_epoch)
         histories = {}
-        for epoch in range(first_epoch, active_epoch + 1):
+        for epoch in range(first_epoch, target_epoch + 1):
             start = 0
             tip = None
             certificates = []
