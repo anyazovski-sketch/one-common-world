@@ -228,7 +228,7 @@ def creator_claim(engine, beneficiary=CREATOR_ONE_ID, certificate_digest=CREATOR
     )
 
 
-def test_creator_reward_pays_one_million_one_only_after_bft_commit():
+def test_creator_reward_pays_one_hundred_billion_one_only_after_bft_commit():
     ledger, engine, _ = setup_creator_reward_engine()
     event = creator_claim(engine)
     assert event["event_type"] == "economy.reward.claimed.v1"
