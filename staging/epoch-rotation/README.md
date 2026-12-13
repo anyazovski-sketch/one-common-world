@@ -30,13 +30,7 @@ qualification workflow.
 From the repository root:
 
 ```bash
-python -m pip install -e "node[ test ]"
-python -m pytest -ra --junitxml=epoch-rotation-staging-junit.xml node/tests
-```
-
-If editable extras syntax differs on a local shell, run from `node/`:
-
-```bash
+cd node
 python -m pip install -e ".[test]"
 python -m pytest -ra --junitxml=../epoch-rotation-staging-junit.xml
 ```
