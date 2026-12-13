@@ -147,13 +147,45 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
                 "SELECT revision FROM identities WHERE one_id=?", (one_id,)
             ).fetchone()
         assert offline_row and offline_row[0] == 1, "offline validator should remain unchanged until certified catch-up"
-        for node in document["nodes"]:
+        # The offline replica is expected to remain stale until it rejoins.
+        for index, node in enumerate(document["nodes"]):
+            if index == 1:
+                continue
             db_path = root / document["data_root"] / node["state_dir"] / "registry.sqlite3"
             with sqlite3.connect(db_path) as db:
                 consumed = db.execute(
                     "SELECT 1 FROM consumed_requests WHERE request_id=?", (recovery["request_id"],)
                 ).fetchone()
-            assert consumed, "recovery request replay protection was not replicated"
+            assert consumed, "live replicas must persist the recovery replay marker"
+
+        # Restart the returning guardian with its original durable state. Startup
+        # must pull and verify the missing BFT certificate before applying revision 2.
+        processes[1] = subprocess.Popen(
+            [sys.executable, "-m", "ocw_node.multi_process_runtime",
+             "run-validator", "--manifest", str(manifest),
+             "--validator-id", document["nodes"][1]["validator_id"]],
+            cwd=str(Path(__file__).resolve().parents[2]),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        rejoin_deadline = time.monotonic() + 20
+        while time.monotonic() < rejoin_deadline:
+            with sqlite3.connect(offline_db) as db:
+                row = db.execute(
+                    "SELECT revision FROM identities WHERE one_id=?", (one_id,)
+                ).fetchone()
+                consumed = db.execute(
+                    "SELECT 1 FROM consumed_requests WHERE request_id=?", (recovery["request_id"],)
+                ).fetchone()
+            if row and row[0] == 2 and consumed:
+                break
+            if processes[1].poll() is not None:
+                pytest.fail("returning validator exited during certified catch-up: " + processes[1].stderr.read())
+            time.sleep(0.1)
+        assert row and row[0] == 2, "returning guardian did not apply the missed certified ONE ID revision"
+        assert consumed, "returning guardian did not restore the recovery replay marker"
     finally:
         for process in processes:
             if process.poll() is None:
