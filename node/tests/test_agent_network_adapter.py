@@ -74,7 +74,7 @@ def test_adapter_rejects_wrong_one_id_and_unadmitted_session(tmp_path):
     session = FakeSession()
     session.admission = {"one_id": "other-agent"}
     adapter = AgentSessionNetworkAdapter(one_id="agent-1", streams=["chat"],
-                                          store=store, session_client=type("C", (), {"session": session})())
+                                          store=store, session_client=FakeClient(session))
     async def scenario():
         with pytest.raises(AgentNetworkAdapterError, match="another ONE ID"):
             await adapter.recovery_cycle()
@@ -85,7 +85,7 @@ def test_adapter_discovery_is_observational_without_explicit_verifier(tmp_path):
     store = AgentReliableMessageStore(tmp_path / "delivery.sqlite3")
     session = FakeSession()
     adapter = AgentSessionNetworkAdapter(one_id="agent-1", streams=["chat"],
-                                          store=store, session_client=type("C", (), {"session": session})())
+                                          store=store, session_client=FakeClient(session))
     async def scenario():
         assert await adapter.refresh_discovery() == 0
         assert adapter.last_discovery_count == 0
