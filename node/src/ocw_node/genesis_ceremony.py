@@ -160,14 +160,15 @@ def finalize_genesis_ceremony(proposal: Mapping[str, Any],
     return certificate
 
 
-def build_network_genesis_command(certificate: Mapping[str, Any]) -> dict[str, str]:
-    """Build the exact deterministic command to anchor the ceremony in BFT."""
+def build_network_genesis_command(certificate: Mapping[str, Any]) -> dict[str, Any]:
+    """Build the exact deterministic BFT command carrying the unanimous certificate."""
     verified = verify_genesis_ceremony_certificate(certificate)
     return {
         "operation": "network.genesis",
         "network_id": verified["network_id"],
         "genesis_hash": verified["genesis_hash"],
         "original_creator_one_id": certificate["genesis"]["original_creator_one_id"],
+        "ceremony_certificate": dict(certificate),
     }
 
 
