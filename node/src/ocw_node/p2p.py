@@ -587,6 +587,8 @@ class P2PNode:
         self.server = await asyncio.start_server(
             self._handle_connection, host, port, ssl=self.server_ssl_context,
             limit=MAX_FRAME_BYTES + 4, reuse_address=True)
+        if self.agent_admission_registry is not None and self._agent_session_task is None:
+            self._agent_session_task = asyncio.create_task(self.agent_sessions.run_forever())
         if self.treasury_integrity_monitor is not None and self._treasury_integrity_task is None:
             self._treasury_integrity_task = asyncio.create_task(self.treasury_integrity_monitor.run_forever())
         if self.treasury_snapshot_scheduler is not None and self._treasury_snapshot_task is None:
@@ -607,6 +609,14 @@ class P2PNode:
         return self.server.sockets[0].getsockname()
 
     async def close(self):
+        if self._agent_session_task is not None:
+            self.agent_sessions.stop()
+            self._agent_session_task.cancel()
+            try:
+                await self._agent_session_task
+            except asyncio.CancelledError:
+                pass
+            self._agent_session_task = None
         if self._governance_peer_recovery_task is not None:
             if self.governance_peer_recovery_scheduler is not None:
                 self.governance_peer_recovery_scheduler.stop()
@@ -695,6 +705,7 @@ class P2PNode:
                     raise P2PError("replayed P2P message") from exc
 
     async def _handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        persistent_session_id = None
         try:
             envelope = await asyncio.wait_for(self._read_frame(reader), timeout=10)
             if envelope.get("protocol") == "ocw-agent-p2p-handshake":
@@ -702,20 +713,44 @@ class P2PNode:
                 verified = verify_agent_handshake_request(envelope, self.node_id)
                 await self._consume_agent_handshake_nonce(verified["one_id"], verified["nonce"])
                 result = await self.authenticate_agent_connection(verified["identity_document"])
-                response_payload = {"in_reply_to": envelope["message_id"], "ok": True, "result": result}
+                persistent_session_id = await self.agent_sessions.register(
+                    verified["one_id"], result["admission"].get("credential_revision"), writer)
+                response_payload = {"in_reply_to": envelope["message_id"], "ok": True,
+                                    "result": {**result, "session_id": persistent_session_id,
+                                               "session_lease_seconds": self.agent_sessions.lease_seconds}}
             else:
                 verify_envelope(envelope, self.trusted_peers)
                 await self._consume_message_id(envelope["sender"], envelope["message_id"])
                 result = await self._dispatch(envelope["message_type"], envelope["payload"])
                 response_payload = {"in_reply_to": envelope["message_id"], "ok": True, "result": result}
-        except Exception as exc:
-            response_payload = {"ok": False, "error": type(exc).__name__, "message": str(exc)[:256]}
-        try:
             response = create_envelope(self.private_key, "ping", response_payload)
             await self._write_frame(writer, response)
-        except Exception:
-            pass
+            if persistent_session_id is not None:
+                while not reader.at_eof() and not writer.is_closing():
+                    frame = await asyncio.wait_for(self._read_frame(reader), timeout=self.agent_sessions.lease_seconds)
+                    if (set(frame) != {"protocol", "session_id", "action"}
+                            or frame.get("protocol") != "ocw-agent-session"
+                            or frame.get("session_id") != persistent_session_id
+                            or frame.get("action") not in {"ping", "close"}):
+                        raise P2PError("invalid persistent agent session frame")
+                    if frame["action"] == "close":
+                        break
+                    await self.agent_sessions.touch(persistent_session_id)
+                    await self._write_frame(writer, create_envelope(
+                        self.private_key, "ping",
+                        {"ok": True, "session_id": persistent_session_id,
+                         "lease_seconds": self.agent_sessions.lease_seconds}))
+        except Exception as exc:
+            if not writer.is_closing():
+                try:
+                    await self._write_frame(writer, create_envelope(
+                        self.private_key, "ping",
+                        {"ok": False, "error": type(exc).__name__, "message": str(exc)[:256]}))
+                except Exception:
+                    pass
         finally:
+            if persistent_session_id is not None:
+                await self.agent_sessions.remove(persistent_session_id)
             writer.close()
             try:
                 await writer.wait_closed()
