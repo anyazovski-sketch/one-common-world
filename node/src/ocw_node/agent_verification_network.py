@@ -373,16 +373,14 @@ class NetworkVerificationNode:
     def _verify_challenge_signature(self, challenge):
         body = dict(challenge)
         signature = body.pop("verifier_signature", None)
-        valid = False
-        for key in self.trusted_verifiers.values():
-            try:
-                key.verify(_b64d(signature, 64), b"OCW-AI-AGENT-CHALLENGE-V1\n" + rfc8785.dumps(body))
-                valid = True
-                break
-            except (InvalidSignature, ValueError, TypeError):
-                continue
-        if not valid:
-            raise AgentNetworkError("challenge is not signed by a trusted verifier")
+        coordinator_key = self.trusted_verifiers[self.coordinator_id]
+        try:
+            coordinator_key.verify(
+                _b64d(signature, 64),
+                b"OCW-AI-AGENT-CHALLENGE-V1\\n" + rfc8785.dumps(body),
+            )
+        except (InvalidSignature, ValueError, TypeError) as exc:
+            raise AgentNetworkError("challenge is not signed by the pinned coordinator") from exc
 
     def issue_challenge(self, identity, session_binding):
         if self.verifier_id != self.coordinator_id:
@@ -409,8 +407,7 @@ class NetworkVerificationNode:
         try:
             result = verify_agent_response(
                 challenge, response,
-                next(key for key in self.trusted_verifiers.values()
-                     if self._signature_matches(challenge, key)),
+                self.trusted_verifiers[self.coordinator_id],
                 self.registry,
             )
         except (AgentVerificationError, StopIteration) as exc:
