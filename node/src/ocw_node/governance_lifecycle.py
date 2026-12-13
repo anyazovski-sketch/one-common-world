@@ -20,7 +20,7 @@ class GovernanceLifecycleScheduler:
     derive from proposal creation, not local polling jitter.
     """
     def __init__(self, governance_store, policy_provider, policy_verifier,
-                 interval_seconds: float = 2.0):
+                 interval_seconds: float = 2.0, consensus_integration=None):
         if (governance_store is None or not callable(policy_provider)
                 or not callable(policy_verifier)):
             raise GovernanceLifecycleError(
@@ -29,6 +29,9 @@ class GovernanceLifecycleScheduler:
                 or interval_seconds <= 0):
             raise GovernanceLifecycleError("interval_seconds must be positive")
         self.governance_store = governance_store
+        self.consensus = consensus_integration
+        if self.consensus is not None and getattr(self.consensus, "store", None) is not governance_store:
+            raise GovernanceLifecycleError("Consensus Integration must use the scheduler Governance Store")
         self.policy_provider = policy_provider
         self.policy_verifier = policy_verifier
         self.interval_seconds = float(interval_seconds)
@@ -42,6 +45,22 @@ class GovernanceLifecycleScheduler:
         if getattr(node, "consensus_engine", None) is None or getattr(node, "rules_engine", None) is None:
             raise GovernanceLifecycleError("automatic lifecycle requires BFT and Constitutional Rules Engine")
         self.node = node
+
+    def validate_consensus_command(self, command, epoch, height):
+        if self.consensus is None:
+            raise GovernanceLifecycleError("BFT Governance Consensus Integration is not configured")
+        try:
+            return self.consensus.validate_lifecycle_command(epoch, height, command)
+        except Exception as exc:
+            raise GovernanceLifecycleError(str(exc)) from exc
+
+    def apply_consensus_command(self, epoch, height, command, digest):
+        if self.consensus is None:
+            raise GovernanceLifecycleError("BFT Governance Consensus Integration is not configured")
+        try:
+            return self.consensus.apply_lifecycle_command(epoch, height, command, digest)
+        except Exception as exc:
+            raise GovernanceLifecycleError(str(exc)) from exc
 
     @staticmethod
     def _positive_duration(value: Any, label: str) -> int:
@@ -225,6 +244,33 @@ class GovernanceLifecycleScheduler:
             return 0
         if self.node.certificate_store is None:
             raise GovernanceLifecycleError("BFT commit certificate archive is required")
+        if self.consensus is not None:
+            self.node.rules_engine.require_bootstrap_verified()
+            epoch = engine.members.epoch
+            height = self.node.certificate_store.next_missing_height()
+            changed = 0
+            offset = 0
+            while True:
+                page = self.governance_store.export_proposals(limit=100, offset=offset)
+                if not page:
+                    break
+                for bundle in page:
+                    if not bundle:
+                        continue
+                    proposal_id = bundle["proposal"]["proposal_id"]
+                    try:
+                        command = self.consensus.lifecycle_command(bundle, epoch, height)
+                        if command is None:
+                            self.last_errors.pop(proposal_id, None)
+                            continue
+                        await self.node.submit_governance_lifecycle_transition(command, height)
+                        return 1
+                    except Exception as exc:
+                        self.last_errors[proposal_id] = str(exc)[:500]
+                if len(page) < 100:
+                    break
+                offset += len(page)
+            return changed
         current = int(time.time()) if now is None else now
         if isinstance(current, bool) or not isinstance(current, int) or current < 0:
             raise GovernanceLifecycleError("scheduler time must be a non-negative integer")
