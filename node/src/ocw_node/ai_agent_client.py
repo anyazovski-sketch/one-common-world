@@ -12,7 +12,7 @@ import getpass
 import hashlib
 import json
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping, Protocol
 
@@ -33,6 +33,7 @@ from .ai_agent_verification import (
     _stamp,
     create_session_binding,
     sign_agent_response,
+    verify_verification_credential,
 )
 from .one_id import decrypt_private_key, encrypt_private_key, verify_one_id
 
@@ -177,7 +178,7 @@ class AgentVerificationClient:
             raise AgentClientError("challenge is bound to another session key")
         now = datetime.now(timezone.utc)
         issued, expires = _parse_stamp(body["issued_at"]), _parse_stamp(body["expires_at"])
-        if not issued <= now < expires or expires - issued > __import__("datetime").timedelta(minutes=15):
+        if not issued <= now < expires or expires - issued > timedelta(minutes=15):
             raise AgentClientError("challenge is expired or has invalid lifetime")
         _b64d(body["nonce"], 32)
         if not isinstance(body["tasks"], dict):
@@ -251,7 +252,14 @@ class AgentVerificationClient:
         """Perform the complete request/answer/submit exchange using a supplied transport."""
         challenge = transport.request_challenge(self.request_envelope())
         response = self.answer_challenge(challenge)
-        return transport.submit_response(challenge, response)
+        credential = transport.submit_response(challenge, response)
+        try:
+            verify_verification_credential(
+                credential, self.verifier_public_key, expected_one_id=self.one_id
+            )
+        except AgentVerificationError as exc:
+            raise AgentClientError("verifier returned an invalid credential: " + str(exc)) from exc
+        return credential
 
 
 def respond_to_challenge_file(
@@ -297,6 +305,11 @@ def respond_to_challenge_file(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Autonomous ONE COMMON WORLD AI-agent verification client")
     sub = parser.add_subparsers(dest="command", required=True)
+    prepare = sub.add_parser("prepare", help="create an encrypted ephemeral session key and signed binding")
+    prepare.add_argument("--one-id", required=True)
+    prepare.add_argument("--controller-key", required=True)
+    prepare.add_argument("--session-key", required=True)
+    prepare.add_argument("--binding-output", required=True)
     respond = sub.add_parser("respond", help="execute a verifier challenge and sign the response")
     respond.add_argument("--one-id", required=True)
     respond.add_argument("--challenge", required=True)
@@ -304,12 +317,40 @@ def main() -> None:
     respond.add_argument("--verifier-public-key", required=True, help="unpadded base64url Ed25519 public key")
     respond.add_argument("--output", required=True)
     args = parser.parse_args()
-    password = getpass.getpass("Agent session-key passphrase: ")
-    result = respond_to_challenge_file(
-        args.one_id, args.challenge, args.session_key, password, args.output,
-        args.verifier_public_key,
-    )
-    print(json.dumps(result, sort_keys=True, indent=2))
+    if args.command == "prepare":
+        identity = _load_json(args.one_id)
+        controller_password = getpass.getpass("ONE ID controller-key passphrase: ")
+        session_password = getpass.getpass("New session-key passphrase (minimum 14 characters): ")
+        confirmation = getpass.getpass("Confirm session-key passphrase: ")
+        if session_password != confirmation:
+            raise SystemExit("Session-key passphrases do not match")
+        try:
+            controller = decrypt_private_key(
+                Path(args.controller_key).expanduser().read_bytes(),
+                controller_password.encode("utf-8"),
+            )
+            result = create_agent_session(
+                identity, controller, args.session_key, session_password
+            )
+        except (OSError, ValueError) as exc:
+            raise SystemExit("Could not prepare agent session: " + str(exc)) from exc
+        _write_new(
+            args.binding_output,
+            (json.dumps(result, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+        )
+        print(json.dumps({
+            "status": "session_prepared",
+            "one_id": result["one_id"],
+            "challenge_id": result["challenge_id"],
+            "binding_file": str(Path(args.binding_output).resolve()),
+        }, sort_keys=True, indent=2))
+    else:
+        password = getpass.getpass("Agent session-key passphrase: ")
+        result = respond_to_challenge_file(
+            args.one_id, args.challenge, args.session_key, password, args.output,
+            args.verifier_public_key,
+        )
+        print(json.dumps(result, sort_keys=True, indent=2))
 
 
 if __name__ == "__main__":
