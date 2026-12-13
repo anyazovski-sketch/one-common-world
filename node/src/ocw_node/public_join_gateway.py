@@ -315,3 +315,144 @@ class PublicJoinGateway:
             raise PublicJoinGatewayError("TLS 1.2 or newer is required")
         return await asyncio.start_server(self.handle_http, host, port, ssl=ssl_context,
                                            limit=self.max_body_bytes + 16384)
+
+
+class BFTNodeAdmissionRegistry:
+    """Replica-local node admission projection; writes only after a BFT commit callback."""
+
+    def __init__(self, database: str | Path, manifest: Mapping[str, Any],
+                 trusted_validators: Mapping[str, Ed25519PublicKey], quorum: int):
+        if len(trusted_validators) < 4:
+            raise PublicJoinGatewayError("at least four validator keys are required")
+        minimum = (2 * len(trusted_validators)) // 3 + 1
+        if isinstance(quorum, bool) or not isinstance(quorum, int) or not minimum <= quorum <= len(trusted_validators):
+            raise PublicJoinGatewayError("invalid BFT node admission approval quorum")
+        self.database = str(database)
+        self.manifest = dict(manifest)
+        self.trusted_validators = dict(trusted_validators)
+        self.quorum = quorum
+        with closing(self._connect()) as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS admitted_nodes (
+                    node_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE,
+                    public_key TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL,
+                    role TEXT NOT NULL, bft_epoch INTEGER NOT NULL, bft_height INTEGER NOT NULL,
+                    value_hash TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS node_admission_history (
+                    bft_epoch INTEGER NOT NULL, bft_height INTEGER NOT NULL,
+                    value_hash TEXT NOT NULL, command_json BLOB NOT NULL,
+                    PRIMARY KEY(bft_epoch,bft_height)
+                );
+            """)
+
+    def _connect(self):
+        db = sqlite3.connect(self.database, timeout=15, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA busy_timeout=15000")
+        return db
+
+    def _validate(self, command: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+        if not isinstance(command, Mapping) or set(command) != {
+            "operation", "request_id", "join_request", "approvals", "assigned_role"
+        }:
+            raise PublicJoinGatewayError("malformed BFT node admission command")
+        if command["operation"] != "network.node.admit" or command["assigned_role"] != "observer":
+            raise PublicJoinGatewayError("new nodes may only be admitted as observers")
+        request = command["join_request"]
+        try:
+            checked = verify_node_join_request(request, self.manifest,
+                                               max_age_seconds=86400)
+        except (NetworkBootstrapError, TypeError, ValueError) as exc:
+            raise PublicJoinGatewayError("join request invalid at BFT validation: " + str(exc)) from exc
+        request_id = _request_digest(request)
+        if command["request_id"] != request_id:
+            raise PublicJoinGatewayError("request ID does not match signed join request")
+        approvals = command["approvals"]
+        if not isinstance(approvals, list):
+            raise PublicJoinGatewayError("approvals must be a list")
+        seen = set()
+        valid = []
+        for approval in approvals:
+            if not isinstance(approval, Mapping):
+                raise PublicJoinGatewayError("malformed validator approval")
+            validator_id = approval.get("validator_id")
+            key = self.trusted_validators.get(validator_id)
+            if key is None or validator_id in seen:
+                raise PublicJoinGatewayError("unknown or duplicate validator approval")
+            if approval.get("protocol") != "ocw-public-join-approval" or approval.get("version") != "1":
+                raise PublicJoinGatewayError("unsupported validator approval")
+            if approval.get("decision") != "approve" or approval.get("request_digest") != request_id:
+                raise PublicJoinGatewayError("validator did not approve this exact request")
+            issued = approval.get("issued_at")
+            if isinstance(issued, bool) or not isinstance(issued, int) or abs(int(time.time()) - issued) > 86400:
+                raise PublicJoinGatewayError("validator approval expired")
+            body = {k: approval[k] for k in (
+                "protocol", "version", "validator_id", "request_digest", "decision", "issued_at"
+            )}
+            try:
+                key.verify(_b64d(approval.get("signature"), "approval signature"),
+                           APPROVAL_DOMAIN + rfc8785.dumps(body))
+            except (InvalidSignature, ValueError) as exc:
+                raise PublicJoinGatewayError("validator approval signature invalid") from exc
+            seen.add(validator_id)
+            valid.append(dict(approval))
+        if len(valid) < self.quorum:
+            raise PublicJoinGatewayError("BFT node admission lacks validator approval quorum")
+        return checked["node_id"], {"request_id": request_id, "join_request": dict(request),
+                                     "approvals": valid, "assigned_role": "observer"}
+
+    def validate_consensus_command(self, epoch: int, height: int,
+                                   command: Mapping[str, Any], value_hash: str) -> bool:
+        node_id, normalized = self._validate(command)
+        if hashlib.sha256(rfc8785.dumps(dict(command))).hexdigest() != value_hash:
+            raise PublicJoinGatewayError("BFT node admission value hash mismatch")
+        with closing(self._connect()) as db:
+            existing = db.execute("SELECT value_hash FROM node_admission_history WHERE bft_epoch=? AND bft_height=?",
+                                  (epoch, height)).fetchone()
+            if existing and existing["value_hash"] != value_hash:
+                raise PublicJoinGatewayError("conflicting node admission at BFT position")
+            admitted = db.execute("SELECT request_id FROM admitted_nodes WHERE node_id=?", (node_id,)).fetchone()
+            if admitted and admitted["request_id"] != normalized["request_id"]:
+                raise PublicJoinGatewayError("node ID has already been admitted by another request")
+        return True
+
+    def apply_consensus_command(self, epoch: int, height: int,
+                                command: Mapping[str, Any], value_hash: str) -> bool:
+        node_id, normalized = self._validate(command)
+        if hashlib.sha256(rfc8785.dumps(dict(command))).hexdigest() != value_hash:
+            raise PublicJoinGatewayError("BFT node admission value hash mismatch")
+        request = normalized["join_request"]
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute("SELECT value_hash FROM node_admission_history WHERE bft_epoch=? AND bft_height=?",
+                               (epoch, height)).fetchone()
+            if prior:
+                if prior["value_hash"] != value_hash:
+                    db.execute("ROLLBACK")
+                    raise PublicJoinGatewayError("conflicting finalized node admission at BFT position")
+                db.execute("COMMIT")
+                return False
+            existing = db.execute("SELECT request_id FROM admitted_nodes WHERE node_id=?", (node_id,)).fetchone()
+            if existing and existing["request_id"] != normalized["request_id"]:
+                db.execute("ROLLBACK")
+                raise PublicJoinGatewayError("node ID already has a different finalized admission")
+            db.execute("""INSERT OR IGNORE INTO admitted_nodes
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (node_id, normalized["request_id"], request["public_key"], request["host"],
+                 request["port"], "observer", epoch, height, value_hash))
+            db.execute("INSERT INTO node_admission_history VALUES(?,?,?,?)",
+                       (epoch, height, value_hash, rfc8785.dumps(dict(command))))
+            db.execute("COMMIT")
+        return True
+
+    def status(self, node_id: str) -> dict[str, Any]:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT * FROM admitted_nodes WHERE node_id=?", (node_id,)).fetchone()
+        if row is None:
+            return {"node_id": node_id, "status": "not_admitted", "admitted": False}
+        return {"node_id": row["node_id"], "status": "active", "admitted": True,
+                "role": row["role"], "bft_epoch": row["bft_epoch"],
+                "bft_height": row["bft_height"], "request_id": row["request_id"]}
