@@ -1405,7 +1405,7 @@ The Public Join Gateway exposes `GET /healthz` for a minimal TLS-protected liste
 ## Browser API and ONE ID operations backed by the running P2P node
 
 Set `OCW_WEB_API_PORT=8765` before starting a configured `P2PNode` to start
-the read-only HTTP API in the same asyncio process. By default it binds to
+the browser HTTP API in the same asyncio process. By default it binds to
 `127.0.0.1`; keep it behind a TLS reverse proxy for public browser access.
 Set `OCW_WEB_API_ALLOWED_ORIGINS` to a comma-separated exact origin allowlist,
 for example `https://anyazovski-sketch.github.io`. Optional settings:
