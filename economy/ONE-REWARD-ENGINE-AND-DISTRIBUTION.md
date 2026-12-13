@@ -48,7 +48,7 @@ Therefore, the reference implementation rejects an initiative claim when the sub
 
 The project has adopted a separate creator reward of **1,000,000 ONE**, payable exclusively to the original creator of ONE COMMON WORLD. The beneficiary must be bound to the original creator's ONE ID by an auditable genesis decision record. This reward is not shared with later developers or a development team.
 
-The trigger, eligibility evidence, payment timing, and genesis reserve funding record have not yet been adopted. Accordingly, this reward is deliberately excluded from `ONERewardEngine`, has no claim type or automatic trigger, and MUST NOT be paid until a separate versioned decision approves all outstanding conditions. It must be funded only from existing, explicitly allocated Reward Reserve funds; it MUST NOT cause new ONE emission or debit the ONE Treasury.
+The approved trigger is successful ONE COMMON WORLD Mainnet launch, evidenced by a BFT-finalized `network.mainnet.activated` record bound to the network genesis and validator epoch. The one-time payment becomes eligible only after that finality and must be sent to the creator's genesis-bound ONE ID from explicitly funded existing Reward Reserve funds. The creator reward remains deliberately excluded from `ONERewardEngine`: no claim type or automatic payout is implemented yet. Genesis reserve funding/custody and the production proof verifier remain deployment requirements. See [ONE Creator Reward Decision](ONE-CREATOR-REWARD-DECISION.md).
 
 ## 6. Trust boundaries and production requirements
 
