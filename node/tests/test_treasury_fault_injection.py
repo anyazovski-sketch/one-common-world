@@ -86,7 +86,8 @@ def test_invalid_signature_is_rejected_without_treasury_side_effects(tmp_path):
     _members, _keys, nodes, ledgers = _cluster(tmp_path)
     message = nodes["v0"].propose(0, _command())[0]
     forged = dict(message)
-    forged["signature"] = "A" + forged["signature"][1:]
+    replacement_prefix = "A" if forged["signature"][0] != "A" else "B"
+    forged["signature"] = replacement_prefix + forged["signature"][1:]
 
     with pytest.raises(BFTError, match="signature"):
         nodes["v1"].receive(forged)
