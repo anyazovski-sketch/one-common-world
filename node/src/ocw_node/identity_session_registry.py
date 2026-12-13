@@ -79,6 +79,14 @@ class BFTIdentitySessionRegistry:
             raise IdentitySessionRegistryError("unsupported identity session operation")
         if value_digest(dict(command)) != digest:
             raise IdentitySessionRegistryError("identity session command digest mismatch")
+        with self._connect() as db:
+            prior_command = db.execute(
+                "SELECT command_hash FROM identity_session_commands WHERE command_id=?",
+                (command["command_id"],)).fetchone()
+        if prior_command is not None:
+            if prior_command["command_hash"] != digest:
+                raise IdentitySessionRegistryError("identity session command ID collision")
+            return True
         operation = command["operation"]
         common = {"operation", "command_id"}
         if not isinstance(command.get("command_id"), str) or not re.fullmatch(
