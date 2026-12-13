@@ -371,7 +371,7 @@ class NetworkVerificationNode:
             "one_id": result["one_id"],
             "challenge_id": result["challenge_id"],
             "response_digest": result["response_digest"],
-            "verified_at": _network_stamp(_now()),
+            "verified_at": _network_network_stamp(_now()),
             "status": "verified_agent",
         }
         attestation = dict(body)
