@@ -1359,8 +1359,15 @@ class P2PNode:
             if not isinstance(value, Mapping) or value.get("operation") not in {
                     "identity.genesis", "identity.transition", "validator.epoch_transition",
                     "governance.decision", "governance.ruleset.activate", "treasury.ledger_event",
-                    "treasury.snapshot.checkpoint", "network.genesis"}:
+                    "treasury.snapshot.checkpoint", "network.genesis",
+                    "identity.device.enroll", "identity.device.revoke"}:
                 raise P2PError("unsupported consensus command")
+            if value.get("operation") in {"identity.device.enroll", "identity.device.revoke"}:
+                try:
+                    self.agent_device_registry.validate_consensus_command(
+                        self.consensus_engine.members.epoch, height, value, value_digest(value))
+                except Exception as exc:
+                    raise P2PError("ONE ID device command rejected before BFT proposal: " + str(exc)) from exc
             if value.get("operation") == "governance.ruleset.activate":
                 if self.rules_engine is None:
                     raise P2PError("Constitutional Rules Engine is not configured")
