@@ -1278,6 +1278,43 @@ class P2PNode:
             writer.close()
             await writer.wait_closed()
 
+    async def synchronize_one_id_from_peer(self, peer_id: str, host: str, port: int,
+                                               limit: int = 100) -> dict[str, Any]:
+        """Catch up this replica from a pinned peer using contiguous BFT commit certificates.
+
+        The certificate archive verifies quorum signatures before import. Registry
+        application is transactional per finalized command and rejects revision gaps,
+        stale transitions, replayed recovery requests and conflicting consensus slots.
+        """
+        self._require_bootstrap_ready()
+        if self.consensus_engine is None or self.certificate_store is None or self.registry is None:
+            raise P2PError("ONE ID BFT synchronization requires consensus, certificate archive and registry")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise P2PError("ONE ID synchronization limit must be between 1 and 100")
+        total_applied = 0
+        total_imported = 0
+        for _ in range(100):
+            before = self.certificate_store.next_missing_height()
+            try:
+                imported = await async_sync_from_peer(
+                    self.certificate_store, self, peer_id, host, port, limit=limit)
+            except (CommitCertificateError, P2PError) as exc:
+                raise P2PError("certified ONE ID history synchronization rejected: " + str(exc)) from exc
+            after = self.certificate_store.next_missing_height()
+            total_applied += imported
+            total_imported += max(0, after - before)
+            if after == before or after - before < limit:
+                return {
+                    "peer_id": peer_id,
+                    "epoch": self.consensus_engine.members.epoch,
+                    "start_height": before,
+                    "next_missing_height": after,
+                    "certificates_imported": total_imported,
+                    "commands_applied": total_applied,
+                    "complete": True,
+                }
+        raise P2PError("ONE ID synchronization exceeded the 100-page safety bound")
+
     async def synchronize_governance_from_peer(self, peer_id: str, host: str, port: int,
                                                limit: int = 100) -> dict[str, Any]:
         """Recover BFT-finalized Governance history from a pinned peer."""
