@@ -25,9 +25,9 @@ Then open `http://localhost:8000`.
 
 This is a front-end prototype. Demo posts remain in the current browser page and are not sent to a server. Participant cards and network indicators are sample content, not live registry or BFT data. The wallet does not hold funds or sign transactions. No private keys, passwords, or recovery phrases should be entered.
 
-The UI will be connected to authenticated ONE COMMON WORLD APIs only after their production contracts, authorization rules, and network-health semantics are ready.
+The UI uses a small set of explicit API contracts for network status and ONE ID registration. Production login sessions, browser key custody, social posting, and wallet operations remain unavailable until their security and distributed-state contracts are complete.
 
-## Подключение к API узла (read-only)
+## Подключение к API узла
 
 Скопируйте `config.example.js` в `config.js` и укажите публичный HTTPS-адрес
 развёрнутого OCW Web API:
@@ -39,9 +39,8 @@ window.OCW_CONFIG = {
 ```
 
 Не указывайте приватные ключи, пароли или токены в этом файле: он публикуется
-вместе со статическим сайтом. Текущий API предоставляет только health и
-неподтверждённое состояние сети; публикации, ONE ID, кошелёк и BFT-операции
-пока не подключены.
+вместе со статическим сайтом. API предоставляет health, BFT freshness и
+BFT-gated ONE ID registration. Социальные публикации и кошелёк пока не подключены.
 
 
 ## ONE ID registration from the browser
