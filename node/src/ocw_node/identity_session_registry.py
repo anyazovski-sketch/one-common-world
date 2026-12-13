@@ -147,6 +147,17 @@ class BFTIdentitySessionRegistry:
         command_id = command["command_id"]
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            ledger = db.execute(
+                "SELECT value_hash FROM consensus_applied WHERE epoch=? AND height=?",
+                (epoch, height)).fetchone()
+            if ledger is not None and ledger["value_hash"] != digest:
+                db.rollback()
+                raise IdentitySessionRegistryError("conflicting command at an occupied BFT height")
+            if ledger is None:
+                db.execute(
+                    "INSERT INTO consensus_applied(epoch,height,value_hash,applied_at) "
+                    "VALUES(?,?,?,datetime('now'))",
+                    (epoch, height, digest))
             prior = db.execute(
                 "SELECT command_hash FROM identity_session_commands WHERE command_id=?",
                 (command_id,)).fetchone()
