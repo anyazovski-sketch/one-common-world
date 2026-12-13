@@ -214,6 +214,44 @@
     }
   });
 
+  const recoveryForm = document.getElementById("identity-recovery-form");
+  recoveryForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    try {
+      const documentFile = document.getElementById("identity-recovery-document").files[0];
+      if (!documentFile) throw new Error("previous_identity_document_required");
+      const previousDocument = JSON.parse(await documentFile.text());
+      const guardianCustodyFiles = [];
+      for (let index = 1; index <= 3; index += 1) {
+        const file = document.getElementById("identity-recovery-guardian-" + index).files[0];
+        const passphrase = document.getElementById("identity-recovery-password-" + index).value;
+        if (!file && !passphrase) continue;
+        if (!file || !passphrase) throw new Error("guardian_file_and_password_required");
+        guardianCustodyFiles.push({
+          payload: JSON.parse(await file.text()),
+          passphrase
+        });
+      }
+      const newPassword = document.getElementById("identity-recovery-new-password").value;
+      const confirmation = document.getElementById("identity-recovery-new-confirmation").value;
+      if (newPassword !== confirmation) throw new Error("controller_password_mismatch");
+      identityNotice.textContent = "Проверяем файлы хранителей и формируем подписанный переход. Закрытые ключи остаются в браузере…";
+      const recovered = await window.OCWIdentity.recoverIdentity(
+        identityApiBase(), previousDocument, newPassword, guardianCustodyFiles);
+      document.getElementById("identity-login-one-id").value = recovered.document.one_id;
+      recoveryForm.reset();
+      recoveryForm.closest("details").open = false;
+      identityNotice.textContent = "Восстановление ONE ID подтверждено BFT-реестром: " +
+        recovered.document.one_id + " · новая ревизия " + recovered.document.revision +
+        ". Войдите с новым паролем ключа управления.";
+      loginForm.hidden = false;
+      createForm.hidden = true;
+      notify("Восстановление ONE ID завершено.");
+    } catch (error) {
+      identityNotice.textContent = identityMessage(error);
+    }
+  });
+
   document.getElementById("identity-sign-test").addEventListener("click", async () => {
     try {
       const result = await window.OCWIdentity.signedFetch(identityApiBase(),
