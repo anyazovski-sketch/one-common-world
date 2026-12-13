@@ -104,6 +104,8 @@ class UnifiedNodeBootstrap:
         treasury_audit_timeout: float = 10.0,
         genesis_trust_manifest: Mapping[str, Any] | None = None,
         genesis_trust_public_key: str | None = None,
+        genesis_ceremony_certificate: Mapping[str, Any] | None = None,
+        expected_genesis_ceremony_digest: str | None = None,
     ):
         self.node = node
         self.peer_id = peer_id
