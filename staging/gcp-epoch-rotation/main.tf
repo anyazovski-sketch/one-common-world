@@ -80,7 +80,6 @@ resource "google_kms_crypto_key" "validator_signing" {
   name            = "validator-${replace(each.key, "-", "")}-ed25519"
   key_ring        = google_kms_key_ring.regional[local.validator_regions[each.key]].id
   purpose         = "ASYMMETRIC_SIGN"
-  rotation_period = "7776000s"
   version_template {
     algorithm        = "EC_SIGN_ED25519"
     protection_level = "SOFTWARE"
