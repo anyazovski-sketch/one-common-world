@@ -95,6 +95,23 @@
   const sessionPanel = document.getElementById("identity-session-panel");
   const identityNotice = document.getElementById("identity-notice");
   let pendingIdentityId = null;
+  const pendingRegistrationButton = document.getElementById("identity-register-pending");
+
+  pendingRegistrationButton.addEventListener("click", async () => {
+    try {
+      const base = identityApiBase();
+      const oneId = pendingIdentityId || document.getElementById("identity-login-one-id").value.trim();
+      const identityDocument = await window.OCWIdentity.getLocalIdentity(oneId);
+      if (!identityDocument) throw new Error("local_identity_not_found");
+      identityNotice.textContent = "Отправляем публичный документ и ожидаем BFT-финализацию…";
+      const result = await window.OCWIdentity.registerIdentity(base, identityDocument);
+      pendingRegistrationButton.hidden = true;
+      identityNotice.textContent = "ONE ID подтверждён BFT-реестром: " + result.one_id + ".";
+      notify("ONE ID зарегистрирован в BFT-реестре.");
+    } catch (error) {
+      identityNotice.textContent = identityMessage(error);
+    }
+  });
 
   document.querySelectorAll("[data-identity-action]").forEach(button => button.addEventListener("click", () => {
     const register = button.dataset.identityAction === "register";
@@ -142,10 +159,12 @@
         base = identityApiBase();
       } catch (error) {
         identityNotice.textContent += identityMessage(error);
+        pendingRegistrationButton.hidden = false;
         return;
       }
       identityNotice.textContent += "Отправляем только публичный документ и ожидаем BFT-финализацию…";
       const result = await window.OCWIdentity.registerIdentity(base, created.document);
+      pendingRegistrationButton.hidden = true;
       identityNotice.textContent = "ONE ID зарегистрирован и подтверждён BFT-реестром: " +
         result.one_id + (Number.isInteger(result.height) ? " · высота " + result.height : "") +
         ". Теперь выполните вход с заданным паролем.";
@@ -155,6 +174,7 @@
     } catch (error) {
       identityNotice.textContent = identityMessage(error);
       if (pendingIdentityId) {
+        pendingRegistrationButton.hidden = false;
         identityNotice.textContent += " Локальная копия сохранена: " + pendingIdentityId +
           ". Её можно зарегистрировать позже, когда API будет доступен.";
       }
