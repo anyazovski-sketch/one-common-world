@@ -52,6 +52,9 @@ def test_discovery_rejects_bad_bft_tip_and_stale_tip_rollback(tmp_path):
     older = {"epoch": 0, "height": 9, "value_hash": f"{9:064x}"}
     with pytest.raises(DiscoveryError, match="rollback"):
         discovery.accept(item["advertisement"], older, now=1050)
+    equivocation = {"epoch": 0, "height": 10, "value_hash": "f" * 64}
+    with pytest.raises(DiscoveryError, match="conflicting BFT certificates"):
+        discovery.accept(item["advertisement"], equivocation, now=1050)
 
 
 def test_seed_discovery_accepts_only_signed_pinned_records_and_ranks_by_bft_tip(tmp_path):
