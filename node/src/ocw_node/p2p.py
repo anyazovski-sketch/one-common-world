@@ -170,6 +170,10 @@ class P2PNode:
         self.trusted_peers = dict(trusted_peers)
         self.registry = registry
         self.agent_admission_registry = agent_admission_registry
+        from .agent_persistent_sessions import AgentSessionManager
+        self.agent_sessions = AgentSessionManager(
+            self.authorize_agent_action, lease_seconds=45, revalidation_interval=5)
+        self._agent_session_task = None
         if agent_admission_registry is not None and (
             getattr(agent_admission_registry, "one_id_registry", None) is not registry
             or not callable(getattr(agent_admission_registry, "require_admitted", None))
