@@ -561,6 +561,8 @@ class P2PNode:
                     self.registry.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest
                     )
+                self.registry.record_consensus_application(
+                    self.consensus_engine.members.epoch, height, digest)
                 if previous_commit_handler is not None:
                     previous_commit_handler(height, value, digest)
             self.consensus_engine.commit_handler = apply_finalized_command
