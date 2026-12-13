@@ -1421,6 +1421,24 @@ the configured validator set, not proof that the project has a deployed
 public production network or a complete network-wide consensus state machine.
 
 
+### ONE ID threshold recovery API
+
+The P2P node exposes `POST /v1/identity/recovery` only when
+`submit_one_id_transition` is available. The request contains a new signed
+ONE ID document and its `request_id`. The API accepts only a
+`threshold_recovery` transition whose nonce equals that request ID. Before
+BFT proposal, the node checks fresh validator quorum, the current registry
+revision, the previous-document hash, and the 2-of-3 (or configured threshold)
+guardian signatures. The registry consumes the request ID atomically with
+the finalized transition, preventing reuse. The endpoint returns success only
+after the new document and matching BFT commit certificate are observed.
+
+The browser recovery flow decrypts guardian custody files locally, creates
+guardian approvals and a replacement controller key locally, then sends only
+the new public signed document and approvals to the node. Guardian passphrases
+and private keys are never uploaded. Recovery still depends on a running,
+fresh-quorum P2P node; it is not available from the standalone health API.
+
 ### ONE ID browser login API
 
 When the browser API is started as part of a P2PNode, it also exposes challenge-response authentication against that node's current ONE ID registry:
