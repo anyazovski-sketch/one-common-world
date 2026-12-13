@@ -279,3 +279,15 @@ def test_verifier_peers_reject_credential_revision_rollback(tmp_path):
     assert second["credential_revision"] == first["credential_revision"] + 1
     with pytest.raises(AgentNetworkError, match="stale credential revision"):
         nodes[1].accept_credential(first)
+
+
+def test_each_verifier_rejects_unbound_or_tampered_agent_session_key(tmp_path):
+    nodes, trusted = make_cluster(tmp_path)
+    identity, controller = make_identity()
+    client = AgentVerificationClient(identity, controller, trusted["validator-0"])
+    binding = client.request_envelope()
+    challenge = nodes[0].issue_challenge(identity, binding)
+    altered = dict(binding)
+    altered["controller_signature"] = "A" * 86
+    with pytest.raises(AgentNetworkError, match="controller session-binding"):
+        nodes[1].attest(identity, challenge, {}, altered)
