@@ -70,7 +70,7 @@ def test_seed_discovery_accepts_only_signed_pinned_records_and_ranks_by_bft_tip(
         found = await discovery.async_discover_from_seeds(
             [(id_a, "seed.example", 9400)], request, now=1050)
         assert [x["node_id"] for x in found] == [id_b, id_a]
-        endpoints = await discovery.endpoint_candidates()
+        endpoints = await discovery.endpoint_candidates(now=1050)
         assert endpoints[0].node_id == id_b
         assert endpoints[0].public_key == key_b.public_key()
     asyncio.run(scenario())
