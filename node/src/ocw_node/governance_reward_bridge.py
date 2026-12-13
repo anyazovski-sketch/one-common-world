@@ -164,7 +164,7 @@ class GovernanceRewardBridge:
                 if (self.creator_reward_verifier is None
                         or payload.get("source_id") != "one-common-world:mainnet-creator-reward:v1"
                         or payload.get("beneficiary_role") != "ORIGINAL_CREATOR"
-                        or payload.get("amount_atomic") != "100000000"
+                        or payload.get("amount_atomic") != "10000000000000"
                         or payload.get("registered_coauthor_one_ids") != []
                         or self.creator_reward_verifier(dict(payload)) is not True):
                     return False
