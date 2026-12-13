@@ -22,3 +22,5 @@
 .identity-notice{margin-top:20px;overflow-wrap:anywhere}
 #identity-register-pending{margin-top:15px}
 @media(max-width:760px){.identity-form{padding:15px}.guardian-setup{padding:11px}}
+
+.guardian-download-links{display:grid;gap:8px;margin-top:8px}.guardian-download-links a{font-size:11px;color:var(--green);font-weight:700;overflow-wrap:anywhere}
