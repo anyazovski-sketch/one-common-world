@@ -176,6 +176,10 @@ class P2PNode:
                 for item in self.discovery_records):
             raise P2PError("discovery_records must contain at most 256 advertisement/tip pairs")
         self.registry = registry
+        from .identity_session_registry import BFTIdentitySessionRegistry
+        self.identity_session_registry = BFTIdentitySessionRegistry(
+            str(state_db) + ".identity-sessions-bft.sqlite3", registry,
+            submitter=self.submit_identity_session_command)
         self.agent_admission_registry = agent_admission_registry
         self.network_node_registry = network_node_registry
         if network_node_registry is not None and not all(callable(getattr(network_node_registry, name, None))
@@ -380,6 +384,12 @@ class P2PNode:
                             self.consensus_engine.members.epoch, height, value, value_digest(value))
                     except Exception as exc:
                         raise P2PError("ONE ID command rejected before BFT voting: " + str(exc)) from exc
+                if isinstance(value, Mapping) and value.get("operation") in self.identity_session_registry.OPERATIONS:
+                    try:
+                        self.identity_session_registry.validate_consensus_command(
+                            self.consensus_engine.members.epoch, height, value, value_digest(value))
+                    except Exception as exc:
+                        raise P2PError("ONE ID session command rejected before BFT voting: " + str(exc)) from exc
                 if isinstance(value, Mapping) and value.get("operation") in {
                     "governance.proposal.submit", "governance.ballot.submit",
                     "governance.lifecycle.transition"
@@ -433,6 +443,8 @@ class P2PNode:
                     return self.network_node_registry.apply_consensus_command(epoch, height, value, digest)
                 if operation in {"identity.device.enroll", "identity.device.revoke"}:
                     return self.agent_device_registry.apply_consensus_command(epoch, height, value, digest)
+                if operation in self.identity_session_registry.OPERATIONS:
+                    return self.identity_session_registry.apply_consensus_command(epoch, height, value, digest)
                 if operation == "network.genesis":
                     if self.genesis_finalization_store is None:
                         raise P2PError("Genesis finalization store is not configured")
@@ -521,6 +533,9 @@ class P2PNode:
                         self.consensus_engine.members.epoch, height, value)
                 elif value.get("operation") in {"identity.device.enroll", "identity.device.revoke"}:
                     self.agent_device_registry.apply_consensus_command(
+                        self.consensus_engine.members.epoch, height, value, digest)
+                elif value.get("operation") in self.identity_session_registry.OPERATIONS:
+                    self.identity_session_registry.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest)
                 elif value.get("operation") == "treasury.ledger_event":
                     if self.treasury_ledger is None:
@@ -1848,6 +1863,59 @@ class P2PNode:
                 self, peer_id, host, port, limit=limit)
         except GovernanceRecoveryError as exc:
             raise P2PError(str(exc)) from exc
+
+    async def submit_identity_session_command(self, command: Mapping[str, Any],
+                                               finality_timeout: float = 30.0) -> dict[str, Any]:
+        """Commit a browser-session mutation through the active BFT validator quorum."""
+        if self.consensus_engine is None or self.certificate_store is None:
+            raise P2PError("BFT identity session registry is not available")
+        if not isinstance(command, Mapping) or command.get("operation") not in self.identity_session_registry.OPERATIONS:
+            raise P2PError("unsupported BFT identity session command")
+        if (isinstance(finality_timeout, bool) or not isinstance(finality_timeout, (int, float))
+                or not 1 <= finality_timeout <= 120):
+            raise P2PError("finality_timeout must be between 1 and 120 seconds")
+        self._require_bootstrap_ready()
+        freshness = await self.require_fresh_bft_state()
+        if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+            raise P2PError("identity session mutation requires a fresh authenticated BFT quorum")
+        height = self.certificate_store.next_missing_height()
+        digest = value_digest(dict(command))
+        self.identity_session_registry.validate_consensus_command(
+            self.consensus_engine.members.epoch, height, command, digest)
+        leader_id = self.consensus_engine.leader(
+            self.consensus_engine._state(height)["view"])
+        if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
+            outbound = self.consensus_engine.propose(height, dict(command))
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
+        else:
+            if leader_id not in self.consensus_peers:
+                raise P2PError("current BFT leader is not configured as a consensus peer")
+            peer_id = node_id_for_key(self.consensus_engine.members.validators[leader_id])
+            if peer_id not in self.trusted_peers:
+                raise P2PError("current BFT leader P2P identity is not pinned")
+            host, port = self.consensus_peers[leader_id]
+            await self.request(peer_id, host, port, "consensus.propose",
+                               {"height": height, "value": dict(command)})
+        deadline = asyncio.get_running_loop().time() + float(finality_timeout)
+        while asyncio.get_running_loop().time() < deadline:
+            if self.identity_session_registry.command_applied(command["command_id"]):
+                certificates = self.certificate_store.export_range(height, 1)
+                certificate = next((item for item in certificates
+                                    if item.get("height") == height
+                                    and item.get("value") == dict(command)), None)
+                if certificate is None:
+                    raise P2PError("session registry changed without its matching BFT commit certificate")
+                return {
+                    "status": "finalized",
+                    "epoch": certificate["epoch"],
+                    "height": certificate["height"],
+                    "value_hash": certificate["value_hash"],
+                    "certificate": certificate,
+                }
+            await asyncio.sleep(0.1)
+        raise P2PError("BFT identity session command finality was not observed before timeout")
 
     async def submit_one_id_genesis(self, document: Mapping[str, Any],
                                     finality_timeout: float = 30.0) -> dict[str, Any]:
