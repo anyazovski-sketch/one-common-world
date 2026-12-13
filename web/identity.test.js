@@ -1,6 +1,6 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import {webcrypto} from "node:crypto";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {webcrypto} = require("node:crypto");
 
 globalThis.crypto = webcrypto;
 globalThis.window = {isSecureContext: true, crypto: webcrypto};
@@ -46,7 +46,7 @@ globalThis.indexedDB = {
   }
 };
 
-await import("./identity.js");
+require("./identity.js");
 
 function canonical(value) {
   if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
