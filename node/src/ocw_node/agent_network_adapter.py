@@ -17,7 +17,7 @@ class AgentNetworkAdapterError(RuntimeError):
 class AgentSessionNetworkAdapter:
     def __init__(self, *, one_id: str, streams: tuple[str, ...] | list[str],
                  store: AgentReliableMessageStore, session_client: Any,
-                 discovery_accept=None, batch_size: int = 100,
+                 discovery_accept=None, discovery=None, batch_size: int = 100,
                  identity_document: Mapping[str, Any] | None = None,
                  device_credential: Mapping[str, Any] | None = None):
         if not isinstance(one_id, str) or not one_id:
@@ -30,6 +30,12 @@ class AgentSessionNetworkAdapter:
             raise AgentNetworkAdapterError("batch size must be 1..100")
         self.one_id, self.streams, self.store = one_id, tuple(streams), store
         self.session_client, self.discovery_accept = session_client, discovery_accept
+        self.discovery = discovery
+        if discovery is not None:
+            if not callable(getattr(discovery, "accept", None)) or not callable(getattr(discovery, "endpoint_candidates", None)):
+                raise AgentNetworkAdapterError("discovery must provide signed-advertisement acceptance and BFT endpoint candidates")
+            contexts = {item.node_id: item.ssl_context for item in getattr(session_client, "endpoints", ())}
+            session_client.endpoint_provider = lambda: discovery.endpoint_candidates(contexts)
         self.identity_document = dict(identity_document) if identity_document is not None else None
         self.device_credential = dict(device_credential) if device_credential is not None else None
         if any(stream.startswith("device-history:") for stream in self.streams):
@@ -53,15 +59,18 @@ class AgentSessionNetworkAdapter:
         if len(records) > 256:
             raise AgentNetworkAdapterError("discovery response exceeds the record limit")
         accepted = 0
-        if self.discovery_accept is not None:
-            for record in records:
-                if not isinstance(record, Mapping):
-                    continue
-                try:
+        for record in records:
+            if not isinstance(record, Mapping):
+                continue
+            try:
+                if self.discovery is not None:
+                    self.discovery.accept(record.get("advertisement"), record.get("bft_tip"))
+                    accepted += 1
+                elif self.discovery_accept is not None:
                     self.discovery_accept(record)
                     accepted += 1
-                except Exception:
-                    continue
+            except Exception:
+                continue
         self.last_discovery_count = accepted
         return accepted
 
