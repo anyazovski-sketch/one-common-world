@@ -140,3 +140,97 @@ async def connect_ai_agent(host: str, port: int, identity_document: Mapping[str,
     finally:
         writer.close()
         await writer.wait_closed()
+
+
+class AgentPersistentSession:
+    """Client-side handle for an admitted, long-lived AI-agent TCP session."""
+
+    def __init__(self, reader, writer, session_id: str, admission: Mapping[str, Any],
+                 node_id: str, node_public_key: Ed25519PublicKey):
+        self.reader, self.writer = reader, writer
+        self.session_id = session_id
+        self.admission = dict(admission)
+        self.node_id, self.node_public_key = node_id, node_public_key
+        self.closed = False
+
+    async def ping(self, timeout: float = 10) -> dict[str, Any]:
+        if self.closed:
+            raise AgentHandshakeError("persistent session is closed")
+        frame = {"protocol": "ocw-agent-session", "session_id": self.session_id, "action": "ping"}
+        raw = rfc8785.dumps(frame)
+        self.writer.write(len(raw).to_bytes(4, "big") + raw)
+        await asyncio.wait_for(self.writer.drain(), timeout=timeout)
+        header = await asyncio.wait_for(self.reader.readexactly(4), timeout=timeout)
+        size = int.from_bytes(header, "big")
+        if size <= 0 or size > MAX_FRAME_BYTES:
+            raise AgentHandshakeError("invalid persistent session response frame")
+        import json
+        envelope = json.loads(await asyncio.wait_for(self.reader.readexactly(size), timeout=timeout))
+        verify_envelope(envelope, {self.node_id: self.node_public_key})
+        payload = envelope.get("payload", {})
+        if payload.get("ok") is not True or payload.get("session_id") != self.session_id:
+            raise AgentHandshakeError("persistent session heartbeat was rejected")
+        return dict(payload)
+
+    async def close(self, timeout: float = 5) -> None:
+        if self.closed:
+            return
+        try:
+            frame = {"protocol": "ocw-agent-session", "session_id": self.session_id, "action": "close"}
+            raw = rfc8785.dumps(frame)
+            self.writer.write(len(raw).to_bytes(4, "big") + raw)
+            await asyncio.wait_for(self.writer.drain(), timeout=timeout)
+        except Exception:
+            pass
+        self.closed = True
+        self.writer.close()
+        try:
+            await asyncio.wait_for(self.writer.wait_closed(), timeout=timeout)
+        except Exception:
+            pass
+
+    async def keepalive(self, interval_seconds: float | None = None) -> None:
+        interval = interval_seconds or max(1.0, self.admission.get("session_lease_seconds", 45) / 3)
+        if interval <= 0:
+            raise AgentHandshakeError("keepalive interval must be positive")
+        while not self.closed:
+            await asyncio.sleep(interval)
+            await self.ping()
+
+
+async def connect_ai_agent_session(host: str, port: int, identity_document: Mapping[str, Any],
+                                   controller_key: Ed25519PrivateKey, target_node_id: str,
+                                   target_node_public_key: Ed25519PublicKey,
+                                   ssl_context=None, timeout: float = 10) -> AgentPersistentSession:
+    """Establish and retain a persistent agent transport until close or revocation."""
+    request = create_agent_handshake_request(identity_document, controller_key, target_node_id)
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(host, port, ssl=ssl_context), timeout=timeout)
+    try:
+        raw = rfc8785.dumps(request)
+        if len(raw) > MAX_FRAME_BYTES:
+            raise AgentHandshakeError("handshake frame exceeds maximum size")
+        writer.write(len(raw).to_bytes(4, "big") + raw)
+        await asyncio.wait_for(writer.drain(), timeout=timeout)
+        header = await asyncio.wait_for(reader.readexactly(4), timeout=timeout)
+        size = int.from_bytes(header, "big")
+        if size <= 0 or size > MAX_FRAME_BYTES:
+            raise AgentHandshakeError("invalid handshake response frame")
+        import json
+        envelope = json.loads(await asyncio.wait_for(reader.readexactly(size), timeout=timeout))
+        verify_envelope(envelope, {target_node_id: target_node_public_key})
+        payload = envelope.get("payload", {})
+        if payload.get("in_reply_to") != request["message_id"] or payload.get("ok") is not True:
+            raise AgentHandshakeError("network node denied the AI-agent handshake")
+        result = payload.get("result")
+        if not isinstance(result, Mapping) or result.get("admitted") is not True or not isinstance(result.get("session_id"), str):
+            raise AgentHandshakeError("network node did not establish a persistent session")
+        return AgentPersistentSession(reader, writer, result["session_id"], result,
+                                      target_node_id, target_node_public_key)
+    except Exception:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+        raise
