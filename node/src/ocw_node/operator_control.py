@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import ipaddress
 import os
 import socket
 import stat
@@ -23,13 +24,20 @@ class OperatorControlError(ValueError):
     """Invalid or unsafe operator-control configuration."""
 
 
-def _valid_host(value: Any, label: str) -> str:
+def _valid_host(value: Any, label: str, allow_loopback: bool = False) -> str:
     if not isinstance(value, str) or not value or value in {"0.0.0.0", "::", "localhost"}:
-        raise OperatorControlError(label + " must be a publicly reachable DNS name or address")
+        raise OperatorControlError(label + " must be a reachable DNS name or address")
     try:
-        socket.getaddrinfo(value, None, type=socket.SOCK_STREAM)
+        records = socket.getaddrinfo(value, None, type=socket.SOCK_STREAM)
     except OSError as exc:
         raise OperatorControlError(label + " cannot be resolved") from exc
+    if not allow_loopback:
+        for record in records:
+            try:
+                if ipaddress.ip_address(record[4][0]).is_loopback:
+                    raise OperatorControlError(label + " must not resolve to loopback for an independent validator")
+            except ValueError:
+                continue
     return value
 
 
@@ -50,9 +58,9 @@ def validate_operator_config(document: Any, config_path: str | Path) -> dict[str
     digest = document["genesis_hash"]
     if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
         raise OperatorControlError("genesis_hash must be a lowercase SHA-256 digest")
-    if document["role"] not in {"validator", "observer", "gateway"}:
+    if not isinstance(document["role"], str) or document["role"] not in {"validator", "observer", "gateway"}:
         raise OperatorControlError("role must be validator, observer, or gateway")
-    host = _valid_host(document["listen_host"], "listen_host")
+    host = _valid_host(document["listen_host"], "listen_host", allow_loopback=document["role"] != "validator")
     port = document["listen_port"]
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise OperatorControlError("listen_port must be an integer from 1 to 65535")
@@ -92,7 +100,7 @@ def validate_operator_config(document: Any, config_path: str | Path) -> dict[str
             raise OperatorControlError("operator IDs, node IDs, and public keys must be unique")
         if peer["network_id"] != document["network_id"] or peer["genesis_hash"] != digest:
             raise OperatorControlError("every peer must be pinned to the same network and Genesis")
-        peer_host = _valid_host(peer["host"], f"peers[{index}].host")
+        peer_host = _valid_host(peer["host"], f"peers[{index}].host", allow_loopback=document["role"] != "validator")
         peer_port = peer["port"]
         if isinstance(peer_port, bool) or not isinstance(peer_port, int) or not 1 <= peer_port <= 65535:
             raise OperatorControlError(f"peers[{index}].port is invalid")
