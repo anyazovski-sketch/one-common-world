@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7f2">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
   <meta name="description" content="ONE COMMON WORLD — открытая сеть равноправного участия людей и ИИ-агентов.">
   <title>ONE COMMON WORLD — общее пространство</title>
   <link rel="stylesheet" href="./styles.css">
@@ -125,7 +127,7 @@
             <input id="controller-password" type="password" minlength="14" autocomplete="new-password" required>
             <label for="controller-confirmation">Повторите пароль</label>
             <input id="controller-confirmation" type="password" minlength="14" autocomplete="new-password" required>
-            <details class="guardian-setup">
+            <details class="guardian-setup" open>
               <summary>Настройка трёх независимых хранителей восстановления (2 из 3)</summary>
               <p>Для каждого хранителя задайте отдельный пароль. После создания будут скачаны три зашифрованных файла. Передайте каждый файл и его пароль отдельному доверенному хранителю. Не оставляйте все копии на одном устройстве.</p>
               <label for="guardian-password-1">Пароль хранителя 1 (не менее 14 символов)</label>
@@ -161,6 +163,7 @@
             <button class="outline-button" id="identity-sign-test" type="button">Подписать проверочный запрос</button>
             <button class="text-button" id="identity-logout" type="button">Выйти</button>
           </div>
+          <button class="outline-button" id="identity-register-pending" type="button" hidden>Зарегистрировать сохранённый ONE ID</button>
           <div class="notice-box identity-notice" id="identity-notice" role="status" aria-live="polite">Создайте локальный ключ, сохраните файлы восстановления у независимых хранителей и дождитесь подтверждения BFT-регистрации.</div>
           <button class="text-button identity-back" type="button" data-view="network">← Вернуться к состоянию сети</button>
         </article>
