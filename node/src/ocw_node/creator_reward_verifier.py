@@ -7,14 +7,12 @@ is treated as a trust root.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Mapping
 
-import rfc8785
 
 from .commit_sync import verify_commit_certificate_for_members
 
@@ -98,7 +96,7 @@ class MainnetCreatorRewardVerifier:
 
     def _verify_genesis(self) -> dict[str, Any]:
         manifest = self.trusted_genesis
-        certificate = self._find_certificate(manifest["genesis_certificate_digest"])
+        certificate = self._find_certificate(manifest["genesis_command_digest"])
         genesis_epoch = self.epoch_store.genesis_set.epoch
         if certificate["epoch"] != genesis_epoch or certificate["height"] != 0:
             raise CreatorRewardVerificationError("network genesis certificate is not at the trusted genesis slot")
