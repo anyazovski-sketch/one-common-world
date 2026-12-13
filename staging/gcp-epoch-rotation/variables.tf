@@ -7,8 +7,23 @@ variable "validator_zones" {
     error_message = "Exactly four unique validator zones are required."
   }
 }
-variable "machine_type" { type = string, default = "e2-standard-2" }
-variable "boot_disk_size_gb" { type = number, default = 50 }
-variable "p2p_port" { type = number, default = 8765 }
-variable "repository_ref" { type = string, default = "main" }
-variable "name_prefix" { type = string, default = "ocw-epoch-staging" }
+variable "machine_type" {
+  type = string
+  default = "e2-standard-2"
+}
+variable "boot_disk_size_gb" {
+  type = number
+  default = 50
+}
+variable "p2p_port" {
+  type = number
+  default = 8765
+}
+variable "repository_ref" {
+  type = string
+  default = "main"
+}
+variable "name_prefix" {
+  type = string
+  default = "ocw-epoch-staging"
+}
