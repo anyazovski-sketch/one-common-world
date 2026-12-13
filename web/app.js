@@ -226,8 +226,12 @@
     }
   });
 
-  document.getElementById("identity-logout").addEventListener("click", () => {
-    window.OCWIdentity.logout();
+  document.getElementById("identity-logout").addEventListener("click", async () => {
+    try {
+      await window.OCWIdentity.logout(identityApiBase());
+    } catch (error) {
+      identityNotice.textContent = "Сеанс закрыт в браузере, но узел не подтвердил отзыв токена. Он истечёт автоматически.";
+    }
     sessionPanel.hidden = true;
     loginForm.hidden = false;
     document.getElementById("identity-login-password").value = "";
