@@ -26,6 +26,7 @@ from .commit_sync import (CommitCertificateStore, CommitCertificateError, async_
 from .epoch_transition import EpochTransitionError, transition_hash
 from .state_checkpoint import StateCheckpointManager, CheckpointError
 from .governance import GovernanceStore, GovernanceError
+from .governance_recovery import GovernanceConsensusRecovery, GovernanceRecoveryError
 from .decision_ledger import ConstitutionalDecisionLedger, DecisionLedgerError
 from .bft import value_digest
 from .constitutional_rules import ACTIVATION_OPERATION, RulesEngineError
@@ -38,7 +39,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get"}
 
 
 class P2PError(ValueError):
@@ -444,6 +445,15 @@ class P2PNode:
                 self.governance_lifecycle_scheduler.bind(self)
             except Exception as exc:
                 raise P2PError("automatic Governance lifecycle configuration failed: " + str(exc)) from exc
+        self.governance_recovery = None
+        if self.governance_store is not None and self.certificate_store is not None:
+            integration = getattr(self.governance_lifecycle_scheduler, "consensus", None)
+            if integration is not None:
+                try:
+                    self.governance_recovery = GovernanceConsensusRecovery(
+                        self.governance_store, integration, self.certificate_store)
+                except GovernanceRecoveryError as exc:
+                    raise P2PError("Governance recovery configuration failed: " + str(exc)) from exc
         self.state_attestation_service = None
         self._attestation_task = None
         self.state_db = str(state_db)
@@ -1039,6 +1049,13 @@ class P2PNode:
             if certificate is None:
                 raise P2PError("finalized decision has no archived commit certificate")
             return {"finalized": finalized, "commit_certificate": certificate}
+        if message_type == "governance.consensus.state.get":
+            self._require_bootstrap_ready()
+            if self.governance_recovery is None or self.certificate_store is None or self.consensus_engine is None:
+                raise P2PError("BFT Governance recovery is not configured")
+            commitment = self.governance_recovery.state_commitment()
+            return {**commitment, "epoch": self.consensus_engine.members.epoch,
+                    "tip_height": self.certificate_store.next_missing_height() - 1}
         if message_type == "governance.sync":
             if self.governance_store is None:
                 raise P2PError("this node has no governance store configured")
@@ -1098,6 +1115,18 @@ class P2PNode:
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def synchronize_governance_from_peer(self, peer_id: str, host: str, port: int,
+                                               limit: int = 100) -> dict[str, Any]:
+        """Recover BFT-finalized Governance history from a pinned peer."""
+        self._require_bootstrap_ready()
+        if self.governance_recovery is None:
+            raise P2PError("BFT Governance recovery is not configured")
+        try:
+            return await self.governance_recovery.synchronize_from_peer(
+                self, peer_id, host, port, limit=limit)
+        except GovernanceRecoveryError as exc:
+            raise P2PError(str(exc)) from exc
 
     async def submit_governance_proposal(self, proposal: Mapping[str, Any], height: int) -> dict[str, Any]:
         """Submit a signed proposal for BFT admission and creation anchoring."""
