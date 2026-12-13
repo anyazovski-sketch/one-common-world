@@ -37,7 +37,7 @@ class FakeFailover(AgentSessionFailoverClient):
 def test_runtime_requires_ai_identity_and_matching_controller(tmp_path):
     identity, controller = make_identity()
     failover = FakeFailover(identity, controller)
-    with pytest.raises(AgentRuntimeError, match="another ONE ID"):
+    with pytest.raises(AgentRuntimeError, match="controller private key"):
         AgentRuntime(identity_document=identity, controller_key=Ed25519PrivateKey.generate(),
                      failover_client=failover, state_directory=tmp_path / "wrong",
                      streams=["chat"])
