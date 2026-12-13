@@ -197,3 +197,49 @@ def test_checkpoint_bootstrap_restores_bft_one_id_sessions(tmp_path):
                      consensus_engine=target_engine)
     assert target.checkpoint_manager.import_package(package) is True
     assert target.identity_session_registry.get_session(token_hash, now) == document["one_id"]
+
+
+
+def test_peer_sync_replays_bft_one_id_session_commands(tmp_path):
+    async def scenario():
+        import hashlib
+        import time
+
+        keys, members, engines, registries, nodes, document = _committed_cluster(tmp_path)
+        now = int(time.time())
+        token_hash = hashlib.sha256(b"anti-entropy-browser-session").hexdigest()
+        command = {
+            "operation": "identity.session.create",
+            "command_id": "sync-session-create-command-000001",
+            "one_id": document["one_id"],
+            "token_hash": token_hash,
+            "issued_at": now,
+            "expires_at": now + 900,
+        }
+        queue = deque(("v0", message) for message in engines["v0"].propose(1, command))
+        while queue:
+            sender, message = queue.popleft()
+            for recipient, engine in engines.items():
+                if recipient != sender:
+                    queue.extend((recipient, outgoing) for outgoing in engine.receive(message))
+
+        source = nodes["v0"]
+        target_registry = SQLiteRegistry(tmp_path / "session-sync-target.sqlite")
+        target_engine = BFTStateMachine("v3", keys["v3"], members, tmp_path / "session-sync-bft.sqlite")
+        target = P2PNode(
+            keys["v3"], {source.node_id: keys["v0"].public_key()},
+            target_registry, tmp_path / "session-sync-p2p.sqlite",
+            consensus_engine=target_engine,
+        )
+        source.trusted_peers[target.node_id] = keys["v3"].public_key()
+        host, port = await source.start("127.0.0.1", 0)
+        try:
+            assert await target.synchronize_from_peer(source.node_id, host, port) == 2
+            assert target_registry.get_current(document["one_id"]) == document
+            assert target.identity_session_registry.get_session(token_hash, now) == document["one_id"]
+            assert target.certificate_store.next_missing_height() == 2
+        finally:
+            await source.close()
+            await target.close()
+
+    asyncio.run(scenario())
