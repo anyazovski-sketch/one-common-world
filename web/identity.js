@@ -376,7 +376,7 @@
     if (!session) return;
     try {
       if (typeof apiBase === "string" && apiBase.trim()) {
-        const response = await fetch(apiBase.replace(/\\/+$/, "") + "/v1/identity/logout", {
+        const response = await fetch(apiBase.replace(/\/+$/, "") + "/v1/identity/logout", {
           method: "POST",
           headers: {
             "Accept": "application/json",
