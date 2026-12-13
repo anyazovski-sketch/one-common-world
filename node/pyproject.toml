@@ -24,6 +24,7 @@ ocw-developer-account = "ocw_node.developer_account:main"
 ocw-one-id = "ocw_node.identity_provisioning:main"
 ocw-genesis = "ocw_node.genesis_preparation:main"
 ocw-genesis-operator = "ocw_node.genesis_operator:main"
+ocw-agent-verify = "ocw_node.ai_agent_client:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
