@@ -1,9 +1,12 @@
 import json
 
 import pytest
+import rfc8785
 
 from ocw_node.agent_verification_network import (
     AgentNetworkError,
+    NETWORK_CREDENTIAL_DOMAIN,
+    _b64e,
     HttpsJsonClient,
     NetworkVerificationNode,
     HttpsAgentVerificationTransport,
@@ -146,6 +149,10 @@ def test_network_credential_rejects_tampering_and_duplicate_attestations(tmp_pat
 
     duplicate = dict(credential)
     duplicate["attestations"] = credential["attestations"][:2] + [credential["attestations"][0]]
+    unsigned = {key: value for key, value in duplicate.items() if key != "coordinator_signature"}
+    duplicate["coordinator_signature"] = _b64e(
+        nodes[0].private_key.sign(NETWORK_CREDENTIAL_DOMAIN + rfc8785.dumps(unsigned))
+    )
     with pytest.raises(AgentNetworkError, match="duplicate"):
         verify_network_credential(duplicate, trusted, quorum=3)
 
