@@ -313,7 +313,6 @@ class IdentityTransitionService:
 
     def recover(self, document: Any, request_id: Any) -> dict[str, Any]:
         from .one_id import verify_one_id
-        from .one_id import verify_one_id_transition
         if not isinstance(document, dict) or not verify_one_id(document):
             raise ValueError("recovery requires a valid signed ONE ID document")
         transition = document.get("transition")
@@ -497,6 +496,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
     monitor = NetworkStatusMonitor(node, refresh_interval)
     loop = asyncio.get_running_loop()
     identity_auth = None
+    session_store = None
     if getattr(node, "registry", None) is not None:
         from .identity_session_store import SQLiteIdentitySessionStore
         session_db = os.environ.get("OCW_IDENTITY_SESSION_DB", "").strip()
@@ -538,6 +538,8 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+        if session_store is not None:
+            session_store.close()
 
 
 def main(argv: list[str] | None = None) -> int:
