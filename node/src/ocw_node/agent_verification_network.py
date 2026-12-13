@@ -672,15 +672,45 @@ def verify_network_credential(credential, trusted_verifiers, quorum, *, now=None
 
 
 def main():
+    """Run a verifier node from a non-secret JSON config and encrypted local key vault."""
+    import getpass
+    from pathlib import Path
+    from .one_id import decrypt_private_key
+
     parser = argparse.ArgumentParser(description="OCW TLS AI-agent verification node")
     parser.add_argument("--config", required=True, help="JSON configuration file")
     args = parser.parse_args()
-    config = json.loads(open(args.config, encoding="utf-8").read())
-    raise SystemExit(
-        "Load verifier private keys from a protected key manager and construct "
-        "NetworkVerificationNode/AgentVerifierHttpServer from the Python API; "
-        "the generic CLI intentionally refuses plaintext private-key configuration."
-    )
+    config = json.loads(Path(args.config).expanduser().read_text(encoding="utf-8"))
+    required = {"verifier_id", "encrypted_private_key", "database", "trusted_verifiers",
+                "quorum", "host", "port", "tls_certificate", "tls_private_key"}
+    if not isinstance(config, dict) or set(config) - (required | {"peers", "ca_file", "credential_ttl_seconds"}):
+        raise SystemExit("Verifier config contains missing or unknown fields")
+    if not required.issubset(config):
+        raise SystemExit("Verifier config is missing required fields")
+    password = getpass.getpass("Verifier private-key vault passphrase: ")
+    try:
+        private_key = decrypt_private_key(
+            Path(config["encrypted_private_key"]).expanduser().read_bytes(),
+            password.encode("utf-8"),
+        )
+        trusted = {
+            verifier_id: Ed25519PublicKey.from_public_bytes(_b64d(public_key, 32))
+            for verifier_id, public_key in config["trusted_verifiers"].items()
+        }
+        client = HttpsJsonClient(config.get("ca_file"))
+        peers = {
+            item["verifier_id"]: HttpsVerifierPeer(item["verifier_id"], item["url"], client)
+            for item in config.get("peers", [])
+        }
+        node = NetworkVerificationNode(
+            config["verifier_id"], private_key, config["database"], trusted,
+            quorum=config["quorum"], peers=peers,
+            credential_ttl_seconds=config.get("credential_ttl_seconds", 86400),
+        )
+        server = AgentVerifierHttpServer(node, config["host"], config["port"])
+        server.serve_forever(config["tls_certificate"], config["tls_private_key"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise SystemExit("Verifier node could not start: " + str(exc)) from exc
 
 
 if __name__ == "__main__":
