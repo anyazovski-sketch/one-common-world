@@ -192,7 +192,7 @@ CREATOR_CERT_DIGEST = "sha256:" + "c" * 64
 CREATOR_IDENTITY_DIGEST = "sha256:" + "d" * 64
 
 
-def setup_creator_reward_engine(tmp_path=None, reserve_atomic="100000000"):
+def setup_creator_reward_engine(tmp_path=None, reserve_atomic="10000000000000"):
     policy = RewardEligibilityPolicy(
         lambda payload: False,
         creator_verifier=lambda payload: (
@@ -233,15 +233,15 @@ def test_creator_reward_pays_one_million_one_only_after_bft_commit():
     event = creator_claim(engine)
     assert event["event_type"] == "economy.reward.claimed.v1"
     assert event["payload"]["reward_type"] == "ORIGINAL_CREATOR_MAINNET"
-    assert event["payload"]["amount_atomic"] == "100000000"
+    assert event["payload"]["amount_atomic"] == "10000000000000"
     assert engine.apply_bft_committed_claim(event, 0, 1)
-    assert ledger.balance(wallet_account_id("wallet-original-creator")) == 100000000
+    assert ledger.balance(wallet_account_id("wallet-original-creator")) == 10000000000000
     assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 0
     assert ledger.balance("TREASURY_AVAILABLE") == 0
 
 
 def test_creator_reward_is_globally_one_time_even_if_activation_is_replayed():
-    ledger, engine, _ = setup_creator_reward_engine(reserve_atomic="200000000")
+    ledger, engine, _ = setup_creator_reward_engine(reserve_atomic="20000000000000")
     event = creator_claim(engine)
     assert engine.apply_bft_committed_claim(event, 0, 1)
     before = ledger.balances()
@@ -265,16 +265,16 @@ def test_creator_reward_rejects_unverified_mainnet_activation():
 
 
 def test_creator_reward_waits_for_sufficient_reward_reserve():
-    ledger, engine, _ = setup_creator_reward_engine(reserve_atomic="99999999")
+    ledger, engine, _ = setup_creator_reward_engine(reserve_atomic="9999999999999")
     event = creator_claim(engine)
     with pytest.raises(LedgerError, match="INSUFFICIENT_AVAILABLE_BALANCE"):
         engine.apply_bft_committed_claim(event, 0, 1)
     assert ledger.balance(wallet_account_id("wallet-original-creator")) == 0
-    assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 99999999
+    assert ledger.balance("REWARD_RESERVE_AVAILABLE") == 9999999999999
 
 
 def test_creator_reward_duplicate_guard_survives_durable_restart(tmp_path):
-    ledger, engine, policy = setup_creator_reward_engine(tmp_path, reserve_atomic="200000000")
+    ledger, engine, policy = setup_creator_reward_engine(tmp_path, reserve_atomic="20000000000000")
     event = creator_claim(engine)
     assert engine.apply_bft_committed_claim(event, 0, 1)
     recovered = TreasuryLedger(
@@ -290,7 +290,7 @@ def test_creator_reward_duplicate_guard_survives_durable_restart(tmp_path):
 def test_creator_reward_duplicate_guard_survives_snapshot_restore(tmp_path):
     from ocw_node.treasury_snapshot import read_snapshot, restore_snapshot_state
 
-    ledger, engine, policy = setup_creator_reward_engine(reserve_atomic="200000000")
+    ledger, engine, policy = setup_creator_reward_engine(reserve_atomic="20000000000000")
     event = creator_claim(engine)
     assert engine.apply_bft_committed_claim(event, 0, 1)
     snapshot_path = tmp_path / "creator-reward.snapshot.json"
