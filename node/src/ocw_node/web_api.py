@@ -190,7 +190,29 @@ class IdentityLoginService:
         }
 
 
-def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None):
+
+class IdentityRegistrationService:
+    """Validate public ONE ID documents and delegate registration to the BFT node."""
+
+    def __init__(self, submitter: Callable[[dict[str, Any]], dict[str, Any]]):
+        if not callable(submitter):
+            raise ValueError("identity registration submitter must be callable")
+        self.submitter = submitter
+
+    def register(self, document: Any) -> dict[str, Any]:
+        from .one_id import verify_one_id
+        if not isinstance(document, dict) or document.get("revision") != 1:
+            raise ValueError("registration requires a revision-1 identity document")
+        if not verify_one_id(document):
+            raise ValueError("identity document signature or structure is invalid")
+        result = self.submitter(dict(document))
+        if not isinstance(result, dict) or result.get("status") not in {
+                "finalized", "already_finalized"}:
+            raise RuntimeError("BFT registry did not confirm identity finalization")
+        return result
+
+
+def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None):
     provider = status_provider or (lambda: dict(UNAVAILABLE))
 
     class Handler(BaseHTTPRequestHandler):
@@ -243,7 +265,13 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                 return
             try:
                 payload = self._read_json()
-                if path == "/v1/identity/login/challenge":
+                if path == "/v1/identity/register":
+                    if identity_registration is None:
+                        self._send(503, {"error": "bft_identity_registration_unavailable"})
+                        return
+                    result = identity_registration.register(payload.get("document"))
+                    self._send(201 if result.get("status") == "finalized" else 200, result)
+                elif path == "/v1/identity/login/challenge":
                     result = identity_auth.create_challenge(payload.get("one_id"))
                     self._send(200, result)
                 elif path == "/v1/identity/login/verify":
@@ -294,9 +322,10 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
 def create_server(host: str = "127.0.0.1", port: int = 8765,
                   allowed_origins: set[str] | None = None,
                   status_provider: Callable[[], dict[str, Any]] | None = None,
-                  identity_auth: IdentityLoginService | None = None) -> ThreadingHTTPServer:
+                  identity_auth: IdentityLoginService | None = None,
+                  identity_registration: IdentityRegistrationService | None = None) -> ThreadingHTTPServer:
     origins = allowed_origins or set()
-    return ThreadingHTTPServer((host, port), make_handler(origins, status_provider, identity_auth))
+    return ThreadingHTTPServer((host, port), make_handler(origins, status_provider, identity_auth, identity_registration))
 
 
 async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
@@ -305,7 +334,16 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
     """Serve the browser API alongside an already-started P2PNode."""
     monitor = NetworkStatusMonitor(node, refresh_interval)
     identity_auth = IdentityLoginService(node.registry) if getattr(node, "registry", None) is not None else None
-    server = create_server(host, port, allowed_origins, monitor.snapshot, identity_auth)
+    loop = asyncio.get_running_loop()
+    submit_one_id = getattr(node, "submit_one_id_genesis", None)
+    identity_registration = None
+    if callable(submit_one_id):
+        def submitter(document):
+            future = asyncio.run_coroutine_threadsafe(submit_one_id(document), loop)
+            return future.result(timeout=40)
+        identity_registration = IdentityRegistrationService(submitter)
+    server = create_server(host, port, allowed_origins, monitor.snapshot,
+                           identity_auth, identity_registration)
     thread = threading.Thread(target=server.serve_forever, name="ocw-web-api", daemon=True)
     monitor_task = asyncio.create_task(monitor.run_forever(), name="ocw-web-status-monitor")
     thread.start()
