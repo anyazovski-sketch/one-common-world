@@ -86,13 +86,15 @@ class IdentityLoginService:
     DOMAIN = b"OCW-ONE-ID-LOGIN-V1\n"
 
     def __init__(self, registry, challenge_ttl: int = 120, session_ttl: int = 900,
-                 freshness_provider: Callable[[], dict[str, Any]] | None = None):
+                 freshness_provider: Callable[[], dict[str, Any]] | None = None,
+                 session_store=None):
         import time
         import secrets
         if registry is None or not callable(getattr(registry, "get_current", None)):
             raise ValueError("identity registry must expose get_current(one_id)")
         self.registry = registry
         self.freshness_provider = freshness_provider
+        self.session_store = session_store
         self.challenge_ttl = challenge_ttl
         self.session_ttl = session_ttl
         self._lock = threading.Lock()
@@ -162,16 +164,19 @@ class IdentityLoginService:
             raise PermissionError("invalid_identity_proof") from exc
         token = self._secrets.token_urlsafe(32)
         expires_at = now + self.session_ttl
-        with self._lock:
-            self._sessions[hashlib.sha256(token.encode("ascii")).hexdigest()] = (
-                challenge["one_id"], expires_at)
+        token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+        if self.session_store is not None:
+            self.session_store.create_session(token_hash, challenge["one_id"], expires_at)
+        else:
+            with self._lock:
+                self._sessions[token_hash] = (challenge["one_id"], expires_at)
         return {
             "authenticated": True,
             "one_id": challenge["one_id"],
             "access_token": token,
             "token_type": "Bearer",
             "expires_at": expires_at,
-            "session_persistence": "process_local",
+            "session_persistence": "durable_local" if self.session_store is not None else "process_local",
         }
 
     REQUEST_DOMAIN = b"OCW-ONE-ID-REQUEST-V1\n"
@@ -225,17 +230,21 @@ class IdentityLoginService:
         except (InvalidSignature, ValueError) as exc:
             raise PermissionError("invalid_signed_request") from exc
 
-        replay_key = (one_id, nonce)
-        with self._lock:
-            self._request_nonces = {
-                item: expiry for item, expiry in getattr(self, "_request_nonces", {}).items()
-                if expiry > now
-            }
-            if replay_key in self._request_nonces:
+        if self.session_store is not None:
+            if not self.session_store.consume_nonce(one_id, nonce, now + 120, now):
                 raise PermissionError("signed_request_replay")
-            if len(self._request_nonces) >= 100000:
-                raise RuntimeError("signed request replay cache is full")
-            self._request_nonces[replay_key] = now + 120
+        else:
+            replay_key = (one_id, nonce)
+            with self._lock:
+                self._request_nonces = {
+                    item: expiry for item, expiry in getattr(self, "_request_nonces", {}).items()
+                    if expiry > now
+                }
+                if replay_key in self._request_nonces:
+                    raise PermissionError("signed_request_replay")
+                if len(self._request_nonces) >= 100000:
+                    raise RuntimeError("signed request replay cache is full")
+                self._request_nonces[replay_key] = now + 120
         return signed
 
     def authenticate(self, token: str) -> str | None:
@@ -244,10 +253,22 @@ class IdentityLoginService:
             return None
         now = int(self._time.time())
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        if self.session_store is not None:
+            return self.session_store.get_session(digest, now)
         with self._lock:
             self._purge_locked(now)
             session = self._sessions.get(digest)
         return session[0] if session else None
+
+    def revoke(self, token: str) -> bool:
+        import hashlib
+        if not isinstance(token, str) or not token:
+            return False
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        if self.session_store is not None:
+            return self.session_store.revoke_session(digest)
+        with self._lock:
+            return self._sessions.pop(digest, None) is not None
 
     def _purge_locked(self, now: int) -> None:
         self._challenges = {
@@ -351,6 +372,16 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     result = identity_auth.verify_challenge(
                         payload.get("challenge_id"), payload.get("signature"))
                     self._send(200, result)
+                elif path == "/v1/identity/logout":
+                    if identity_auth is None:
+                        self._send(503, {"error": "identity_auth_unavailable"})
+                        return
+                    auth_header = self.headers.get("Authorization", "")
+                    token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
+                    if identity_auth.authenticate(token) is None:
+                        self._send(401, {"error": "authentication_required"})
+                        return
+                    self._send(200, {"revoked": identity_auth.revoke(token)})
                 elif path == "/v1/identity/request/verify":
                     if identity_auth is None:
                         self._send(503, {"error": "identity_auth_unavailable"})
@@ -429,10 +460,15 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
     loop = asyncio.get_running_loop()
     identity_auth = None
     if getattr(node, "registry", None) is not None:
+        from .identity_session_store import SQLiteIdentitySessionStore
+        session_db = os.environ.get("OCW_IDENTITY_SESSION_DB", "").strip()
+        session_store = SQLiteIdentitySessionStore(session_db) if session_db else None
         def identity_freshness():
             future = asyncio.run_coroutine_threadsafe(node.require_fresh_bft_state(), loop)
             return future.result(timeout=10)
-        identity_auth = IdentityLoginService(node.registry, freshness_provider=identity_freshness)
+        identity_auth = IdentityLoginService(
+            node.registry, freshness_provider=identity_freshness,
+            session_store=session_store)
     submit_one_id = getattr(node, "submit_one_id_genesis", None)
     identity_registration = None
     if callable(submit_one_id):
