@@ -1,0 +1,22 @@
+[Unit]
+Description=ONE COMMON WORLD operator connectivity monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ocw
+Group=ocw
+WorkingDirectory=/opt/one-common-world/node
+ExecStart=/opt/one-common-world/node/.venv/bin/ocw-operator-check --config /etc/ocw/operator.json --watch --interval 30
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/ocw/operator.json
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
