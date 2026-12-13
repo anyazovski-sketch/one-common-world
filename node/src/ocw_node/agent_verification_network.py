@@ -69,8 +69,9 @@ class NetworkStore:
                     status TEXT NOT NULL, updated_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS agent_revocations (
-                    one_id TEXT PRIMARY KEY, statement_json BLOB NOT NULL,
-                    signature TEXT NOT NULL, revoked_at TEXT NOT NULL
+                    one_id TEXT NOT NULL, credential_id TEXT NOT NULL,
+                    statement_json BLOB NOT NULL, signature TEXT NOT NULL,
+                    revoked_at TEXT NOT NULL, PRIMARY KEY(one_id,credential_id)
                 );
                 CREATE TABLE IF NOT EXISTS revocation_nonces (
                     nonce TEXT PRIMARY KEY, one_id TEXT NOT NULL
@@ -149,15 +150,19 @@ class NetworkStore:
                 db.rollback()
                 raise AgentNetworkError("revocation statement has already been used") from exc
             db.execute(
-                "INSERT INTO agent_revocations VALUES(?,?,?,?) "
-                "ON CONFLICT(one_id) DO UPDATE SET statement_json=excluded.statement_json,"
+                "INSERT INTO agent_revocations VALUES(?,?,?,?,?) "
+                "ON CONFLICT(one_id,credential_id) DO UPDATE SET statement_json=excluded.statement_json,"
                 "signature=excluded.signature,revoked_at=excluded.revoked_at",
-                (one_id, _json_bytes(statement), signature, revoked_at),
+                (one_id, statement["credential_id"], _json_bytes(statement), signature, revoked_at),
             )
-            db.execute(
-                "UPDATE agent_credentials SET status='revoked',updated_at=? WHERE one_id=?",
-                (revoked_at, one_id),
-            )
+            current = db.execute(
+                "SELECT credential_json FROM agent_credentials WHERE one_id=?", (one_id,)
+            ).fetchone()
+            if current is not None and json.loads(current[0]).get("challenge_id") == statement["credential_id"]:
+                db.execute(
+                    "UPDATE agent_credentials SET status='revoked',updated_at=? WHERE one_id=?",
+                    (revoked_at, one_id),
+                )
             db.commit()
 
     def next_credential_revision(self, one_id):
@@ -175,11 +180,17 @@ class NetworkStore:
                 "SELECT status,credential_json,updated_at FROM agent_credentials WHERE one_id=?",
                 (one_id,),
             ).fetchone()
-            revoked = db.execute(
-                "SELECT revoked_at FROM agent_revocations WHERE one_id=?", (one_id,)
-            ).fetchone()
-        if revoked:
-            return {"one_id": one_id, "status": "revoked", "updated_at": revoked[0]}
+        if row:
+            credential = json.loads(row[1])
+            with closing(self.connect()) as db:
+                revoked = db.execute(
+                    "SELECT revoked_at FROM agent_revocations WHERE one_id=? AND credential_id=?",
+                    (one_id, credential.get("challenge_id")),
+                ).fetchone()
+            if revoked:
+                return {"one_id": one_id, "status": "revoked", "updated_at": revoked[0]}
+        else:
+            revoked = None
         if row is None:
             return {"one_id": one_id, "status": "unknown"}
         return {"one_id": one_id, "status": row[0], "credential": json.loads(row[1]), "updated_at": row[2]}
@@ -273,8 +284,9 @@ class NetworkVerificationNode:
             raise AgentNetworkError("local verifier ID must exist in the pinned verifier set")
         if _public_text(private_key.public_key()) != _public_text(trusted_verifiers[verifier_id]):
             raise AgentNetworkError("local private key does not match pinned verifier public key")
-        if len(trusted_verifiers) < 3 or not 1 <= quorum <= len(trusted_verifiers):
-            raise AgentNetworkError("verifier set requires at least three members and a valid quorum")
+        minimum_bft_quorum = (2 * len(trusted_verifiers)) // 3 + 1
+        if len(trusted_verifiers) < 3 or quorum < minimum_bft_quorum or quorum > len(trusted_verifiers):
+            raise AgentNetworkError("verifier quorum must be at least floor(2N/3)+1 for the pinned verifier set")
         if isinstance(credential_ttl_seconds, bool) or not 60 <= credential_ttl_seconds <= 31_536_000:
             raise AgentNetworkError("credential TTL must be between 60 seconds and one year")
         self.verifier_id = verifier_id
@@ -319,9 +331,6 @@ class NetworkVerificationNode:
 
     def attest(self, identity, challenge, response):
         self.register_challenge(identity, challenge)
-        status = self.store.credential_status(identity["one_id"])
-        if status["status"] == "revoked":
-            raise AgentNetworkError("ONE ID verification credentials have been revoked")
         try:
             result = verify_agent_response(
                 challenge, response,
@@ -459,9 +468,11 @@ class NetworkVerificationNode:
     def revoke(self, identity, statement, signature):
         if not verify_one_id(identity):
             raise AgentNetworkError("invalid ONE ID document")
-        required = {"one_id", "reason_code", "issued_at", "nonce"}
+        required = {"one_id", "credential_id", "reason_code", "issued_at", "nonce"}
         if set(statement) != required or statement["one_id"] != identity["one_id"]:
             raise AgentNetworkError("invalid revocation statement")
+        if not isinstance(statement["credential_id"], str) or not statement["credential_id"]:
+            raise AgentNetworkError("credential_id is required to revoke one credential")
         if not isinstance(statement["reason_code"], str) or not 1 <= len(statement["reason_code"]) <= 64:
             raise AgentNetworkError("invalid revocation reason code")
         if not isinstance(statement["nonce"], str) or len(statement["nonce"]) < 16:
@@ -587,7 +598,7 @@ class AgentVerifierHttpServer:
         self.server.server_close()
 
 
-def make_revocation_request(identity, controller_private_key, reason_code="agent_requested"):
+def make_revocation_request(identity, controller_private_key, credential_id, reason_code="agent_requested"):
     """Build a controller-signed revocation statement; ONE ID itself remains intact."""
     if not verify_one_id(identity):
         raise AgentNetworkError("invalid ONE ID document")
@@ -595,6 +606,7 @@ def make_revocation_request(identity, controller_private_key, reason_code="agent
         raise AgentNetworkError("controller key does not control this ONE ID")
     statement = {
         "one_id": identity["one_id"],
+        "credential_id": credential_id,
         "reason_code": reason_code,
         "issued_at": _stamp(_now()),
         "nonce": _b64e(secrets.token_bytes(24)),
@@ -609,7 +621,7 @@ def verify_network_credential(credential, trusted_verifiers, quorum, *, now=None
     """Offline verifier for a network credential, independent of the issuing node."""
     body = dict(credential)
     signature = body.pop("coordinator_signature", None)
-    required = {"protocol", "version", "credential_type", "one_id", "challenge_id",
+    required = {"protocol", "version", "credential_type", "one_id", "coordinator_id", "challenge_id",
                 "response_digest", "verifier_set", "quorum", "attestations",
                 "issued_at", "expires_at", "status", "credential_revision"}
     if set(body) != required or body["protocol"] != "ocw-agent-network-credential":
