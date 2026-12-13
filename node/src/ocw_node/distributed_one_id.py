@@ -242,6 +242,41 @@ class SQLiteRegistry:
         db.execute("PRAGMA journal_mode = WAL")
         return db
 
+    def record_consensus_application(self, epoch: int, height: int,
+                                     value_hash: str,
+                                     now: datetime | None = None) -> bool:
+        """Record any BFT-finalized application command in the checkpoint prefix."""
+        if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0
+                or isinstance(height, bool) or not isinstance(height, int) or height < 0):
+            raise DistributedOneIDError("invalid consensus epoch or height")
+        if (not isinstance(value_hash, str) or len(value_hash) != 64
+                or any(ch not in "0123456789abcdef" for ch in value_hash)):
+            raise DistributedOneIDError("invalid consensus command hash")
+        timestamp = (now or datetime.now(timezone.utc)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute(
+                "SELECT value_hash FROM consensus_applied WHERE epoch=? AND height=?",
+                (epoch, height)).fetchone()
+            if prior is not None:
+                if prior["value_hash"] != value_hash:
+                    db.rollback()
+                    raise DistributedOneIDError("conflicting consensus application at occupied height")
+                db.commit()
+                return False
+            db.execute(
+                "INSERT INTO consensus_applied(epoch,height,value_hash,applied_at) VALUES(?,?,?,?)",
+                (epoch, height, value_hash, timestamp))
+            db.commit()
+            return True
+
+    def has_consensus_application(self, epoch: int, height: int, value_hash: str) -> bool:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value_hash FROM consensus_applied WHERE epoch=? AND height=?",
+                (epoch, height)).fetchone()
+        return row is not None and row["value_hash"] == value_hash
+
     def validate_consensus_command(self, epoch: int, height: int,
                                    command: Mapping[str, Any], value_hash: str,
                                    now: datetime | None = None) -> None:
