@@ -19,14 +19,14 @@ def founder_identity():
 def test_founder_account_authenticates_only_genesis_pinned_creator(tmp_path):
     document = founder_identity()
     store = DeveloperAccountStore(tmp_path / "developer.sqlite3", document["one_id"])
-    account = store.create("creator", "correct horse battery staple 2026!", document)
+    account = store.create("Old_doomer", "correct horse battery staple 2026!", document)
     assert account["one_id"] == document["one_id"]
     assert account["role"] == "founder_developer"
-    assert store.authenticate("creator", "correct horse battery staple 2026!") == account
+    assert store.authenticate("Old_doomer", "correct horse battery staple 2026!") == account
     with pytest.raises(DeveloperAccountError, match="invalid login or password"):
         store.authenticate("other-login", "correct horse battery staple 2026!")
     with pytest.raises(DeveloperAccountError, match="invalid login or password"):
-        store.authenticate("creator", "wrong password value")
+        store.authenticate("Old_doomer", "wrong password value")
 
 
 def test_account_rejects_another_one_id_and_ai_agent(tmp_path):
