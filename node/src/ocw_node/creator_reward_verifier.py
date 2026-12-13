@@ -25,13 +25,17 @@ class CreatorRewardVerificationError(ValueError):
 
 _REQUIRED_GENESIS_FIELDS = {
     "network_id", "genesis_hash", "original_creator_one_id",
-    "genesis_certificate_digest",
+    "genesis_command_digest",
 }
 _HEX_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def certificate_digest(certificate: Mapping[str, Any]) -> str:
-    return "sha256:" + hashlib.sha256(rfc8785.dumps(dict(certificate))).hexdigest()
+    """Digest the certified command, independent of which valid quorum subset is archived."""
+    value_hash = certificate.get("value_hash") if isinstance(certificate, Mapping) else None
+    if not isinstance(value_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", value_hash):
+        raise CreatorRewardVerificationError("certificate has no valid command hash")
+    return "sha256:" + value_hash
 
 
 class MainnetCreatorRewardVerifier:
@@ -54,7 +58,7 @@ class MainnetCreatorRewardVerifier:
         for key in ("network_id", "original_creator_one_id"):
             if not isinstance(manifest[key], str) or not manifest[key].strip():
                 raise ValueError("trusted genesis manifest contains an empty " + key)
-        for key in ("genesis_hash", "genesis_certificate_digest"):
+        for key in ("genesis_hash", "genesis_command_digest"):
             if not isinstance(manifest[key], str) or not _HEX_DIGEST.fullmatch(manifest[key]):
                 raise ValueError("trusted genesis manifest contains an invalid " + key)
         self.certificate_store = certificate_store
