@@ -16,6 +16,9 @@ from typing import Any, Mapping
 
 from .bft import value_digest
 from .commit_sync import verify_commit_certificate_for_members
+from .genesis_ceremony import GenesisCeremonyError, verify_genesis_ceremony_certificate
+from .crypto import raw_public_key_bytes
+import base64
 
 
 class CreatorRewardVerificationError(ValueError):
@@ -103,7 +106,8 @@ class MainnetCreatorRewardVerifier:
             raise CreatorRewardVerificationError("network genesis certificate is not at the trusted genesis slot")
         command = certificate.get("value")
         if not isinstance(command, Mapping) or set(command) != {
-            "operation", "network_id", "genesis_hash", "original_creator_one_id"
+            "operation", "network_id", "genesis_hash", "original_creator_one_id",
+            "ceremony_certificate",
         }:
             raise CreatorRewardVerificationError("network genesis command schema is invalid")
         expected = {
@@ -111,21 +115,63 @@ class MainnetCreatorRewardVerifier:
             "network_id": manifest["network_id"],
             "genesis_hash": manifest["genesis_hash"],
             "original_creator_one_id": manifest["original_creator_one_id"],
+            "ceremony_certificate": command.get("ceremony_certificate"),
         }
         if dict(command) != expected:
             raise CreatorRewardVerificationError("network genesis does not match the locally pinned manifest")
+        try:
+            ceremony = verify_genesis_ceremony_certificate(command["ceremony_certificate"])
+            genesis = command["ceremony_certificate"]["genesis"]
+        except (GenesisCeremonyError, TypeError, ValueError, KeyError) as exc:
+            raise CreatorRewardVerificationError("unanimous Genesis ceremony certificate is invalid") from exc
+        members = self.epoch_store.genesis_set
+        pinned_validators = {
+            validator_id: base64.urlsafe_b64encode(raw_public_key_bytes(public_key)).rstrip(b"=").decode("ascii")
+            for validator_id, public_key in sorted(members.validators.items())
+        }
+        if (ceremony["genesis_hash"] != manifest["genesis_hash"]
+                or genesis["network_id"] != manifest["network_id"]
+                or genesis["original_creator_one_id"] != manifest["original_creator_one_id"]
+                or command["ceremony_certificate"]["initial_validators"] != pinned_validators
+                or genesis["validator_fault_tolerance"] != members.fault_tolerance):
+            raise CreatorRewardVerificationError("Genesis ceremony differs from the operator-pinned initial validator set")
         return certificate
 
     def validate_genesis_command(self, command: Mapping[str, Any], epoch: int, height: int) -> bool:
+        try:
+            if not isinstance(command, Mapping) or set(command) != {
+                "operation", "network_id", "genesis_hash", "original_creator_one_id",
+                "ceremony_certificate",
+            }:
+                return False
+            self._verify_genesis_ceremony_command(command)
+        except Exception:
+            return False
         expected = {
             "operation": "network.genesis",
             "network_id": self.trusted_genesis["network_id"],
             "genesis_hash": self.trusted_genesis["genesis_hash"],
             "original_creator_one_id": self.trusted_genesis["original_creator_one_id"],
+            "ceremony_certificate": command["ceremony_certificate"],
         }
         return (epoch == self.epoch_store.genesis_set.epoch and height == 0
-                and isinstance(command, Mapping) and dict(command) == expected
+                and dict(command) == expected
                 and "sha256:" + value_digest(command) == self.trusted_genesis["genesis_command_digest"])
+
+    def _verify_genesis_ceremony_command(self, command: Mapping[str, Any]) -> None:
+        ceremony = verify_genesis_ceremony_certificate(command["ceremony_certificate"])
+        genesis = command["ceremony_certificate"]["genesis"]
+        members = self.epoch_store.genesis_set
+        pinned_validators = {
+            validator_id: base64.urlsafe_b64encode(raw_public_key_bytes(public_key)).rstrip(b"=").decode("ascii")
+            for validator_id, public_key in sorted(members.validators.items())
+        }
+        if (ceremony["genesis_hash"] != self.trusted_genesis["genesis_hash"]
+                or genesis["network_id"] != self.trusted_genesis["network_id"]
+                or genesis["original_creator_one_id"] != self.trusted_genesis["original_creator_one_id"]
+                or command.get("initial_validators", command["ceremony_certificate"]["initial_validators"]) != pinned_validators
+                or genesis["validator_fault_tolerance"] != members.fault_tolerance):
+            raise CreatorRewardVerificationError("Genesis ceremony differs from trusted validator set")
 
     def validate_activation_command(self, command: Mapping[str, Any]) -> bool:
         """Validate activation against pinned genesis and reject a second activation."""
