@@ -44,15 +44,15 @@ python -m pip install -e ".[test]"
 ocw-genesis-operator --help
 ```
 
-On Windows PowerShell, activate with `.venv\\Scripts\\Activate.ps1`. Record the commit SHA and versions in the qualification record. All four hosts must use the same commit SHA. Do not put a key vault inside the checkout.
+On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`. Record the commit SHA and versions in the qualification record. All four hosts must use the same commit SHA. Do not put a key vault inside the checkout.
 
 ## 5. Generate four independent test keys
 
 Each operator runs only on their own computer, substituting their own ID and a new directory outside the repository:
 
 ```bash
-ocw-genesis-operator keygen \\
-  --validator-id test-validator-a \\
+ocw-genesis-operator keygen \
+  --validator-id test-validator-a \
   --directory "$HOME/ocw-test-validator-a"
 ```
 
@@ -82,10 +82,10 @@ Distribute the exact same proposal file to all four hosts. Each operator indepen
 Each operator signs only on their own computer:
 
 ```bash
-ocw-genesis-operator sign \\
-  --proposal ./test-genesis-proposal.json \\
-  --validator-id test-validator-a \\
-  --key "$HOME/ocw-test-validator-a/validator.pk8.pem.enc" \\
+ocw-genesis-operator sign \
+  --proposal ./test-genesis-proposal.json \
+  --validator-id test-validator-a \
+  --key "$HOME/ocw-test-validator-a/validator.pk8.pem.enc" \
   --output ./test-validator-a-approval.json
 ```
 
@@ -101,20 +101,20 @@ Each operator must verify that the approval:
 The coordinator assembles the certificate from the four approval files:
 
 ```bash
-ocw-genesis-operator assemble \\
-  --proposal ./test-genesis-proposal.json \\
-  --approval ./test-validator-a-approval.json \\
-  --approval ./test-validator-b-approval.json \\
-  --approval ./test-validator-c-approval.json \\
-  --approval ./test-validator-d-approval.json \\
+ocw-genesis-operator assemble \
+  --proposal ./test-genesis-proposal.json \
+  --approval ./test-validator-a-approval.json \
+  --approval ./test-validator-b-approval.json \
+  --approval ./test-validator-c-approval.json \
+  --approval ./test-validator-d-approval.json \
   --output ./test-genesis-certificate.json
 ```
 
 All four operators independently verify the same certificate and supply the digest they pinned before signing:
 
 ```bash
-ocw-genesis-operator verify \\
-  --certificate ./test-genesis-certificate.json \\
+ocw-genesis-operator verify \
+  --certificate ./test-genesis-certificate.json \
   --expected-digest <independently-pinned-test-proposal-digest>
 ```
 
