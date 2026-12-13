@@ -222,7 +222,7 @@ def test_bft_registry_verifies_login_and_signed_request_signatures(tmp_path):
 
 
 def test_session_store_fails_closed_without_bft_submitter(tmp_path):
-    document = make_document()
+    document, _controller, _guardians = make_document()
     replica = BFTIdentitySessionRegistry(tmp_path / "node.sqlite3", Registry(document))
     token_hash = hashlib.sha256(b"opaque-token").hexdigest()
     with pytest.raises(IdentitySessionRegistryError, match="submitter is not configured"):
