@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+import hashlib
+
+import rfc8785
 
 from .commit_sync import verify_commit_certificate_for_members
 from .epoch_transition import EpochTransitionError, transition_hash
@@ -27,6 +30,83 @@ class OneIDHistoryRecovery:
         self.epochs = epoch_store
         self.registry = registry
         self.governance = governance_store
+
+    async def _peer_history_fingerprint(self, node, peer_id: str, host: str, port: int,
+                                        limit: int) -> str:
+        """Fingerprint the complete advertised epoch chain and every epoch's certificate sequence."""
+        epoch_response = await node.request(peer_id, host, port, "consensus.epoch.get", {})
+        packages = epoch_response.get("anchored_transitions")
+        if not isinstance(packages, list) or len(packages) > 256:
+            raise OneIDHistoryRecoveryError("peer returned malformed epoch chain during quorum comparison")
+        first_epoch = self.epochs.genesis_set.epoch
+        active_epoch = self.certificates.engine.members.epoch
+        histories = {}
+        for epoch in range(first_epoch, active_epoch + 1):
+            start = 0
+            tip = None
+            certificates = []
+            while tip is None or start <= tip:
+                page = await node.request(
+                    peer_id, host, port, "treasury.recovery.history.get",
+                    {"epoch": epoch, "start_height": start, "limit": limit})
+                if not isinstance(page, Mapping) or page.get("epoch") != epoch or page.get("start_height") != start:
+                    raise OneIDHistoryRecoveryError("peer returned mismatched history coordinates")
+                remote_tip = page.get("tip_height")
+                batch = page.get("certificates")
+                if (isinstance(remote_tip, bool) or not isinstance(remote_tip, int) or remote_tip < -1
+                        or not isinstance(batch, list) or len(batch) > limit):
+                    raise OneIDHistoryRecoveryError("peer returned malformed history page")
+                if tip is None:
+                    tip = remote_tip
+                elif tip != remote_tip:
+                    raise OneIDHistoryRecoveryError("peer changed history tip during quorum comparison")
+                if start > tip:
+                    break
+                if not batch:
+                    raise OneIDHistoryRecoveryError("peer omitted a certificate before its advertised tip")
+                expected = start
+                for certificate in batch:
+                    if (not isinstance(certificate, Mapping)
+                            or certificate.get("epoch") != epoch
+                            or certificate.get("height") != expected):
+                        raise OneIDHistoryRecoveryError("peer history contains a gap or reordered certificate")
+                    certificates.append(dict(certificate))
+                    expected += 1
+                start = expected
+            histories[str(epoch)] = {"tip_height": tip, "certificates": certificates}
+        statement = {"anchored_transitions": packages, "histories": histories}
+        return hashlib.sha256(rfc8785.dumps(statement)).hexdigest()
+
+    async def synchronize_from_peers(self, node, peers, quorum: int,
+                                     limit: int = 100) -> dict[str, Any]:
+        """Require a quorum of pinned validators to advertise byte-identical history."""
+        if isinstance(quorum, bool) or not isinstance(quorum, int) or quorum < 1:
+            raise OneIDHistoryRecoveryError("history quorum must be a positive integer")
+        if not isinstance(peers, (list, tuple)) or len(peers) < quorum:
+            raise OneIDHistoryRecoveryError("not enough pinned peers to establish a history quorum")
+        groups = {}
+        failures = {}
+        for peer_id, host, port in peers:
+            try:
+                fingerprint = await self._peer_history_fingerprint(
+                    node, peer_id, host, port, limit)
+                groups.setdefault(fingerprint, []).append((peer_id, host, port))
+            except Exception as exc:
+                failures[peer_id] = type(exc).__name__ + ": " + str(exc)[:160]
+        matching = sorted(groups.values(), key=len, reverse=True)
+        if not matching or len(matching[0]) < quorum:
+            raise OneIDHistoryRecoveryError(
+                "no matching certified ONE ID history quorum; responses=" +
+                str({key: len(value) for key, value in groups.items()}) +
+                "; unavailable=" + str(failures))
+        if len(matching) > 1 and len(matching[0]) == len(matching[1]):
+            raise OneIDHistoryRecoveryError("conflicting history groups have no unique quorum")
+        peer_id, host, port = matching[0][0]
+        result = await self.synchronize_from_peer(node, peer_id, host, port, limit=limit)
+        result["history_quorum"] = len(matching[0])
+        result["history_fingerprint"] = next(
+            fingerprint for fingerprint, sources in groups.items() if sources == matching[0])
+        return result
 
     async def synchronize_from_peer(self, node, peer_id: str, host: str, port: int,
                                     limit: int = 100) -> dict[str, Any]:
