@@ -26,7 +26,8 @@ from .commit_sync import (CommitCertificateStore, CommitCertificateError, async_
 from .epoch_transition import EpochTransitionError, transition_hash
 from .state_checkpoint import StateCheckpointManager, CheckpointError
 from .governance import GovernanceStore, GovernanceError
-from .governance_recovery import GovernanceConsensusRecovery, GovernanceRecoveryError
+from .governance_recovery import (GovernanceConsensusRecovery, GovernanceRecoveryError,
+                                  GovernancePeerRecoveryScheduler)
 from .decision_ledger import ConstitutionalDecisionLedger, DecisionLedgerError
 from .bft import value_digest
 from .constitutional_rules import ACTIVATION_OPERATION, RulesEngineError
@@ -163,7 +164,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -204,6 +205,9 @@ class P2PNode:
         self._governance_reward_task = None
         self.governance_lifecycle_scheduler = governance_lifecycle_scheduler
         self._governance_lifecycle_task = None
+        self.governance_peer_recovery_interval = governance_peer_recovery_interval
+        self.governance_peer_recovery_scheduler = None
+        self._governance_peer_recovery_task = None
         if governance_lifecycle_scheduler is not None and not callable(getattr(governance_lifecycle_scheduler, "run_forever", None)):
             raise P2PError("governance_lifecycle_scheduler must expose run_forever")
         self.rules_engine = rules_engine
@@ -454,6 +458,12 @@ class P2PNode:
                         self.governance_store, integration, self.certificate_store)
                 except GovernanceRecoveryError as exc:
                     raise P2PError("Governance recovery configuration failed: " + str(exc)) from exc
+                try:
+                    self.governance_peer_recovery_scheduler = GovernancePeerRecoveryScheduler(
+                        self, self.governance_recovery,
+                        interval_seconds=governance_peer_recovery_interval)
+                except GovernanceRecoveryError as exc:
+                    raise P2PError("automatic Governance peer recovery configuration failed: " + str(exc)) from exc
         self.state_attestation_service = None
         self._attestation_task = None
         self.state_db = str(state_db)
@@ -511,9 +521,21 @@ class P2PNode:
         if self.governance_lifecycle_scheduler is not None and self._governance_lifecycle_task is None:
             self._governance_lifecycle_task = asyncio.create_task(
                 self.governance_lifecycle_scheduler.run_forever())
+        if self.governance_peer_recovery_scheduler is not None and self._governance_peer_recovery_task is None:
+            self._governance_peer_recovery_task = asyncio.create_task(
+                self.governance_peer_recovery_scheduler.run_forever())
         return self.server.sockets[0].getsockname()
 
     async def close(self):
+        if self._governance_peer_recovery_task is not None:
+            if self.governance_peer_recovery_scheduler is not None:
+                self.governance_peer_recovery_scheduler.stop()
+            self._governance_peer_recovery_task.cancel()
+            try:
+                await self._governance_peer_recovery_task
+            except asyncio.CancelledError:
+                pass
+            self._governance_peer_recovery_task = None
         if self._governance_lifecycle_task is not None:
             stop = getattr(self.governance_lifecycle_scheduler, "stop", None)
             if callable(stop):
@@ -1455,44 +1477,16 @@ class P2PNode:
         return imported
 
     async def synchronize_governance_from_peer(self, peer_id: str, host: str, port: int,
-                                               limit: int = 100) -> int:
-        if self.governance_store is None:
-            raise P2PError("this node has no governance store configured")
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
-            raise P2PError("governance page size must be between 1 and 100")
-        imported = 0
-        offset = 0
-        total = None
-        state_hash = None
-        while total is None or offset < total:
-            response = await self.request(peer_id, host, port, "governance.sync",
-                                          {"limit": limit, "offset": offset})
-            bundles = response.get("proposals")
-            page_total = response.get("total_count")
-            if (not isinstance(bundles, list) or len(bundles) > limit
-                    or isinstance(page_total, bool) or not isinstance(page_total, int)
-                    or page_total < 0 or response.get("offset") != offset):
-                raise P2PError("peer returned an invalid Governance page")
-            page_hash = response.get("state_hash")
-            if not isinstance(page_hash, str) or len(page_hash) != 64:
-                raise P2PError("Governance page has no valid state commitment")
-            if total is None:
-                total = page_total
-                state_hash = page_hash
-            elif page_total != total or page_hash != state_hash:
-                raise P2PError("Governance state changed during bootstrap pagination")
-            if len(bundles) != min(limit, max(0, total - offset)):
-                raise P2PError("Governance page has a gap or is incomplete")
-            for bundle in bundles:
-                try:
-                    if self.governance_store.import_proposal_bundle(bundle):
-                        imported += 1
-                except GovernanceError as exc:
-                    raise P2PError("peer supplied invalid governance data: " + str(exc)) from exc
-            offset += len(bundles)
-            if not bundles:
-                break
-        return imported
+                                               limit: int = 100) -> dict[str, Any]:
+        """Synchronize Governance exclusively by replaying certified BFT history."""
+        self._require_bootstrap_ready()
+        if self.governance_recovery is None:
+            raise P2PError("BFT Governance recovery is not configured")
+        try:
+            return await self.governance_recovery.synchronize_from_peer(
+                self, peer_id, host, port, limit=limit)
+        except GovernanceRecoveryError as exc:
+            raise P2PError("certified Governance synchronization failed: " + str(exc)) from exc
 
     async def broadcast_governance_proposal(self, proposal_id: str,
                                             peer_addresses: Mapping[str, tuple[str, int]]) -> int:
