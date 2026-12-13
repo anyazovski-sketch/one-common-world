@@ -405,7 +405,7 @@
       issued_at: timestamp
     };
     const recoveryMessage = encoder.encode(
-      "OCW-ONE-ID-RECOVERY-V1\\n" + canonical(statement));
+      "OCW-ONE-ID-RECOVERY-V1\n" + canonical(statement));
     const allowed = new Map(policy.guardians.map(item => [item.guardian_id, item.public_key]));
     const seen = new Set();
     const approvals = [];
@@ -477,7 +477,7 @@
       }
     };
 
-    const response = await fetch(apiBase.replace(/\\/+$/, "") + "/v1/identity/recovery", {
+    const response = await fetch(apiBase.replace(/\/+$/, "") + "/v1/identity/recovery", {
       method: "POST",
       headers: {"Accept": "application/json", "Content-Type": "application/json"},
       body: JSON.stringify({document: recoveredDocument, request_id: nonce}),
