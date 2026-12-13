@@ -371,8 +371,28 @@
     }
   }
 
-  function logout() {
-    activeSession = null;
+  async function logout(apiBase) {
+    const session = activeSession;
+    if (!session) return;
+    try {
+      if (typeof apiBase === "string" && apiBase.trim()) {
+        const response = await fetch(apiBase.replace(/\\/+$/, "") + "/v1/identity/logout", {
+          method: "POST",
+          headers: {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + session.accessToken
+          },
+          body: "{}",
+          cache: "no-store",
+          credentials: "omit",
+          signal: AbortSignal.timeout(10000)
+        });
+        if (!response.ok) throw new Error("session_revocation_failed");
+      }
+    } finally {
+      activeSession = null;
+    }
   }
 
   window.OCWIdentity = Object.freeze({
