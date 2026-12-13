@@ -87,3 +87,29 @@ def test_replication_batch_preserves_stream_order(tmp_path):
         sender.enqueue("one:ai:a", "chat:1", f"m{n}", {"n": n})
     result = receiver.import_batch(sender.export_after("one:ai:a", "chat:1"))
     assert result == {"accepted": 3, "last_sequence": 3}
+
+
+def test_replicated_peer_can_relay_messages_after_origin_failure(tmp_path):
+    origin = AgentReliableMessageStore(tmp_path / "origin.sqlite3")
+    replica = AgentReliableMessageStore(tmp_path / "replica.sqlite3")
+    recovering = AgentReliableMessageStore(tmp_path / "recovering.sqlite3")
+    origin.enqueue("one:ai:a", "chat:1", "m1", {"text": "first"})
+    origin.enqueue("one:ai:a", "chat:1", "m2", {"text": "second"})
+    replica.import_batch(origin.export_after("one:ai:a", "chat:1"))
+    # Origin is unavailable; a second node recovers from the durable replica.
+    recovered = recovering.import_batch(replica.export_after("one:ai:a", "chat:1"))
+    assert recovered["accepted"] == 2
+    assert [item["sequence"] for item in recovering.inbox("one:ai:a", "chat:1")] == [1, 2]
+
+
+def test_imported_stream_cannot_be_reordered_or_conflicted(tmp_path):
+    first = AgentReliableMessageStore(tmp_path / "first.sqlite3")
+    second = AgentReliableMessageStore(tmp_path / "second.sqlite3")
+    first.enqueue("one:ai:a", "chat:1", "m1", {"n": 1})
+    first.enqueue("one:ai:a", "chat:1", "m2", {"n": 2})
+    batch = first.export_after("one:ai:a", "chat:1")
+    second.receive(batch[0])
+    conflicting = dict(batch[1])
+    conflicting["idempotency_key"] = "m1"
+    with pytest.raises(AgentDeliveryError):
+        second.receive(conflicting)
