@@ -20,10 +20,19 @@ def _setup():
         )).rstrip(b"=").decode("ascii")
         for key, value in keys.items()
     }
+    entries = [
+        {"validator_id": key, "public_key": value}
+        for key, value in sorted(validators.items())
+    ]
     genesis = {
         "network_id": "one-common-world",
         "genesis_epoch": 0,
-        "validator_set_hash": hashlib.sha256(rfc8785.dumps(dict(sorted(validators.items())))).hexdigest(),
+        "validator_fault_tolerance": 1,
+        "validator_set_hash": hashlib.sha256(rfc8785.dumps({
+            "epoch": 0,
+            "fault_tolerance": 1,
+            "validators": entries,
+        })).hexdigest(),
         "ruleset_hash": "b" * 64,
         "original_creator_one_id": "oneid-original-creator",
     }
