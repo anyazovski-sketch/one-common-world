@@ -11,7 +11,7 @@ The Reward Engine distributes existing ONE held in `REWARD_RESERVE_AVAILABLE`. I
 |---|---:|---|
 | One confirmed vote in one referendum | 1 ONE (100 atomic units) | The ONE ID that cast the confirmed vote; at most once per ONE ID per referendum |
 | One accepted initiative | 100 ONE (10,000 atomic units) | The original author recorded at initiative submission |
-| BFT-finalized Mainnet activation | 1,000,000 ONE (100,000,000 atomic units) | The original creator bound in the network Genesis; once per network |
+| BFT-finalized Mainnet activation | 100,000,000,000 ONE (10,000,000,000,000 atomic units) | The original creator bound in the network Genesis; once per network |
 
 Amounts are integer atomic units. Floating-point arithmetic is not used.
 
@@ -47,9 +47,9 @@ Therefore, the reference implementation rejects an initiative claim when the sub
 
 ## 5. Separate creator reward
 
-The project has adopted a separate creator reward of **1,000,000 ONE**, payable exclusively to the original creator of ONE COMMON WORLD. The beneficiary must be bound to the original creator's ONE ID by an auditable genesis decision record. This reward is not shared with later developers or a development team.
+The project has adopted a separate creator reward of **100,000,000,000 ONE**, payable exclusively to the original creator of ONE COMMON WORLD. The beneficiary must be bound to the original creator's ONE ID by an auditable genesis decision record. This reward is not shared with later developers or a development team.
 
-The approved trigger is successful ONE COMMON WORLD Mainnet launch, evidenced by a BFT-finalized `network.mainnet.activated` record bound to the network genesis and validator epoch. The reference `ONERewardEngine` now supports the `ORIGINAL_CREATOR_MAINNET` claim, fixed at 100,000,000 atomic units. The one-time payment must go to the creator's genesis-bound ONE ID and debit only explicitly funded existing Reward Reserve funds. Genesis reserve funding/custody and production launch configuration remain deployment requirements. See [ONE Creator Reward Decision](ONE-CREATOR-REWARD-DECISION.md).
+The approved trigger is successful ONE COMMON WORLD Mainnet launch, evidenced by a BFT-finalized `network.mainnet.activated` record bound to the network genesis and validator epoch. The reference `ONERewardEngine` now supports the `ORIGINAL_CREATOR_MAINNET` claim, fixed at 10,000,000,000,000 atomic units. The one-time payment must go to the creator's genesis-bound ONE ID and debit only explicitly funded existing Reward Reserve funds. Genesis reserve funding/custody and production launch configuration remain deployment requirements. See [ONE Creator Reward Decision](ONE-CREATOR-REWARD-DECISION.md).
 
 ## 6. Trust boundaries and production requirements
 
@@ -58,7 +58,7 @@ The Python module `node/src/ocw_node/reward_engine.py` provides:
 - `RewardEligibilityPolicy`: adapter for an independently trusted verifier;
 - `ONERewardEngine.prepare_vote_reward(...)`;
 - `ONERewardEngine.prepare_initiative_reward(...)`;
-- `ONERewardEngine.prepare_creator_reward(...)` for the one-time 1,000,000 ONE Mainnet creator award.
+- `ONERewardEngine.prepare_creator_reward(...)` for the one-time 100,000,000,000 ONE Mainnet creator award.
 - `ONERewardEngine.submit_claim(...)`;
 - `ONERewardEngine.apply_bft_committed_claim(...)`.
 
