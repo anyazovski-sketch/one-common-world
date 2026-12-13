@@ -179,7 +179,7 @@ def test_bft_registry_verifies_login_and_signed_request_signatures(tmp_path):
         "expires_at": now + 900,
     }
     forged_login = {**login_command, "controller_signature": base64.urlsafe_b64encode(
-        b"\\x00" * 64).rstrip(b"=").decode("ascii")}
+        b"\x00" * 64).rstrip(b"=").decode("ascii")}
     with pytest.raises(IdentitySessionRegistryError, match="signature is invalid"):
         registry.validate_consensus_command(1, 1, forged_login, value_digest(forged_login))
 
@@ -196,7 +196,7 @@ def test_bft_registry_verifies_login_and_signed_request_signatures(tmp_path):
         "expires_at": now + 120,
     }
     forged_request = {**request_command, "signature": base64.urlsafe_b64encode(
-        b"\\x00" * 64).rstrip(b"=").decode("ascii")}
+        b"\x00" * 64).rstrip(b"=").decode("ascii")}
     with pytest.raises(IdentitySessionRegistryError, match="signature is invalid"):
         registry.validate_consensus_command(1, 2, forged_request, value_digest(forged_request))
 
