@@ -164,7 +164,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -203,6 +203,14 @@ class P2PNode:
         if epoch_validator_key_provider is not None and not callable(epoch_validator_key_provider):
             raise P2PError("epoch_validator_key_provider must be callable")
         self.epoch_validator_key_provider = epoch_validator_key_provider
+        if not isinstance(require_validator_operator_attestations, bool):
+            raise P2PError("require_validator_operator_attestations must be boolean")
+        if validator_operator_attestation_provider is not None and not callable(validator_operator_attestation_provider):
+            raise P2PError("validator_operator_attestation_provider must be callable")
+        self.require_validator_operator_attestations = require_validator_operator_attestations
+        self.validator_operator_attestation_provider = validator_operator_attestation_provider
+        if self.require_validator_operator_attestations and self.validator_operator_attestation_provider is None:
+            raise P2PError("production validator activation requires signed operator attestations")
         self.governance_store = governance_store
         self.governance_reward_bridge = governance_reward_bridge
         self._governance_reward_task = None
@@ -731,6 +739,15 @@ class P2PNode:
         except EpochTransitionError as exc:
             raise P2PError("requested BFT epoch is not backed by verified transition anchors: " + str(exc)) from exc
         engine = self.consensus_engine
+        if self.require_validator_operator_attestations:
+            from .validator_security import validate_operator_topology, ValidatorSecurityError
+            try:
+                attestation_bundle = self.validator_operator_attestation_provider(members.epoch, members)
+                if not isinstance(attestation_bundle, tuple) or len(attestation_bundle) != 3:
+                    raise P2PError("operator attestation provider must return (attestations, trusted_operator_keys, signatures)")
+                validate_operator_topology(members, *attestation_bundle)
+            except (ValidatorSecurityError, TypeError, ValueError) as exc:
+                raise P2PError("validator operator topology is not production-ready: " + str(exc)) from exc
         if members.epoch <= engine.members.epoch:
             if members.epoch == engine.members.epoch:
                 return bool(getattr(engine, "is_validator", False) and getattr(engine, "active", False))
