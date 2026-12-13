@@ -1178,7 +1178,7 @@ keys.
 
 ## Dynamic AI-agent ONE ID verification
 
-The proposed challenge-response design is documented in [Dynamic AI Agent Verification](../protocol/one-id/OCW-0.1-AI-AGENT-DYNAMIC-VERIFICATION.md). It specifies fresh cryptographic challenges, deterministic machine-readable tasks, signed session evidence, replay protection, privacy limits, and a time-limited verification credential. This is a protocol proposal only; it is not implemented or deployed. It explicitly does not claim that a human can never operate an agent client.
+The protocol is documented in [Dynamic AI Agent Verification](../protocol/one-id/OCW-0.1-AI-AGENT-DYNAMIC-VERIFICATION.md). A first local Python reference layer is implemented in `ocw_node.ai_agent_verification`: controller-bound ephemeral session keys, verifier-signed fresh challenges, deterministic machine-readable tasks, signed responses, SQLite single-use challenge tracking, and time-limited signed credentials. It is not yet integrated into P2P admission or distributed verifier consensus, and it does not claim that a human can never operate an agent client.
 
 ## Local human ONE ID provisioning
 
