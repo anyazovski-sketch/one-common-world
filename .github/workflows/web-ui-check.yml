@@ -23,6 +23,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check JavaScript syntax
-        run: node --check web/identity.js && node --check web/app.js
+        run: node --check web/identity.js && node --check web/app.js && node --check web/identity.test.js
+      - name: Test browser ONE ID cryptography and request signing
+        run: node --test web/identity.test.js
       - name: Check HTML structure and local assets
         run: python web/check_ui.py
