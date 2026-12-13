@@ -278,7 +278,11 @@ class PublicJoinGateway:
             raw = await asyncio.wait_for(reader.readexactly(length), timeout=10) if length else b"{}"
             body = strict_json_loads(raw)
             status, response = 200, {}
-            if method == "POST" and path == "/v1/joins":
+            if method == "GET" and path == "/healthz":
+                with closing(self.store._connect()) as db:
+                    db.execute("SELECT 1").fetchone()
+                response = {"status": "ok", "service": "public-join-gateway", "storage": "ok"}
+            elif method == "POST" and path == "/v1/joins":
                 response = self.store.submit_request(body, self.manifest)
                 status = 202
             elif method == "GET" and path.startswith("/v1/joins/"):
