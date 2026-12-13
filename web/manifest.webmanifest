@@ -9,9 +9,9 @@
   "theme_color": "#ffffff",
   "icons": [
     {
-      "src": "./assets/ocw-logo.jpg",
+      "src": "./assets/ocw-logo.webp",
       "sizes": "any",
-      "type": "image/jpeg",
+      "type": "image/webp",
       "purpose": "any"
     }
   ]
