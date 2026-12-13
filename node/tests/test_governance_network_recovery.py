@@ -6,6 +6,7 @@ from ocw_node.commit_sync import CommitCertificateStore, async_sync_from_peer
 from ocw_node.consensus import ValidatorSet
 from ocw_node.crypto import generate_keypair
 from ocw_node.distributed_one_id import SQLiteRegistry
+from ocw_node.one_id import create_one_id
 from ocw_node.p2p import P2PNode, node_id_for_key
 
 
@@ -25,7 +26,7 @@ def _commit_from_partitioned_quorum(engines, command, height, active_ids):
     assert engines[active_ids[0]]._state(height)["committed_hash"] is not None
 
 
-def test_partitioned_validator_rejoins_by_fetching_only_bft_certified_governance_command(tmp_path):
+def test_partitioned_validator_rejoins_and_recovers_after_process_restart(tmp_path):
     async def scenario():
         keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
         members = ValidatorSet(41, {name: key.public_key() for name, key in keys.items()}, 1)
@@ -35,63 +36,54 @@ def test_partitioned_validator_rejoins_by_fetching_only_bft_certified_governance
         }
         source_id = node_id_for_key(keys["v0"].public_key())
         target_id = node_id_for_key(keys["v3"].public_key())
+        source_registry = SQLiteRegistry(tmp_path / "source-registry.sqlite")
         source = P2PNode(
-            keys["v0"], {target_id: keys["v3"].public_key()},
-            SQLiteRegistry(tmp_path / "source-registry.sqlite"),
+            keys["v0"], {target_id: keys["v3"].public_key()}, source_registry,
             tmp_path / "source-p2p.sqlite", consensus_engine=engines["v0"])
         target_registry = SQLiteRegistry(tmp_path / "target-registry.sqlite")
         target = P2PNode(
             keys["v3"], {source_id: keys["v0"].public_key()}, target_registry,
             tmp_path / "target-p2p.sqlite", consensus_engine=engines["v3"])
 
-        # Keep v3 disconnected. The remaining three validators are exactly the
-        # quorum for f=1 and can finalize; the isolated node cannot.
-        command = {
-            "operation": "governance.proposal.submit",
-            "proposal": {"proposal_id": "partition-rejoin-proposal", "signed": True},
-        }
+        participant, _ = generate_keypair()
+        guardian, _ = generate_keypair()
+        document = create_one_id(
+            "human", participant, [("guardian-a", guardian.public_key())], 1)
+        command = {"operation": "identity.genesis", "document": document}
+
+        # v3 is partitioned away. The remaining three validators form a quorum.
         _commit_from_partitioned_quorum(engines, command, 0, ["v0", "v1", "v2"])
         assert engines["v3"]._state(0)["committed_hash"] is None
-        certificate = source.certificate_store.build_local(0)
-        source.certificate_store.store(certificate)
+        assert source_registry.get_current(document["one_id"]) == document
+        assert target_registry.get_current(document["one_id"]) is None
 
-        applied = set()
-        def apply_governance(epoch, height, value, digest):
-            key = (epoch, height, digest)
-            if key in applied:
-                return False
-            applied.add(key)
-            assert value == command
-            return True
-
-        target.certificate_store.command_handler = apply_governance
         host, port = await source.start("127.0.0.1", 0)
         try:
+            from ocw_node.commit_sync import async_sync_from_peer
             imported = await async_sync_from_peer(
                 target.certificate_store, target, source_id, host, port,
                 start_height=0, limit=10)
             assert imported == 1
-            assert engines["v3"]._state(0)["committed_hash"] == certificate["value_hash"]
-            assert applied == {(members.epoch, 0, certificate["value_hash"])}
-            assert target.certificate_store.next_missing_height() == 1
+            assert target_registry.get_current(document["one_id"]) == document
+            assert engines["v3"]._state(0)["committed_hash"] == engines["v0"]._state(0)["committed_hash"]
         finally:
             await source.close()
 
-        # Simulate a process restart after certificate import. The durable
-        # archive and BFT log survive; replay is safe and the application handler
-        # recognizes the already-applied command.
+        # Re-open both durable stores through a fresh node instance. Startup
+        # replay closes the crash window between certificate persistence and
+        # application-state persistence.
         restarted_engine = BFTStateMachine(
             "v3", keys["v3"], members, tmp_path / "v3-bft.sqlite")
         restarted_registry = SQLiteRegistry(tmp_path / "target-registry.sqlite")
-        replay_store = CommitCertificateStore(
-            tmp_path / "target-p2p.sqlite.certificates.sqlite3",
-            restarted_engine, restarted_registry, command_handler=apply_governance)
-        assert replay_store.recover_after_restart() == 0
-        assert restarted_engine._state(0)["committed_hash"] == certificate["value_hash"]
-        assert replay_store.next_missing_height() == 1
+        restarted = P2PNode(
+            keys["v3"], {source_id: keys["v0"].public_key()}, restarted_registry,
+            tmp_path / "target-p2p.sqlite", consensus_engine=restarted_engine)
+        assert restarted_registry.get_current(document["one_id"]) == document
+        assert restarted.certificate_store.next_missing_height() == 1
+        await restarted.close()
+        await target.close()
 
     asyncio.run(scenario())
-
 
 def test_restart_replays_every_certified_governance_command_kind_idempotently(tmp_path):
     keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
