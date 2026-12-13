@@ -113,3 +113,26 @@ def test_imported_stream_cannot_be_reordered_or_conflicted(tmp_path):
     conflicting["idempotency_key"] = "m1"
     with pytest.raises(AgentDeliveryError):
         second.receive(conflicting)
+
+
+def test_process_message_once_marks_inbox_and_effect_atomically(tmp_path):
+    store = AgentReliableMessageStore(tmp_path / "delivery.sqlite3")
+    sender = AgentReliableMessageStore(tmp_path / "sender.sqlite3")
+    sender.enqueue("one:ai:a", "chat:1", "m1", {"amount": 5})
+    store.receive(sender.export_after("one:ai:a", "chat:1")[0])
+
+    def effect(db, context):
+        db.execute("""CREATE TABLE IF NOT EXISTS applied_messages(
+            one_id TEXT, sequence INTEGER, amount INTEGER,
+            PRIMARY KEY(one_id, sequence))""")
+        db.execute("INSERT INTO applied_messages VALUES(?,?,?)",
+                   (context["one_id"], context["sequence"], context["payload"]["amount"]))
+        return {"applied": True}
+
+    first = store.process_message_once("one:ai:a", "chat:1", 1, effect)
+    second = store.process_message_once("one:ai:a", "chat:1", 1, effect)
+    assert first["duplicate"] is False
+    assert second["duplicate"] is True
+    assert store.inbox("one:ai:a", "chat:1")[0]["processed"] is True
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT COUNT(*) FROM applied_messages").fetchone()[0] == 1
