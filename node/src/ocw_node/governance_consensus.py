@@ -294,7 +294,7 @@ class GovernanceConsensusIntegration:
                 db.execute("INSERT INTO governance_ballots VALUES(?,?,?,?)",
                            (proposal_id, ballot["signer_one_id"], rfc8785.dumps(ballot),
                             ballot.get("cast_at", tick)))
-        self.store.close_voting(proposal_id, now=tick)
+        self.store.close_voting(proposal_id, now=tick, consensus_finalized=True)
         with sqlite3.connect(self.store.database) as db:
             db.execute("""UPDATE governance_bft_anchors SET closed_epoch=?,closed_height=?,
                 ballot_root=?,ballot_count=? WHERE proposal_id=?""",
