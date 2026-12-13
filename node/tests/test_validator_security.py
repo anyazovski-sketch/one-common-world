@@ -118,3 +118,17 @@ def test_epoch_activation_journal_refuses_active_without_matching_prepare(tmp_pa
     journal = EpochActivationJournal(str(tmp_path / "activation.sqlite"))
     with pytest.raises(ValidatorSecurityError, match="PREPARED"):
         journal.mark_active(6, "c" * 64)
+
+
+
+def test_pending_activation_journal_blocks_bft_signing_until_reconciled(tmp_path):
+    private_key, _ = generate_keypair()
+    members = ValidatorSet(15, {"validator-a": private_key.public_key()}, 0)
+    journal = EpochActivationJournal(str(tmp_path / "activation.sqlite"))
+    journal.prepare(15, "d" * 64)
+    engine = BFTStateMachine("validator-a", private_key, members, tmp_path / "bft.sqlite")
+    engine.admission_gate = journal.require_no_pending
+    with pytest.raises(ValidatorSecurityError, match="activation is incomplete"):
+        engine.propose(0, {"operation": "must-remain-quarantined"})
+    journal.mark_active(15, "d" * 64)
+    assert engine.propose(0, {"operation": "allowed-after-reconciliation"})
