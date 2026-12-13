@@ -80,8 +80,9 @@ class NetworkStatusMonitor:
 class IdentityLoginService:
     """Short-lived challenge/response authentication for registered ONE IDs.
 
-    Sessions are intentionally process-local until a durable, replicated session
-    store is available. A node restart invalidates all browser sessions.
+    Session state and request nonces are applied from the validator BFT commit
+    stream. Local SQLite is only a deterministic per-node materialized view; it
+    is never authoritative without a fresh BFT quorum.
     """
     DOMAIN = b"OCW-ONE-ID-LOGIN-V1\n"
 
@@ -498,12 +499,18 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
     identity_auth = None
     session_store = None
     if getattr(node, "registry", None) is not None:
-        from .identity_session_store import SQLiteIdentitySessionStore
-        session_db = os.environ.get("OCW_IDENTITY_SESSION_DB", "").strip()
-        session_store = SQLiteIdentitySessionStore(session_db) if session_db else None
+        session_store = getattr(node, "identity_session_registry", None)
+        if session_store is not None:
+            def submit_session_command(command):
+                future = asyncio.run_coroutine_threadsafe(
+                    node.submit_identity_session_command(command), loop)
+                return future.result(timeout=45)
+            session_store.submitter = submit_session_command
         def identity_freshness():
             future = asyncio.run_coroutine_threadsafe(node.require_fresh_bft_state(), loop)
             return future.result(timeout=10)
+        if session_store is None:
+            raise RuntimeError("BFT identity session registry is not configured")
         identity_auth = IdentityLoginService(
             node.registry, freshness_provider=identity_freshness,
             session_store=session_store)
