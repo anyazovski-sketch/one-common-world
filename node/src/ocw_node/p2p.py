@@ -164,7 +164,7 @@ class P2PNode:
                  rules_engine=None, allow_legacy_rules: bool = False,
                  require_bootstrap: bool = False, state_attestation_provider=None,
                  independence_evidence_provider=None, treasury_ledger=None,
-                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None):
+                 treasury_snapshot_anchor_verifier=None, treasury_replica_attestation_provider=None, treasury_integrity_interval=30.0, treasury_snapshot_path=None, treasury_snapshot_scheduler=None, decision_ledger=None, certificate_store=None, governance_reward_bridge=None, governance_lifecycle_scheduler=None, governance_peer_recovery_interval=15.0, epoch_validator_key_provider=None, require_validator_operator_attestations=False, validator_operator_attestation_provider=None, genesis_finalization_store=None):
         self.private_key = private_key
         self.node_id = node_id_for_key(private_key.public_key())
         self.trusted_peers = dict(trusted_peers)
@@ -198,6 +198,7 @@ class P2PNode:
         self.server_ssl_context = server_ssl_context
         self.client_ssl_context = client_ssl_context
         self.consensus_engine = consensus_engine
+        self.genesis_finalization_store = genesis_finalization_store
         self.consensus_peers = dict(consensus_peers or {})
         self.epoch_store = epoch_store
         from .validator_security import EpochActivationJournal
@@ -305,10 +306,21 @@ class P2PNode:
                 if previous_value_validator_at is not None:
                     previous_value_validator_at(height, value)
                 if isinstance(value, Mapping) and value.get("operation") == "network.genesis":
+                    if self.genesis_finalization_store is None:
+                        raise P2PError("Genesis finalization store and pinned ceremony digest are required")
+                    try:
+                        self.genesis_finalization_store.validate_command(
+                            value, self.consensus_engine.members.epoch, height,
+                            self.consensus_engine.members)
+                    except Exception as exc:
+                        raise P2PError("unanimous Genesis certificate rejected before BFT vote: " + str(exc)) from exc
                     bridge = self.governance_reward_bridge
-                    if bridge is None or not bridge.validate_network_genesis_command(
+                    if bridge is not None and not bridge.validate_network_genesis_command(
                             value, self.consensus_engine.members.epoch, height):
                         raise P2PError("network genesis does not match the locally pinned creator manifest")
+                elif (self.genesis_finalization_store is not None
+                      and not self.genesis_finalization_store.is_finalized):
+                    raise P2PError("node is quarantined until network Genesis is BFT-finalized")
                 if isinstance(value, Mapping) and value.get("operation") == "network.mainnet.activated":
                     bridge = self.governance_reward_bridge
                     if bridge is None or not bridge.validate_mainnet_activation_command(value):
@@ -384,7 +396,19 @@ class P2PNode:
                     if self.decision_ledger is None:
                         raise P2PError("governance decision ledger is not configured")
                     return self.decision_ledger.apply_consensus_command(epoch, height, value, digest)
-                if value.get("operation") == "governance.ruleset.activate":
+                if value.get("operation") == "network.genesis":
+                if self.genesis_finalization_store is None:
+                    raise P2PError("Genesis finalization store is not configured")
+                try:
+                    self.genesis_finalization_store.validate_command(
+                        value, self.consensus_engine.members.epoch, height,
+                        self.consensus_engine.members)
+                except Exception as exc:
+                    raise P2PError("Genesis proposal rejected: " + str(exc)) from exc
+            elif (self.genesis_finalization_store is not None
+                  and not self.genesis_finalization_store.is_finalized):
+                raise P2PError("network Genesis must be finalized before other BFT commands")
+            if value.get("operation") == "governance.ruleset.activate":
                     if self.rules_engine is None:
                         raise P2PError("Constitutional Rules Engine is not configured")
                     if value_digest(value) != digest:
@@ -394,6 +418,11 @@ class P2PNode:
                     if self.treasury_ledger is None:
                         raise P2PError("Treasury Ledger is not configured")
                     return self.treasury_ledger.apply_consensus_command(epoch, height, value, digest)
+                if value.get("operation") == "network.genesis":
+                    if self.genesis_finalization_store is None:
+                        raise P2PError("Genesis finalization store is not configured")
+                    return self.genesis_finalization_store.apply_finalized(
+                        epoch, height, value, digest, self.consensus_engine.members)
                 return None
 
             if self.certificate_store is None:
@@ -447,7 +476,13 @@ class P2PNode:
                         raise P2PError("Treasury Ledger is not configured")
                     self.treasury_ledger.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest)
-                elif value.get("operation") not in {"validator.epoch_transition", "treasury.snapshot.checkpoint", "network.genesis", "network.mainnet.activated"}:
+                elif value.get("operation") == "network.genesis":
+                    if self.genesis_finalization_store is None:
+                        raise P2PError("Genesis finalization store is not configured")
+                    self.genesis_finalization_store.apply_finalized(
+                        self.consensus_engine.members.epoch, height, value, digest,
+                        self.consensus_engine.members)
+                elif value.get("operation") not in {"validator.epoch_transition", "treasury.snapshot.checkpoint", "network.mainnet.activated"}:
                     self.registry.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest
                     )
@@ -1029,7 +1064,7 @@ class P2PNode:
             if not isinstance(value, Mapping) or value.get("operation") not in {
                     "identity.genesis", "identity.transition", "validator.epoch_transition",
                     "governance.decision", "governance.ruleset.activate", "treasury.ledger_event",
-                    "treasury.snapshot.checkpoint"}:
+                    "treasury.snapshot.checkpoint", "network.genesis"}:
                 raise P2PError("unsupported consensus command")
             if value.get("operation") == "governance.ruleset.activate":
                 if self.rules_engine is None:
