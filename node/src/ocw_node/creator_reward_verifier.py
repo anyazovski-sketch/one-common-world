@@ -161,6 +161,8 @@ class MainnetCreatorRewardVerifier:
 
             genesis_certificate = self._verify_genesis()
             activation_digest = payload.get("eligibility_proof_digest")
+            if self.activation_certificate_digest() != activation_digest:
+                return False
             activation = self._find_certificate(activation_digest)
             if ((activation["epoch"], activation["height"])
                     <= (genesis_certificate["epoch"], genesis_certificate["height"])):
@@ -195,12 +197,17 @@ class MainnetCreatorRewardVerifier:
         }
         for epoch, height, encoded in rows:
             certificate = json.loads(encoded)
-            if certificate.get("value") != expected:
+            command = certificate.get("value")
+            if not isinstance(command, Mapping) or command.get("operation") != "network.mainnet.activated":
                 continue
             members = self.epoch_store.validator_set_for_epoch(epoch)
             verify_commit_certificate_for_members(certificate, members)
+            if certificate.get("epoch") != epoch or certificate.get("height") != height:
+                raise CreatorRewardVerificationError("activation certificate archive index mismatch")
+            if dict(command) != expected:
+                raise CreatorRewardVerificationError("conflicting Mainnet activation record")
             if (epoch, height) <= (self.epoch_store.genesis_set.epoch, 0):
-                continue
+                raise CreatorRewardVerificationError("Mainnet activation precedes network genesis")
             matches.append(certificate)
         if len(matches) != 1:
             raise CreatorRewardVerificationError("Mainnet activation must have exactly one finalized certificate")
