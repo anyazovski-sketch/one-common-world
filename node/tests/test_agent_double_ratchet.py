@@ -2,7 +2,7 @@ import pytest
 
 from ocw_node.agent_double_ratchet import (
     DoubleRatchetSession, OneIDDeviceRegistry, RatchetError,
-    create_device_credential, verify_device_credential,
+    create_device_credential, create_device_revocation, verify_device_credential,
 )
 from ocw_node.crypto import generate_keypair
 from ocw_node.one_id import create_one_id
@@ -77,7 +77,7 @@ def test_one_id_device_enrollment_and_revocation(tmp_path):
     registry = OneIDDeviceRegistry(tmp_path / "devices.sqlite3")
     assert registry.enroll(credential, identity)["enrolled"]
     assert registry.is_active(credential, identity)
-    assert registry.revoke(identity["one_id"], "phone-01")
+    revocation = create_device_revocation(identity, controller, "phone-01")\n    assert registry.revoke(revocation, identity)
     assert not registry.is_active(credential, identity)
 
 
