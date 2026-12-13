@@ -152,30 +152,6 @@ class BFTObserverContext:
                 epoch INTEGER NOT NULL, height INTEGER NOT NULL, view INTEGER NOT NULL,
                 value_hash TEXT NOT NULL, PRIMARY KEY(epoch,height,view))""")
 
-    def rotate_epoch(self, members: ValidatorSet, private_key: Ed25519PrivateKey | None = None) -> bool:
-        """Activate a verified validator set; demote this node if its key is absent."""
-        if not isinstance(members, ValidatorSet) or members.epoch != self.members.epoch + 1:
-            raise BFTError("epoch rotation must advance exactly one verified validator epoch")
-        candidate = private_key
-        if candidate is None and getattr(self, "private_key", None) is not None:
-            candidate = self.private_key
-        selected_id = None
-        if candidate is not None:
-            public = raw_public_key_bytes(candidate.public_key())
-            selected_id = next((name for name, key in members.validators.items()
-                                if raw_public_key_bytes(key) == public), None)
-        self.members = members
-        if selected_id is None:
-            self.active = False
-            self.is_validator = False
-            self.validator_id = None
-            return False
-        self.private_key = candidate
-        self.validator_id = selected_id
-        self.is_validator = True
-        self.active = True
-        return True
-
     def _state(self, height: int) -> dict[str, Any]:
         with sqlite3.connect(self.database) as db:
             row = db.execute(
@@ -251,6 +227,30 @@ class BFTStateMachine:
             db.execute("""CREATE TABLE IF NOT EXISTS bft_locks (
                 epoch INTEGER NOT NULL, height INTEGER NOT NULL, view INTEGER NOT NULL,
                 value_hash TEXT NOT NULL, PRIMARY KEY(epoch,height,view))""")
+
+    def rotate_epoch(self, members: ValidatorSet, private_key: Ed25519PrivateKey | None = None) -> bool:
+        """Activate a verified validator set; demote this node if its key is absent."""
+        if not isinstance(members, ValidatorSet) or members.epoch != self.members.epoch + 1:
+            raise BFTError("epoch rotation must advance exactly one verified validator epoch")
+        candidate = private_key
+        if candidate is None and getattr(self, "private_key", None) is not None:
+            candidate = self.private_key
+        selected_id = None
+        if candidate is not None:
+            public = raw_public_key_bytes(candidate.public_key())
+            selected_id = next((name for name, key in members.validators.items()
+                                if raw_public_key_bytes(key) == public), None)
+        self.members = members
+        if selected_id is None:
+            self.active = False
+            self.is_validator = False
+            self.validator_id = None
+            return False
+        self.private_key = candidate
+        self.validator_id = selected_id
+        self.is_validator = True
+        self.active = True
+        return True
 
     def _state(self, height: int) -> dict[str, Any]:
         with sqlite3.connect(self.database) as db:
