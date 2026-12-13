@@ -20,7 +20,7 @@ from typing import Any, Mapping
 
 from .one_id import verify_one_id
 
-_LOGIN_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
+_LOGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$")
 _SCRYPT_N = 1 << 15
 _SCRYPT_R = 8
 _SCRYPT_P = 1
@@ -79,7 +79,7 @@ class DeveloperAccountStore:
 
     def create(self, login: str, password: str, one_id_document: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(login, str) or not login.isascii() or not _LOGIN_RE.fullmatch(login):
-            raise DeveloperAccountError("login must be 3..32 lowercase ASCII letters, digits, dot, underscore or hyphen")
+            raise DeveloperAccountError("login must be 3..32 ASCII letters (either case), digits, dot, underscore or hyphen")
         if not isinstance(password, str) or len(password) < 14 or len(password) > 1024:
             raise DeveloperAccountError("password must contain 14..1024 characters")
         if password.strip() != password:
@@ -162,7 +162,7 @@ def main() -> int:
         store = DeveloperAccountStore(args.database, args.creator_one_id)
         if args.action == "setup":
             document = json.loads(Path(args.one_id_document).read_text(encoding="utf-8"))
-            login = input("Developer login [creator]: ").strip() or "creator"
+            login = input("Developer login [Old_doomer]: ").strip() or "Old_doomer"
             password = getpass.getpass("Create password (minimum 14 characters): ")
             confirmation = getpass.getpass("Repeat password: ")
             if password != confirmation:
