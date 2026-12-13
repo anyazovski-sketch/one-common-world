@@ -27,6 +27,9 @@ TABLES = {
     "transitions": ("one_id", "revision"),
     "consumed_requests": ("request_id",),
     "consensus_applied": ("epoch", "height"),
+    "identity_sessions": ("token_hash",),
+    "identity_session_nonces": ("one_id", "nonce"),
+    "identity_session_commands": ("command_id",),
 }
 
 
@@ -90,7 +93,7 @@ def export_snapshot(registry, epoch: int, height: int) -> dict[str, Any]:
             raise CheckpointError("Registry contains consensus state beyond requested checkpoint")
     snapshot = {
         "protocol": "ocw-state-snapshot",
-        "protocol_version": "0.1.0",
+        "protocol_version": "0.2.0",
         "epoch": epoch,
         "height": height,
         "tables": tables,
@@ -166,6 +169,46 @@ def _validate_snapshot_contents(snapshot: Mapping[str, Any]) -> None:
     }
     if any(transition_requests.get(request_id) != one_id for request_id, (one_id, _hash) in consumed.items()):
         raise CheckpointError("snapshot contains an unbound consumed recovery request")
+    consensus_rows = {(row[0], row[1]): row[2] for row in tables["consensus_applied"]}
+    session_commands = {}
+    for row in tables["identity_session_commands"]:
+        if (not isinstance(row, list) or len(row) != 5
+                or not isinstance(row[0], str) or not 20 <= len(row[0]) <= 128
+                or not isinstance(row[1], str) or len(row[1]) != 64
+                or row[3] < 0 or row[2] < 0
+                or row[4] not in {"applied", "rejected_replay"}):
+            raise CheckpointError("invalid identity session command row")
+        try:
+            bytes.fromhex(row[1])
+        except ValueError as exc:
+            raise CheckpointError("invalid identity session command hash") from exc
+        position = (row[2], row[3])
+        if position in session_commands or consensus_rows.get(position) != row[1]:
+            raise CheckpointError("identity session command is not anchored in the consensus ledger")
+        session_commands[position] = row
+    for row in tables["identity_sessions"]:
+        if (not isinstance(row, list) or len(row) != 6
+                or not isinstance(row[0], str) or len(row[0]) != 64
+                or row[1] not in identities or not isinstance(row[2], int)
+                or row[3] not in (0, 1) or not isinstance(row[4], int)
+                or not isinstance(row[5], int)):
+            raise CheckpointError("invalid identity session snapshot row")
+        try:
+            bytes.fromhex(row[0])
+        except ValueError as exc:
+            raise CheckpointError("invalid identity session token hash") from exc
+        command = session_commands.get((row[4], row[5]))
+        if command is None or command[4] != "applied":
+            raise CheckpointError("identity session is not anchored to an applied BFT command")
+    for row in tables["identity_session_nonces"]:
+        if (not isinstance(row, list) or len(row) != 5
+                or row[0] not in identities or not isinstance(row[1], str)
+                or not 16 <= len(row[1]) <= 128 or not isinstance(row[2], int)
+                or not isinstance(row[3], int) or not isinstance(row[4], int)):
+            raise CheckpointError("invalid identity session nonce snapshot row")
+        command = session_commands.get((row[3], row[4]))
+        if command is None or command[4] != "applied":
+            raise CheckpointError("identity session nonce is not anchored to an applied BFT command")
     epoch_rows = sorted(row[1] for row in tables["consensus_applied"] if row[0] == snapshot["epoch"])
     if epoch_rows != list(range(snapshot["height"] + 1)):
         raise CheckpointError("snapshot consensus ledger is not contiguous through checkpoint height")
@@ -189,7 +232,7 @@ def _checkpoint_statement(epoch: int, height: int, state_root: str,
         raise CheckpointError("invalid validator id")
     return {
         "protocol": "ocw-state-checkpoint",
-        "protocol_version": "0.1.0",
+        "protocol_version": "0.2.0",
         "epoch": epoch,
         "height": height,
         "state_root": state_root,
@@ -311,7 +354,7 @@ class StateCheckpointManager:
                     "validator_set_hash", "votes"}
         if not isinstance(certificate, Mapping) or set(certificate) != required:
             raise CheckpointError("malformed checkpoint certificate")
-        if certificate["protocol"] != "ocw-state-checkpoint" or certificate["protocol_version"] != "0.1.0":
+        if certificate["protocol"] != "ocw-state-checkpoint" or certificate["protocol_version"] != "0.2.0":
             raise CheckpointError("unsupported checkpoint certificate")
         epoch, height, root = certificate["epoch"], certificate["height"], certificate["state_root"]
         members = self.members_for_epoch(epoch)
@@ -330,7 +373,7 @@ class StateCheckpointManager:
                 raise CheckpointError("malformed checkpoint vote")
             statement = _checkpoint_statement(vote["epoch"], vote["height"], vote["state_root"],
                                                vote["validator_set_hash"], vote["validator_id"])
-            if (vote["protocol"] != "ocw-state-checkpoint" or vote["protocol_version"] != "0.1.0"
+            if (vote["protocol"] != "ocw-state-checkpoint" or vote["protocol_version"] != "0.2.0"
                     or vote["epoch"] != epoch or vote["height"] != height or vote["state_root"] != root
                     or vote["validator_set_hash"] != expected_members_hash):
                 raise CheckpointError("checkpoint vote does not match certificate statement")
@@ -358,7 +401,7 @@ class StateCheckpointManager:
         first = votes[0]
         certificate = {
             "protocol": "ocw-state-checkpoint",
-            "protocol_version": "0.1.0",
+            "protocol_version": "0.2.0",
             "epoch": first["epoch"],
             "height": first["height"],
             "state_root": first["state_root"],
@@ -411,7 +454,7 @@ class StateCheckpointManager:
             "protocol", "protocol_version", "epoch", "height", "tables", "state_root"
         }:
             raise CheckpointError("malformed state snapshot")
-        if (snapshot["protocol"] != "ocw-state-snapshot" or snapshot["protocol_version"] != "0.1.0"
+        if (snapshot["protocol"] != "ocw-state-snapshot" or snapshot["protocol_version"] != "0.2.0"
                 or snapshot["epoch"] != certificate["epoch"] or snapshot["height"] != certificate["height"]
                 or snapshot["state_root"] != certificate["state_root"]):
             raise CheckpointError("snapshot does not match certified checkpoint")
