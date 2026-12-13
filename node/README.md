@@ -1138,7 +1138,7 @@ See `../economy/ONE-GOVERNANCE-TO-REWARD-INTEGRATION.md`.
 ## Original creator Mainnet reward
 
 The Reward Engine supports the one-time `ORIGINAL_CREATOR_MAINNET` claim for
-1,000,000 ONE. It is submitted as `economy.reward.claimed.v1` through the
+100,000,000,000 ONE. It is submitted as `economy.reward.claimed.v1` through the
 existing Treasury BFT command path and paid only from
 `REWARD_RESERVE_AVAILABLE`. The claim scope is global to the network's
 creator entitlement, rather than keyed by beneficiary, preventing a second
