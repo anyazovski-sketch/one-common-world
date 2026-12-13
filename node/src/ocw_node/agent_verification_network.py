@@ -444,7 +444,7 @@ class NetworkVerificationNode:
         required = {"protocol", "version", "credential_type", "one_id", "coordinator_id", "challenge_id",
                     "response_digest", "verifier_set", "quorum", "attestations",
                     "issued_at", "expires_at", "status", "credential_revision"}
-        if set(body) != required or body["protocol"] != "ocw-agent-network-credential":
+        if set(body) != required or body["protocol"] != "ocw-agent-network-credential" or body["status"] != "verified_agent":
             raise AgentNetworkError("invalid network credential fields")
         if body["verifier_set"] != sorted(self.trusted_verifiers) or body["quorum"] != self.quorum:
             raise AgentNetworkError("credential verifier set or quorum differs from local trust configuration")
@@ -606,6 +606,17 @@ class AgentVerifierHttpServer:
         self.server.server_close()
 
 
+def connect_agent_to_network(identity, controller_private_key, trusted_verifiers, quorum, coordinator_id, base_url, ca_file=None):
+    """Create an autonomous agent client and complete verification over HTTPS."""
+    from .ai_agent_client import AgentVerificationClient
+    coordinator_key = trusted_verifiers.get(coordinator_id)
+    if coordinator_key is None:
+        raise AgentNetworkError("coordinator ID is absent from the pinned verifier set")
+    transport = HttpsAgentVerificationTransport(base_url, identity, ca_file)
+    agent = AgentVerificationClient(identity, controller_private_key, coordinator_key)
+    return agent.run_network(transport, trusted_verifiers, quorum)
+
+
 def make_revocation_request(identity, controller_private_key, credential_id, reason_code="agent_requested"):
     """Build a controller-signed revocation statement; ONE ID itself remains intact."""
     if not verify_one_id(identity):
@@ -653,6 +664,9 @@ def verify_network_credential(credential, trusted_verifiers, quorum, *, now=None
         unsigned = dict(attestation)
         attestation_signature = unsigned.pop("signature", None)
         verifier_id = unsigned.get("verifier_id")
+        expected_attestation_fields = {"protocol", "version", "verifier_id", "one_id", "challenge_id", "response_digest", "verified_at", "status"}
+        if set(unsigned) != expected_attestation_fields:
+            raise AgentNetworkError("malformed verifier attestation fields")
         key = trusted_verifiers.get(verifier_id)
         if key is None or verifier_id in seen:
             raise AgentNetworkError("unknown or duplicate verifier attestation")
