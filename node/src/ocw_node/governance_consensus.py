@@ -125,7 +125,8 @@ class GovernanceConsensusIntegration:
                 VALUES(?,?,?,?,?)""", (proposal_id, epoch, height, tick, deadline))
         return True
 
-    def validate_ballot_command(self, command: Mapping[str, Any]) -> bool:
+    def validate_ballot_command(self, command: Mapping[str, Any], *,
+                                 epoch: int | None = None, height: int | None = None) -> bool:
         if (not isinstance(command, Mapping) or set(command) != {"operation", "ballot"}
                 or command.get("operation") != BALLOT_SUBMIT):
             raise GovernanceConsensusError("malformed ballot submission command")
@@ -139,6 +140,18 @@ class GovernanceConsensusIntegration:
             raise GovernanceConsensusError("proposal is not accepting consensus ballots")
         if one_id not in bundle["electorate_snapshot"]:
             raise GovernanceConsensusError("ballot signer is outside the frozen electorate")
+        if (epoch is None) != (height is None):
+            raise GovernanceConsensusError("ballot validation requires both BFT epoch and height")
+        if epoch is not None:
+            with sqlite3.connect(self.store.database) as db:
+                anchor = db.execute(
+                    "SELECT voting_tick,voting_deadline_tick FROM governance_bft_anchors WHERE proposal_id=?",
+                    (proposal_id,)).fetchone()
+            if anchor is None or anchor["voting_tick"] is None or anchor["voting_deadline_tick"] is None:
+                raise GovernanceConsensusError("proposal has no finalized voting time anchor")
+            at_tick = self.tick(epoch, height)
+            if at_tick < anchor["voting_tick"] or at_tick >= anchor["voting_deadline_tick"]:
+                raise GovernanceConsensusError("ballot is outside the consensus voting interval")
         if self.store.census_manager is not None:
             census = bundle.get("census")
             if not isinstance(census, Mapping) or not isinstance(ballot.get("census_proof"), Mapping):
@@ -158,7 +171,7 @@ class GovernanceConsensusIntegration:
 
     def apply_ballot_command(self, epoch: int, height: int,
                              command: Mapping[str, Any], digest: str) -> bool:
-        self.validate_ballot_command(command)
+        self.validate_ballot_command(command, epoch=epoch, height=height)
         if value_digest(dict(command)) != digest:
             raise GovernanceConsensusError("ballot BFT command hash mismatch")
         ballot = dict(command["ballot"])
