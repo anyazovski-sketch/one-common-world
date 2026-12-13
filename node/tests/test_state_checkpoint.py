@@ -48,7 +48,7 @@ def _login_proof(document, controller_private, now):
         "expires_at": now + 120,
     }
     signature = base64.urlsafe_b64encode(
-        controller_private.sign(b"OCW-ONE-ID-LOGIN-V1\\n" + rfc8785.dumps(challenge))
+        controller_private.sign(b"OCW-ONE-ID-LOGIN-V1\n" + rfc8785.dumps(challenge))
     ).rstrip(b"=").decode("ascii")
     return challenge, signature
 
@@ -155,15 +155,15 @@ def test_bft_commit_replicates_one_id_sessions_to_all_validator_nodes(tmp_path):
     keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
     now = int(time.time())
     token_hash = hashlib.sha256(b"shared-session-token").hexdigest()
+    challenge, controller_signature = _login_proof(document, controller_private, now)
     command = {
         "operation": "identity.session.create",
-        challenge, controller_signature = _login_proof(document, controller_private, now)
         "command_id": "cluster-session-create-command-0001",
         "one_id": document["one_id"],
         "token_hash": token_hash,
         "controller_public_key": document["controller"]["public_key"],
-"challenge": challenge,
-"controller_signature": controller_signature,
+        "challenge": challenge,
+        "controller_signature": controller_signature,
         "issued_at": now,
         "expires_at": now + 900,
     }
@@ -192,15 +192,15 @@ def test_checkpoint_bootstrap_restores_bft_one_id_sessions(tmp_path):
     keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
     now = int(time.time())
     token_hash = hashlib.sha256(b"checkpointed-browser-session").hexdigest()
+    challenge, controller_signature = _login_proof(document, controller_private, now)
     command = {
         "operation": "identity.session.create",
-        challenge, controller_signature = _login_proof(document, controller_private, now)
         "command_id": "checkpoint-session-create-command-0001",
         "one_id": document["one_id"],
         "token_hash": token_hash,
         "controller_public_key": document["controller"]["public_key"],
-"challenge": challenge,
-"controller_signature": controller_signature,
+        "challenge": challenge,
+        "controller_signature": controller_signature,
         "issued_at": now,
         "expires_at": now + 900,
     }
@@ -233,15 +233,15 @@ def test_peer_sync_replays_bft_one_id_session_commands(tmp_path):
         keys, members, engines, registries, nodes, document, controller_private = _committed_cluster(tmp_path)
         now = int(time.time())
         token_hash = hashlib.sha256(b"anti-entropy-browser-session").hexdigest()
+        challenge, controller_signature = _login_proof(document, controller_private, now)
         command = {
             "operation": "identity.session.create",
-            challenge, controller_signature = _login_proof(document, controller_private, now)
             "command_id": "sync-session-create-command-000001",
             "one_id": document["one_id"],
             "token_hash": token_hash,
             "controller_public_key": document["controller"]["public_key"],
-"challenge": challenge,
-"controller_signature": controller_signature,
+            "challenge": challenge,
+            "controller_signature": controller_signature,
             "issued_at": now,
             "expires_at": now + 900,
         }
