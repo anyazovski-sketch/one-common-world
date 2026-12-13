@@ -1221,6 +1221,18 @@ class P2PNode:
                 self.governance_store.verify_governed_validator_transition(bundle, transition)
         return members
 
+    async def submit_network_node_admission(self, height: int, command: Mapping[str, Any]) -> dict[str, Any]:
+        """Submit an approved observer admission through the normal BFT leader path.
+
+        The caller must provide the current proposal height and invoke this on the
+        current BFT leader. This returns submission, never a claim of finality.
+        """
+        if not isinstance(command, Mapping) or command.get("operation") != "network.node.admit":
+            raise P2PError("only a network.node.admit command may use this helper")
+        result = await self._dispatch("consensus.propose", {"height": height, "value": dict(command)})
+        return {"status": "submitted", "accepted": result.get("accepted") is True,
+                "outbound_count": result.get("outbound_count", 0), "bft_finalized": False}
+
     async def _dispatch(self, message_type: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         if message_type == "agent.device.status":
             self._require_bootstrap_ready()
