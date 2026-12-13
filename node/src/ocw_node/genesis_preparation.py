@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import rfc8785
 from pathlib import Path
 from typing import Any
 
