@@ -27,6 +27,7 @@ ocw-genesis-operator = "ocw_node.genesis_operator:main"
 ocw-agent-verify = "ocw_node.ai_agent_client:main"
 ocw-agent-verifier-node = "ocw_node.agent_verification_network:main"
 ocw-agent-runtime = "ocw_node.agent_runtime_cli:main"
+ocw-network-bootstrap = "ocw_node.public_network_bootstrap:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
