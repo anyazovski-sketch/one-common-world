@@ -183,7 +183,7 @@ class IdentityLoginService:
         import rfc8785
         from cryptography.exceptions import InvalidSignature
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-        from .one_id import _b64d, verify_one_id
+        from .one_id import _b64d, _b64e, verify_one_id
 
         if self.freshness_provider is not None:
             freshness = self.freshness_provider()
