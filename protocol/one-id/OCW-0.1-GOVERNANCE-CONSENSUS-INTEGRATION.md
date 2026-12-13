@@ -138,3 +138,26 @@ The deterministic network test suite now exercises a four-validator epoch transi
 The tests are committed in node/tests/test_governance_epoch_rotation_network.py. GitHub Actions run 49080247459 completed successfully for commit 86d13d4017d817aff1a131a96d95164d18074012: 259 tests passed in 11.13 seconds.
 
 These are deterministic in-process network/fault-injection tests. They do not prove physical multi-host behavior, real packet loss/latency resilience, independent validator operators, production HSM/KMS custody, or atomic crash recovery across every runtime component. The tests also do not replace a deployed network-chaos campaign or a production security audit.
+
+
+## Production-readiness controls for validator epoch rotation
+
+The node now accepts an external Ed25519 signer through the `Ed25519Signer` contract (`public_key()` and `sign(bytes)`). `CallbackEd25519Signer` adapts a remote signing service, PKCS#11 module, or cloud KMS callback. The private key can remain outside the node process; each returned signature is verified against the configured public key before it is returned to BFT. This is an integration adapter, not a bundled HSM/KMS client. Deployments must implement authentication, authorization, rate limits, audit logging, key rotation, availability, and vendor-specific signing semantics in their adapter.
+
+For production-mode epoch activation, configure `require_validator_operator_attestations=True` and provide `validator_operator_attestation_provider(epoch, validator_set)`. It must return a tuple of (validator attestations, trusted operator public keys, signatures). Every validator must have a signed declaration with a unique operator identity, declared failure domain, hardware-backed custody backend, and unique key-handle identifier. Activation is rejected when an operator identity, failure domain, or key handle is shared, when a signature is invalid, or when a declaration is missing.
+
+These attestations prove that trusted keys signed distinct operational declarations. They do **not** prove distinct beneficial ownership, independent cloud accounts, separate physical sites, absence of common administrators, or resistance to correlated outages. A separate independent infrastructure audit and ongoing evidence collection remain mandatory before describing validators as operationally independent.
+
+A durable `validator_epoch_activation` journal is stored beside the node state database. The node records `PREPARED` before changing the BFT engine and dependent certificate/checkpoint references, then records `ACTIVE` only after those references have been rebound. A crash that leaves `PREPARED` is visible as an incomplete activation and must be reconciled before the node is admitted for signing. The journal is a recovery marker, not a distributed atomic transaction; operators must quarantine a node with a pending activation until the verified epoch and runtime component references have been reconciled.
+
+New tests cover external signer signature verification, rejection of malformed signer output, signed operator-topology declarations, shared-operator rejection, hardware-custody declaration checks, and durable PREPARED/ACTIVE journal behavior. These tests are software contract tests. They do not execute a physical HSM, a real cloud KMS, or an external infrastructure audit.
+
+### Production deployment checklist
+
+- Provision a separate signing key per validator using an independently administered HSM/PKCS#11 device or cloud KMS key.
+- Ensure the node process receives only a constrained signing interface; do not export private key material into configuration files, environment variables, logs, backups, or crash dumps.
+- Pin trusted operator attestation keys out-of-band and independently validate ownership, administration, region, network, power, and cloud-account separation.
+- Enable `require_validator_operator_attestations` on every production validator and use identical trust policy across the epoch.
+- Back up and monitor the activation journal together with the BFT database; quarantine any node whose latest epoch marker is `PREPARED`.
+- Test signer outage, timeout, invalid signature, key revocation, key rotation, KMS failover, database restore, and crash points on physical staging infrastructure.
+- Do not activate a validator set until all validators have verified the same transition chain, BFT anchor, operator attestations, and key-public-key binding.
