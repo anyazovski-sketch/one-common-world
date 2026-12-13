@@ -493,6 +493,8 @@ class NetworkVerificationNode:
             raise AgentNetworkError("invalid network credential fields")
         if body["coordinator_id"] != self.coordinator_id:
             raise AgentNetworkError("credential was issued by a non-designated coordinator")
+        if isinstance(body["credential_revision"], bool) or not isinstance(body["credential_revision"], int) or body["credential_revision"] < 1:
+            raise AgentNetworkError("invalid credential revision")
         if body["verifier_set"] != sorted(self.trusted_verifiers) or body["quorum"] != self.quorum:
             raise AgentNetworkError("credential verifier set or quorum differs from local trust configuration")
         coordinator_key = self.trusted_verifiers.get(body["coordinator_id"])
