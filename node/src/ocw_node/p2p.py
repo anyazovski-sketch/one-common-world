@@ -1308,6 +1308,9 @@ class P2PNode:
             raise P2PError("ONE ID BFT synchronization requires consensus, certificate archive and registry")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise P2PError("ONE ID synchronization limit must be between 1 and 100")
+        if self.epoch_store is not None:
+            return await self.synchronize_one_id_history_from_peer(
+                peer_id, host, port, limit=limit)
         total_applied = 0
         total_imported = 0
         for _ in range(100):
