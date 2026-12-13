@@ -129,3 +129,59 @@ def validate_operator_topology(members: ValidatorSet,
             b"".join(sorted(raw_public_key_bytes(key) for key in members.validators.values()))
         ).hexdigest(),
     }
+
+
+class EpochActivationJournal:
+    """Durable two-phase marker for cross-component validator epoch activation.
+
+    PREPARED is written before the BFT engine is switched. ACTIVE is written only
+    after the engine and its certificate/checkpoint references have been rebound.
+    A PREPARED row after restart is an explicit recovery obligation, never success.
+    """
+
+    def __init__(self, database: str):
+        import sqlite3
+        self.database = str(database)
+        with sqlite3.connect(self.database) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS validator_epoch_activation (
+                epoch INTEGER PRIMARY KEY,
+                validator_set_hash TEXT NOT NULL,
+                phase TEXT NOT NULL CHECK(phase IN ('PREPARED','ACTIVE'))
+            )""")
+
+    def prepare(self, epoch: int, validator_set_hash: str) -> None:
+        import sqlite3
+        with sqlite3.connect(self.database, timeout=30) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT validator_set_hash,phase FROM validator_epoch_activation WHERE epoch=?",
+                (epoch,)).fetchone()
+            if row is not None and row[0] != validator_set_hash:
+                raise ValidatorSecurityError("conflicting activation journal entry for validator epoch")
+            if row is None:
+                db.execute("INSERT INTO validator_epoch_activation VALUES(?,?, 'PREPARED')",
+                           (epoch, validator_set_hash))
+            db.commit()
+
+    def mark_active(self, epoch: int, validator_set_hash: str) -> None:
+        import sqlite3
+        with sqlite3.connect(self.database, timeout=30) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT validator_set_hash,phase FROM validator_epoch_activation WHERE epoch=?",
+                (epoch,)).fetchone()
+            if row is None or row[0] != validator_set_hash:
+                raise ValidatorSecurityError("activation cannot complete without a matching PREPARED record")
+            db.execute("UPDATE validator_epoch_activation SET phase='ACTIVE' WHERE epoch=?",
+                       (epoch,))
+            db.commit()
+
+    def status(self, epoch: int) -> dict | None:
+        import sqlite3
+        with sqlite3.connect(self.database) as db:
+            row = db.execute(
+                "SELECT validator_set_hash,phase FROM validator_epoch_activation WHERE epoch=?",
+                (epoch,)).fetchone()
+        if row is None:
+            return None
+        return {"epoch": epoch, "validator_set_hash": row[0], "phase": row[1]}
