@@ -8,16 +8,25 @@ from ocw_node.treasury_ledger import LedgerError, canonical_bytes
 
 VOTE_REWARD_ATOMIC = "100"
 INITIATIVE_REWARD_ATOMIC = "10000"
+CREATOR_REWARD_ATOMIC = "100000000"
+CREATOR_REWARD_SOURCE_ID = "one-common-world:mainnet-creator-reward:v1"
 
 
 class RewardEligibilityPolicy:
-    def __init__(self, verifier: Callable[[Mapping[str, Any]], bool]):
+    def __init__(self, verifier: Callable[[Mapping[str, Any]], bool],
+                 creator_verifier: Callable[[Mapping[str, Any]], bool] | None = None):
         if not callable(verifier):
             raise ValueError("verifier must be callable")
+        if creator_verifier is not None and not callable(creator_verifier):
+            raise ValueError("creator_verifier must be callable")
         self.verifier = verifier
+        self.creator_verifier = creator_verifier
 
     def verify_payload(self, payload: Mapping[str, Any]) -> bool:
         try:
+            if payload.get("reward_type") == "ORIGINAL_CREATOR_MAINNET":
+                return (self.creator_verifier is not None
+                        and self.creator_verifier(payload) is True)
             return self.verifier(payload) is True
         except Exception:
             return False
@@ -35,8 +44,9 @@ class ONERewardEngine:
 
     @staticmethod
     def _claim_id(reward_type: str, source_id: str, beneficiary_one_id: str) -> str:
-        scope = {"reward_type": reward_type, "source_id": source_id,
-                 "beneficiary_one_id": beneficiary_one_id}
+        scope = {"reward_type": reward_type, "source_id": source_id}
+        if reward_type != "ORIGINAL_CREATOR_MAINNET":
+            scope["beneficiary_one_id"] = beneficiary_one_id
         return "reward:" + sha256(canonical_bytes(scope)).hexdigest()
 
     def _prepare_claim(self, *, reward_type: str, source_id: str,
@@ -99,6 +109,32 @@ class ONERewardEngine:
             identity_binding_digest=identity_binding_digest,
             authorization_proof=authorization_proof,
             registered_coauthor_one_ids=registered_coauthor_one_ids)
+
+    def prepare_creator_reward(self, *, original_creator_one_id: str,
+                               destination_wallet: str,
+                               mainnet_activation_certificate_digest: str,
+                               identity_binding_digest: str,
+                               authorization_proof: str) -> dict[str, Any]:
+        """Prepare the one-time original-creator reward after Mainnet activation.
+
+        The configured creator verifier must independently verify the finalized
+        Mainnet activation certificate, genesis-bound creator ONE ID, and
+        wallet-binding authorization on every validator.
+        """
+        if not isinstance(mainnet_activation_certificate_digest, str) or not re.fullmatch(
+                r"sha256:[0-9a-f]{64}", mainnet_activation_certificate_digest):
+            raise LedgerError("CREATOR_REWARD_ACTIVATION_CERTIFICATE_DIGEST_INVALID")
+        return self._prepare_claim(
+            reward_type="ORIGINAL_CREATOR_MAINNET",
+            source_id=CREATOR_REWARD_SOURCE_ID,
+            beneficiary_one_id=original_creator_one_id,
+            destination_wallet=destination_wallet,
+            beneficiary_role="ORIGINAL_CREATOR",
+            amount_atomic=CREATOR_REWARD_ATOMIC,
+            eligibility_proof_digest=mainnet_activation_certificate_digest,
+            identity_binding_digest=identity_binding_digest,
+            authorization_proof=authorization_proof,
+        )
 
     def apply_bft_committed_claim(self, event: Mapping[str, Any], epoch: int, height: int) -> bool:
         if not isinstance(event, Mapping) or event.get("event_type") != "economy.reward.claimed.v1":
