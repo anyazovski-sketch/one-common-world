@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from ocw_node.multi_process_runtime import init_cluster, _load_manifest, _read_private_key
+from ocw_node.multi_process_runtime import init_cluster, _load_manifest, _read_private_key, propose_demo, propose_recovery_demo
 from ocw_node.p2p import node_id_for_key
 
 
@@ -86,7 +86,6 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
             else:
                 pytest.fail("validator did not open P2P listener: " + str(address))
 
-        from ocw_node.multi_process_runtime import propose_demo
         result = asyncio.run(propose_demo(manifest, timeout=20))
         one_id = result["one_id"]
         committed = set()
@@ -109,6 +108,37 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
                 pytest.fail("validator process exited during consensus: " + "\n".join(errors))
             time.sleep(0.1)
         assert len(committed) == 4, "BFT commit did not reach all four independent registry databases"
+
+        recovery = asyncio.run(propose_recovery_demo(manifest, result["document"], timeout=20))
+        assert recovery["revision"] == 2
+        assert len(set(recovery["guardian_approvals"])) == 2
+        recovered = set()
+        recovery_deadline = time.monotonic() + 20
+        while time.monotonic() < recovery_deadline:
+            recovered.clear()
+            for node in document["nodes"]:
+                db_path = root / document["data_root"] / node["state_dir"] / "registry.sqlite3"
+                with sqlite3.connect(db_path) as db:
+                    row = db.execute(
+                        "SELECT revision, document_json FROM identities WHERE one_id=?", (one_id,)
+                    ).fetchone()
+                    if row and row[0] == 2:
+                        recovered.add(node["validator_id"])
+                        assert json.loads(row[1])["revision"] == 2
+            if len(recovered) == 4:
+                break
+            if any(p.poll() is not None for p in processes):
+                errors = [p.stderr.read() for p in processes if p.poll() is not None]
+                pytest.fail("validator process exited during ONE ID recovery: " + "\n".join(errors))
+            time.sleep(0.1)
+        assert len(recovered) == 4, "threshold recovery was not committed to all four independent registries"
+        for node in document["nodes"]:
+            db_path = root / document["data_root"] / node["state_dir"] / "registry.sqlite3"
+            with sqlite3.connect(db_path) as db:
+                consumed = db.execute(
+                    "SELECT 1 FROM consumed_requests WHERE request_id=?", (recovery["request_id"],)
+                ).fetchone()
+            assert consumed, "recovery request replay protection was not replicated"
     finally:
         for process in processes:
             if process.poll() is None:
