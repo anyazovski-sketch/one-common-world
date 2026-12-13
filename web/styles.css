@@ -6,3 +6,19 @@
 @media(max-width:380px){.welcome-row h1{font-size:34px}.participants-grid{grid-template-columns:1fr}.nav-link{font-size:8px}.composer-bottom>span{max-width:55%;line-height:1.4}}
 \n.identity-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px}.identity-actions .outline-button{margin-top:0}.identity-note{display:block;color:#8a958b;font-size:10px;line-height:1.6;margin-top:13px}.identity-screen{max-width:680px;padding:24px}.identity-screen h2{font:600 23px Manrope,sans-serif;margin:18px 0 8px}.identity-screen>p{color:#77827a;line-height:1.7}.identity-notice{margin-top:22px}.identity-back{margin-top:18px}\n@media(max-width:760px){.identity-actions{align-items:stretch;flex-direction:column}.identity-actions button{width:100%}}\n
 .identity-registration-form{display:grid;gap:10px;margin-top:22px;padding:17px;border:1px solid var(--line);border-radius:9px;background:#fbfcf9}.identity-registration-form label{font-size:11px;font-weight:700;color:#59685d}.identity-registration-form input{width:100%;font:11px "DM Sans";color:#66736a}.identity-registration-form small{font-size:10px;line-height:1.6;color:#89948c}.identity-registration-form[hidden]{display:none}
+
+.identity-form{display:grid;gap:10px;margin-top:22px;padding:20px;border:1px solid var(--line);border-radius:9px;background:#fbfcf9}
+.identity-form[hidden],.identity-session[hidden],#identity-register-pending[hidden]{display:none}
+.identity-form h2,.identity-session h2{font:600 20px 'Manrope',sans-serif;margin:2px 0 7px}
+.identity-form label{font-size:11px;font-weight:700;color:#59685d}
+.identity-form input,.identity-form select{width:100%;min-height:40px;padding:9px 10px;border:1px solid var(--line);border-radius:7px;background:white;color:var(--ink);font:12px 'DM Sans',sans-serif}
+.identity-form small{font-size:10px;line-height:1.65;color:#89948c}
+.guardian-setup{display:grid;gap:10px;padding:13px;border:1px solid var(--line);border-radius:8px;background:#f4f7f1}
+.guardian-setup summary{font-size:11px;font-weight:700;color:var(--green);cursor:pointer}
+.guardian-setup p{font-size:10px;line-height:1.6;color:#78837b;margin:0}
+.identity-session{margin-top:22px;padding:20px;border:1px solid var(--line);border-radius:9px;background:#f8fbf6}
+.identity-session p{font-size:11px;line-height:1.7;color:#69756d;overflow-wrap:anywhere}
+.identity-session .outline-button{margin-right:8px}
+.identity-notice{margin-top:20px;overflow-wrap:anywhere}
+#identity-register-pending{margin-top:15px}
+@media(max-width:760px){.identity-form{padding:15px}.guardian-setup{padding:11px}}
