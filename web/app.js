@@ -98,15 +98,15 @@
       return;
     }
     try {
-      const document = JSON.parse(await file.text());
-      if (!document || document.protocol !== "ocw" || document.revision !== 1 || typeof document.one_id !== "string") {
+      const identityDocument = JSON.parse(await file.text());
+      if (!identityDocument || identityDocument.protocol !== "ocw" || identityDocument.revision !== 1 || typeof identityDocument.one_id !== "string") {
         throw new Error("invalid_document");
       }
       notice.textContent = "Проверяем документ и ожидаем подтверждение BFT-кворума…";
       const response = await fetch(base + "/v1/identity/register", {
         method: "POST",
         headers: {"Accept": "application/json", "Content-Type": "application/json"},
-        body: JSON.stringify({document}),
+        body: JSON.stringify({document: identityDocument}),
         cache: "no-store",
         signal: AbortSignal.timeout(45000)
       });
