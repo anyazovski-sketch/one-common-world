@@ -117,10 +117,13 @@ class AgentNetworkDiscovery:
         with closing(sqlite3.connect(self.database)) as db:
             prior = db.execute("SELECT bft_tip_json FROM advertisements WHERE node_id=?", (node_id,)).fetchone()
             if prior and prior[0] != encoded_tip:
-                # The caller must reconcile competing tips against verified certificates.
                 old = __import__("json").loads(prior[0])
-                if (bft_tip.get("epoch", -1), bft_tip.get("height", -1)) < (old.get("epoch", -1), old.get("height", -1)):
+                old_position = (old.get("epoch", -1), old.get("height", -1))
+                new_position = (bft_tip.get("epoch", -1), bft_tip.get("height", -1))
+                if new_position < old_position:
                     raise DiscoveryError("stale BFT tip rollback rejected")
+                if new_position == old_position and bft_tip.get("value_hash") != old.get("value_hash"):
+                    raise DiscoveryError("conflicting BFT certificates at the same epoch and height")
             db.execute("""INSERT INTO advertisements VALUES(?,?,?,?)
                 ON CONFLICT(node_id) DO UPDATE SET advertisement_json=excluded.advertisement_json,
                 bft_tip_json=excluded.bft_tip_json,observed_at=excluded.observed_at""",
