@@ -265,7 +265,7 @@ class CommitCertificateStore:
             raise CommitCertificateError("missing certified height before this command")
         applied = False
         operation = certificate["value"].get("operation")
-        if operation in {"governance.proposal.submit", "governance.ballot.submit", "governance.lifecycle.transition", "governance.decision", "governance.ruleset.activate", "treasury.ledger_event", "network.genesis", "identity.session.create", "identity.session.revoke", "identity.session.nonce.consume", "agent.identity.admit", "agent.identity.revoke", "network.node.admit", "identity.device.enroll", "identity.device.revoke"}:
+        if operation in {"governance.proposal.submit", "governance.ballot.submit", "governance.lifecycle.transition", "governance.decision", "governance.ruleset.activate", "treasury.ledger_event", "network.genesis", "identity.session.create", "identity.session.revoke", "identity.session.nonce.consume", "agent.identity.admit", "agent.identity.revoke", "network.node.admit", "identity.device.enroll", "identity.device.revoke", "validator.epoch_transition", "treasury.snapshot.checkpoint", "network.mainnet.activated"}:
             if self.command_handler is None:
                 raise CommitCertificateError("governance application certificate has no application handler")
             try:
@@ -329,6 +329,8 @@ class CommitCertificateStore:
                 "identity.session.nonce.consume", "agent.identity.admit",
                 "agent.identity.revoke", "network.node.admit",
                 "identity.device.enroll", "identity.device.revoke",
+                "validator.epoch_transition", "treasury.snapshot.checkpoint",
+                "network.mainnet.activated",
             }:
                 if self.command_handler is None:
                     raise CommitCertificateError("governance application recovery has no application handler")
