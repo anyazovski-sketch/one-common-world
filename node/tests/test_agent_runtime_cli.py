@@ -3,10 +3,11 @@ import os
 import stat
 
 import pytest
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ocw_node.agent_runtime_cli import load_runtime_config, AgentRuntimeConfigError
-from cryptography.hazmat.primitives import serialization\nfrom ocw_node.one_id import create_one_id, encrypt_private_key, _public_key_text
+from ocw_node.one_id import create_one_id, encrypt_private_key, _public_key_text
 
 
 def make_vault(tmp_path, monkeypatch):
@@ -39,11 +40,15 @@ def make_vault(tmp_path, monkeypatch):
 
 
 def test_runtime_cli_loads_signed_identity_encrypted_key_and_pinned_tls_nodes(tmp_path, monkeypatch):
-    config_path, identity, controller, config, key_path = make_vault(tmp_path, monkeypatch)
-    loaded = load_runtime_config(config_path, lambda prompt: "correct horse battery staple")
-    loaded_identity, loaded_key, endpoints, pins, state_path, streams = loaded
+    config_path, identity, controller, _, _ = make_vault(tmp_path, monkeypatch)
+    loaded_identity, loaded_key, endpoints, pins, state_path, streams = load_runtime_config(
+        config_path, lambda prompt: "correct horse battery staple")
     assert loaded_identity["one_id"] == identity["one_id"]
-    assert loaded_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw) == controller.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    assert loaded_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    ) == controller.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
     assert [endpoint.node_id for endpoint in endpoints] == ["node-a"]
     assert set(pins) == {"node-a"}
     assert stat.S_IMODE(state_path.stat().st_mode) == 0o700
@@ -57,7 +62,7 @@ def test_runtime_cli_rejects_weak_key_file_permissions(tmp_path, monkeypatch):
         load_runtime_config(config_path, lambda prompt: "correct horse battery staple")
 
 
-def test_runtime_cli_rejects_human_identity_and_unpinned_or_duplicate_nodes(tmp_path, monkeypatch):
+def test_runtime_cli_rejects_human_identity_and_duplicate_nodes(tmp_path, monkeypatch):
     config_path, _, _, config, _ = make_vault(tmp_path, monkeypatch)
     guardian = Ed25519PrivateKey.generate()
     human_key = Ed25519PrivateKey.generate()
@@ -65,21 +70,18 @@ def test_runtime_cli_rejects_human_identity_and_unpinned_or_duplicate_nodes(tmp_
     (tmp_path / "identity.json").write_text(json.dumps(human), encoding="utf-8")
     with pytest.raises(AgentRuntimeConfigError, match="ai_agent"):
         load_runtime_config(config_path, lambda prompt: "correct horse battery staple")
+    agent_key = Ed25519PrivateKey.generate()
+    agent_guardian = Ed25519PrivateKey.generate()
+    agent = create_one_id("ai_agent", agent_key, [("guardian-1", agent_guardian.public_key())], 1)
+    (tmp_path / "identity.json").write_text(json.dumps(agent), encoding="utf-8")
     config["nodes"].append(dict(config["nodes"][0]))
-    (tmp_path / "identity.json").write_text(json.dumps(make_vault_identity()), encoding="utf-8")
     config_path.write_text(json.dumps(config), encoding="utf-8")
     with pytest.raises(AgentRuntimeConfigError, match="unique"):
         load_runtime_config(config_path, lambda prompt: "correct horse battery staple")
 
 
-def make_vault_identity():
-    key = Ed25519PrivateKey.generate()
-    guardian = Ed25519PrivateKey.generate()
-    return create_one_id("ai_agent", key, [("guardian-1", guardian.public_key())], 1)
-
-
 def test_runtime_cli_rejects_wrong_passphrase_and_git_worktree_state(tmp_path, monkeypatch):
-    config_path, _, _, config, _ = make_vault(tmp_path, monkeypatch)
+    config_path, _, _, _, _ = make_vault(tmp_path, monkeypatch)
     with pytest.raises(AgentRuntimeConfigError, match="decryption"):
         load_runtime_config(config_path, lambda prompt: "wrong passphrase value")
     (tmp_path / ".git").mkdir()
