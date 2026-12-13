@@ -68,3 +68,20 @@ The creator reward uses the same BFT Treasury event path as other reward claims,
 The reference repository does not yet include a production Governance proof provider, live ONE ID registry, wallet key custody service, independent proof archive, or a production Reward Reserve funding/genesis allocation service. In particular, the creator verifier and genesis-bound creator identity provider are deployment integrations, not implemented production services. Test fixtures seed the reserve by an internal accounting reclassification only to test payouts; that helper is not a production funding interface.
 
 Reward claims are a separate subsystem from OAAA Treasury allocations. They cannot debit `TREASURY_AVAILABLE` or create autonomous Treasury reservations.
+
+
+## Creator reward verifier wiring
+
+Construct `GovernanceRewardBridge` with the validator's pinned genesis
+manifest, `CommitCertificateStore`, and `EpochTransitionStore` before
+constructing/recovering the Treasury Ledger. The bridge creates
+`MainnetCreatorRewardVerifier` automatically. The verifier resolves the
+genesis and activation command hashes from the local certificate archive and
+checks each BFT certificate against the anchored historical validator set for
+its epoch. It does not trust a peer-supplied boolean or an unverified callback.
+
+The bridge can prepare and submit the claim with
+`await bridge.submit_creator_reward(height)`. Every validator still checks
+the claim through the configured Treasury eligibility validator before
+accepting the BFT command. The reward remains payable only after the activation
+certificate is finalized and archived and only from available Reward Reserve.
