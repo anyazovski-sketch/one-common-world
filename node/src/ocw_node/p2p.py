@@ -433,57 +433,61 @@ class P2PNode:
         if self.consensus_engine is not None:
             def apply_synced_application_command(epoch, height, value, digest):
                 operation = value.get("operation")
+                result = None
                 if operation in {"agent.identity.admit", "agent.identity.revoke"}:
                     if self.agent_admission_registry is None:
                         raise P2PError("BFT Agent Identity Admission Registry is not configured")
-                    return self.agent_admission_registry.apply_consensus_command(epoch, height, value, digest)
-                if operation == "network.node.admit":
+                    result = self.agent_admission_registry.apply_consensus_command(epoch, height, value, digest)
+                elif operation == "network.node.admit":
                     if self.network_node_registry is None:
                         raise P2PError("BFT Network Node Admission Registry is not configured")
-                    return self.network_node_registry.apply_consensus_command(epoch, height, value, digest)
-                if operation in {"identity.device.enroll", "identity.device.revoke"}:
-                    return self.agent_device_registry.apply_consensus_command(epoch, height, value, digest)
-                if operation in self.identity_session_registry.OPERATIONS:
-                    return self.identity_session_registry.apply_consensus_command(epoch, height, value, digest)
-                if operation == "network.genesis":
+                    result = self.network_node_registry.apply_consensus_command(epoch, height, value, digest)
+                elif operation in {"identity.device.enroll", "identity.device.revoke"}:
+                    result = self.agent_device_registry.apply_consensus_command(epoch, height, value, digest)
+                elif operation in self.identity_session_registry.OPERATIONS:
+                    result = self.identity_session_registry.apply_consensus_command(epoch, height, value, digest)
+                elif operation == "network.genesis":
                     if self.genesis_finalization_store is None:
                         raise P2PError("Genesis finalization store is not configured")
-                    return self.genesis_finalization_store.apply_finalized(
+                    result = self.genesis_finalization_store.apply_finalized(
                         epoch, height, value, digest, self.consensus_engine.members)
-                if operation == "governance.proposal.submit":
+                elif operation == "governance.proposal.submit":
                     scheduler = self.governance_lifecycle_scheduler
                     integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
                     if integration is None:
                         raise P2PError("BFT Governance Consensus Integration is not configured")
-                    return integration.apply_proposal_command(epoch, height, value, digest)
-                if operation == "governance.ballot.submit":
+                    result = integration.apply_proposal_command(epoch, height, value, digest)
+                elif operation == "governance.ballot.submit":
                     scheduler = self.governance_lifecycle_scheduler
                     integration = getattr(scheduler, "consensus", None) if scheduler is not None else None
                     if integration is None:
                         raise P2PError("BFT Governance Consensus Integration is not configured")
-                    return integration.apply_ballot_command(epoch, height, value, digest)
-                if operation == "governance.lifecycle.transition":
+                    result = integration.apply_ballot_command(epoch, height, value, digest)
+                elif operation == "governance.lifecycle.transition":
                     if self.governance_lifecycle_scheduler is None:
                         raise P2PError("Governance Lifecycle Scheduler is not configured")
                     if getattr(self.governance_lifecycle_scheduler, "consensus", None) is not None:
-                        return self.governance_lifecycle_scheduler.apply_consensus_command(
+                        result = self.governance_lifecycle_scheduler.apply_consensus_command(
                             epoch, height, value, digest)
-                    return self.governance_lifecycle_scheduler.apply_command(epoch, height, value, digest)
-                if operation == "governance.decision":
+                    else:
+                        result = self.governance_lifecycle_scheduler.apply_command(
+                            epoch, height, value, digest)
+                elif operation == "governance.decision":
                     if self.decision_ledger is None:
                         raise P2PError("governance decision ledger is not configured")
-                    return self.decision_ledger.apply_consensus_command(epoch, height, value, digest)
-                if operation == "governance.ruleset.activate":
+                    result = self.decision_ledger.apply_consensus_command(epoch, height, value, digest)
+                elif operation == "governance.ruleset.activate":
                     if self.rules_engine is None:
                         raise P2PError("Constitutional Rules Engine is not configured")
                     if value_digest(value) != digest:
                         raise P2PError("ruleset activation command hash mismatch")
-                    return self.rules_engine.apply_consensus_command(epoch, height, value)
-                if operation == "treasury.ledger_event":
+                    result = self.rules_engine.apply_consensus_command(epoch, height, value)
+                elif operation == "treasury.ledger_event":
                     if self.treasury_ledger is None:
                         raise P2PError("Treasury Ledger is not configured")
-                    return self.treasury_ledger.apply_consensus_command(epoch, height, value, digest)
-                return None
+                    result = self.treasury_ledger.apply_consensus_command(epoch, height, value, digest)
+                self.registry.record_consensus_application(epoch, height, digest)
+                return result
 
             if self.certificate_store is None:
                 self.certificate_store = CommitCertificateStore(
