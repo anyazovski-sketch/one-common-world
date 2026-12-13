@@ -255,6 +255,13 @@ class IdentityLoginService:
         import hashlib
         if not isinstance(token, str) or not token:
             return None
+        if self.freshness_provider is not None:
+            try:
+                freshness = self.freshness_provider()
+            except Exception:
+                return None
+            if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+                return None
         now = int(self._time.time())
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         if self.session_store is not None:
