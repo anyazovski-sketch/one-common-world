@@ -97,7 +97,7 @@ class OneIDHistoryRecovery:
 
             replayed = 0
             first_epoch = self.epochs.genesis_set.epoch
-            for epoch in range(first_epoch, active_epoch):
+            for epoch in range(first_epoch, active_epoch + 1):
                 members = self.epochs.validator_set_for_epoch(epoch)
                 start = 0
                 advertised_tip = None
