@@ -165,10 +165,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=int(os.environ.get("OCW_WEB_API_PORT", "8765")))
     parser.add_argument("--allow-origin", action="append", default=[])
     args = parser.parse_args(argv)
-    if args.port != 0:
-        parser.error("standalone mode is health-only; attach the API with serve_node_api(node, ...) to expose verified BFT status")
     server = create_server(args.host, args.port, set(args.allow_origin))
     print(f"OCW read-only health API listening on http://{args.host}:{server.server_port}")
+    print("BFT status is unavailable in standalone mode; start the API through P2PNode lifecycle.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
