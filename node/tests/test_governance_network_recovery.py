@@ -130,3 +130,30 @@ def test_restart_replays_every_certified_governance_command_kind_idempotently(tm
     assert [item[1] for item in sorted(applied, key=lambda item: item[1])] == list(range(len(operations)))
     assert recovery.recover_after_restart() == 0
     assert recovery.next_missing_height() == len(operations)
+
+
+def test_two_two_partition_cannot_finalize_governance_command_without_quorum(tmp_path):
+    keys = {f"v{i}": generate_keypair()[0] for i in range(4)}
+    members = ValidatorSet(43, {name: key.public_key() for name, key in keys.items()}, 1)
+    engines = {
+        name: BFTStateMachine(name, key, members, tmp_path / f"split-{name}.sqlite")
+        for name, key in keys.items()
+    }
+    command = {
+        "operation": "governance.proposal.submit",
+        "proposal": {"proposal_id": "unfinalized-on-minority"},
+    }
+    queue = deque(("v0", message) for message in engines["v0"].propose(0, command))
+    steps = 0
+    while queue:
+        sender, message = queue.popleft()
+        for recipient in ("v0", "v1"):
+            if recipient != sender:
+                for outgoing in engines[recipient].receive(message):
+                    queue.append((recipient, outgoing))
+        steps += 1
+        assert steps < 100
+    assert engines["v0"]._state(0)["committed_hash"] is None
+    assert engines["v1"]._state(0)["committed_hash"] is None
+    assert engines["v2"]._state(0)["committed_hash"] is None
+    assert engines["v3"]._state(0)["committed_hash"] is None
