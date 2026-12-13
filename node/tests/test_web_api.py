@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import base64
+import hashlib
 import threading
 import urllib.error
 import urllib.request
 
 from types import SimpleNamespace
-from ocw_node.web_api import NetworkStatusMonitor, create_server
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import rfc8785
+from ocw_node.one_id import create_one_id
+from ocw_node.web_api import IdentityLoginService, NetworkStatusMonitor, create_server
 
 
 class FakeNode:
@@ -120,6 +125,93 @@ def test_unknown_routes_return_404():
     try:
         status, _, body = request(server, "/v1/unknown")
         assert status == 404 and body["error"] == "not_found"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+
+class FakeIdentityRegistry:
+    def __init__(self, document):
+        self.document = document
+
+    def get_current(self, one_id):
+        return self.document if self.document["one_id"] == one_id else None
+
+
+def make_identity():
+    controller = Ed25519PrivateKey.generate()
+    guardians = [Ed25519PrivateKey.generate() for _ in range(3)]
+    document = create_one_id(
+        "human", controller,
+        [(f"guardian-{index + 1}", key.public_key()) for index, key in enumerate(guardians)],
+        recovery_threshold=2, display_name="Test participant",
+    )
+    return document, controller
+
+
+def signature_text(private_key, challenge):
+    raw = private_key.sign(IdentityLoginService.DOMAIN + rfc8785.dumps(challenge))
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def test_one_id_login_challenge_requires_registered_identity_and_proof_of_control():
+    document, controller = make_identity()
+    service = IdentityLoginService(FakeIdentityRegistry(document))
+    issued = service.create_challenge(document["one_id"])
+    result = service.verify_challenge(
+        issued["challenge_id"], signature_text(controller, issued["challenge"]))
+    assert result["authenticated"] is True
+    assert result["one_id"] == document["one_id"]
+    assert service.authenticate(result["access_token"]) == document["one_id"]
+    assert service.authenticate("invalid-token") is None
+
+
+def test_one_id_login_challenge_is_one_time_and_rejects_bad_signature():
+    document, _ = make_identity()
+    service = IdentityLoginService(FakeIdentityRegistry(document))
+    issued = service.create_challenge(document["one_id"])
+    bad = base64.urlsafe_b64encode(b"x" * 64).rstrip(b"=").decode("ascii")
+    try:
+        service.verify_challenge(issued["challenge_id"], bad)
+        assert False, "invalid signature must be rejected"
+    except PermissionError:
+        pass
+    try:
+        service.verify_challenge(issued["challenge_id"], bad)
+        assert False, "challenge must not be reusable"
+    except LookupError:
+        pass
+
+
+def test_one_id_login_http_endpoints_issue_bearer_session():
+    document, controller = make_identity()
+    auth = IdentityLoginService(FakeIdentityRegistry(document))
+    server = create_server(port=0, identity_auth=auth)
+    thread = serve(server)
+    try:
+        def post(path, payload, headers=None):
+            request_headers = {"Content-Type": "application/json", **(headers or {})}
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers=request_headers, method="POST")
+            with urllib.request.urlopen(req, timeout=2) as response:
+                return response.status, json.loads(response.read())
+
+        status, issued = post("/v1/identity/login/challenge", {"one_id": document["one_id"]})
+        assert status == 200
+        token_result = signature_text(controller, issued["challenge"])
+        status, session = post("/v1/identity/login/verify", {
+            "challenge_id": issued["challenge_id"], "signature": token_result})
+        assert status == 200 and session["authenticated"] is True
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/identity/me",
+            headers={"Authorization": "Bearer " + session["access_token"]})
+        with urllib.request.urlopen(req, timeout=2) as response:
+            me = json.loads(response.read())
+        assert me == {"authenticated": True, "one_id": document["one_id"]}
     finally:
         server.shutdown()
         server.server_close()
