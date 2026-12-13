@@ -40,7 +40,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get"}
 
 
 class P2PError(ValueError):
@@ -905,6 +905,10 @@ class P2PNode:
     async def _dispatch(self, message_type: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         if message_type == "ping":
             return {"node_id": self.node_id, "protocol_version": PROTOCOL_VERSION}
+        if message_type == "genesis.finalized.get":
+            if self.genesis_finalization_store is None:
+                raise P2PError("Genesis finalization store is not configured")
+            return {"finalized": self.genesis_finalization_store.get_finalized()}
         if message_type == "state.attestation.get":
             self._require_bootstrap_ready()
             if self.state_attestation_provider is None:
