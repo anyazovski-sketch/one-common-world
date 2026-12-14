@@ -106,3 +106,9 @@
 .messenger-device-enroll button{justify-self:start}
 .messenger-device-enroll .messenger-search-status[data-state="error"]{color:#a13d36}
 .messenger-device-enroll .messenger-search-status[data-state="success"]{color:#286b49}
+
+.messenger-conversation-controls{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.messenger-conversation-controls button:disabled{opacity:.5;cursor:not-allowed}
+.messenger-message-log{display:flex;flex-direction:column;gap:8px;min-height:80px;max-height:420px;overflow:auto;padding:8px 0}
+.messenger-message{align-self:flex-start;max-width:min(82%,520px);margin:0;padding:10px 13px;border-radius:12px 12px 12px 3px;background:#eef3ed;color:var(--ink);overflow-wrap:anywhere;white-space:pre-wrap}
+.messenger-message.outgoing{align-self:flex-end;border-radius:12px 12px 3px 12px;background:#e2eee0}
