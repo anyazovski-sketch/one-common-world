@@ -14,7 +14,7 @@ import rfc8785
 from ocw_node.one_id import create_one_id
 from ocw_node.web_api import (
     IdentityLoginService, IdentityRegistrationService, NetworkStatusMonitor,
-    ParticipantSearchService, create_server,
+    ParticipantSearchService, BFTPrivateMessagingService, create_server,
 )
 
 
@@ -412,3 +412,74 @@ def test_participant_search_does_not_enumerate_or_accept_partial_names():
             assert False, "only exact ONE ID lookup is supported"
         except (ValueError, LookupError):
             pass
+
+
+def test_participant_search_http_requires_one_id_session_and_signed_request():
+    import time
+    document, controller = make_identity()
+    registry = FakeIdentityRegistry(document)
+    auth = IdentityLoginService(registry, freshness_provider=lambda: {"fresh": True})
+    challenge = auth.create_challenge(document["one_id"])
+    session = auth.verify_challenge(
+        challenge["challenge_id"], signature_text(controller, challenge["challenge"]))
+    search = ParticipantSearchService(registry, lambda: {"fresh": True})
+    server = create_server(port=0, identity_auth=auth, participant_search=search)
+    thread = serve(server)
+    try:
+        body = {"query": document["one_id"]}
+        timestamp = int(time.time())
+        path = "/v1/messaging/participants/search"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + session["access_token"],
+            "X-OCW-Request-Method": "POST",
+            "X-OCW-Request-Path": path,
+            "X-OCW-Request-Timestamp": str(timestamp),
+            "X-OCW-Request-Nonce": "participant-search-nonce-0001",
+            "X-OCW-Request-Signature": request_signature(
+                controller, document["one_id"], "POST", path, body,
+                timestamp, "participant-search-nonce-0001"),
+        }
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}{path}",
+            data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=2) as response:
+            result = json.loads(response.read())
+            assert response.status == 200
+            assert result["participant"]["one_id"] == document["one_id"]
+            assert result["identity_source"] == "bft_registry"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_private_messaging_key_publish_uses_existing_p2p_bft_dispatch():
+    document, _ = make_identity()
+    calls = []
+    class FakeMessagingNode:
+        node_id = "ocw-node:test"
+        registry = FakeIdentityRegistry(document)
+        agent_delivery = object()
+        def enqueue_agent_message(self, *args):
+            raise AssertionError("not used in key publication test")
+        async def _dispatch(self, message_type, payload):
+            calls.append((message_type, payload))
+            return {"published": True, "bft_finalized": True}
+    loop = asyncio.new_event_loop()
+    try:
+        service = BFTPrivateMessagingService(
+            FakeMessagingNode(), loop, lambda: {"fresh": True})
+        import threading
+        worker = threading.Thread(target=loop.run_forever, daemon=True)
+        worker.start()
+        bundle = {"one_id": document["one_id"], "revision": 1}
+        result = service.publish_keys(document["one_id"], bundle)
+        assert result["bft_finalized"] is True
+        assert calls[0][0] == "agent.prekey.publish"
+        assert calls[0][1]["identity_document"] == document
+        assert calls[0][1]["bundle"] == bundle
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        worker.join(timeout=2)
+        loop.close()
