@@ -19,10 +19,11 @@ def participant(label):
     return identity, controller
 
 
-def build_command(alice, alice_key, bob, bob_key, claim_id, command_id):
-    bundle = create_prekey_bundle(
-        bob, bob_key, X25519PrivateKey.generate(),
-        one_time_prekeys={"opk-shared": X25519PrivateKey.generate()})
+def build_command(alice, alice_key, bob, bob_key, claim_id, command_id, bundle=None):
+    if bundle is None:
+        bundle = create_prekey_bundle(
+            bob, bob_key, X25519PrivateKey.generate(),
+            one_time_prekeys={"opk-shared": X25519PrivateKey.generate()})
     request = create_prekey_claim_request(
         alice, alice_key, bob["one_id"], 1, "opk-shared", claim_id)
     return {
@@ -59,7 +60,8 @@ def test_bft_prekey_claim_is_replicated_and_rejects_conflicting_claims(tmp_path)
     assert replica_b.claimed_ids(bob["one_id"], 1) == {"opk-shared"}
 
     conflicting = build_command(alice, alice_key, bob, bob_key,
-                                 "claim-conflict-000002", "command-conflict-000002")
+                                 "claim-conflict-000002", "command-conflict-000002",
+                                 bundle=command["bundle"])
     with pytest.raises(BFTPrekeyClaimError, match="already consumed"):
         replica_a.validate_consensus_command(3, 45, conflicting, value_digest(conflicting))
     with pytest.raises(BFTPrekeyClaimError, match="already consumed"):
