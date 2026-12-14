@@ -754,6 +754,7 @@ def test_x3dh_handshake_requires_matching_bft_opk_claim_and_replicates_over_p2p(
         node_id = "ocw-node:test-origin"
         registry = Registry()
         def __init__(self): self.queued = []
+        async def _dispatch(self, *args): return {}
         def enqueue_agent_message(self, one_id, stream_id, idempotency_key, payload):
             self.queued.append((one_id, stream_id, idempotency_key, payload))
             return {"sequence": 1, "duplicate": False}
@@ -812,7 +813,9 @@ def test_x3dh_handshake_rejects_claim_for_a_different_one_time_prekey():
     wrong_claim = create_prekey_claim_request(
         sender, sender_controller, recipient["one_id"], 3, "opk-not-in-transcript",
         "stable-claim-id-for-retry-002")
-    service = BFTPrivateMessagingService(object(), asyncio.new_event_loop(), lambda: {"fresh": True})
+    class MinimalNode:
+        async def _dispatch(self, *args): return {}
+    service = BFTPrivateMessagingService(MinimalNode(), asyncio.new_event_loop(), lambda: {"fresh": True})
     service._fresh = lambda: {"fresh": True}
     service.get_keys = lambda one_id: {"bundle": bundle, "identity_document": recipient}
     service.claim_key = lambda *args: (_ for _ in ()).throw(AssertionError("claim must not run"))
