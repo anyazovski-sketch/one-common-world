@@ -53,6 +53,15 @@ class AgentRatchetVault:
         return f"{session_id}:{sender}:{number}"
 
     @staticmethod
+    def _restore_in_place(session: DoubleRatchetSession, backup_json: str,
+                          passphrase: str) -> None:
+        restored = DoubleRatchetSession.restore_encrypted_state(
+            json.loads(backup_json), passphrase,
+            session.signing_key, session.peer_signing_key)
+        session.__dict__.clear()
+        session.__dict__.update(restored.__dict__)
+
+    @staticmethod
     def _write_state(db, session_id: str, raw: str) -> int:
         row = db.execute("SELECT revision FROM ratchet_sessions WHERE session_id=?",
                          (session_id,)).fetchone()
@@ -99,22 +108,27 @@ class AgentRatchetVault:
     def send_and_persist(self, session: DoubleRatchetSession,
                          passphrase: str, plaintext: bytes) -> dict:
         """Atomically persist advanced ratchet state and ciphertext outbox before sending."""
-        envelope = session.encrypt(plaintext)
-        message_id = self._message_id(envelope)
-        envelope_json = json.dumps(dict(envelope), sort_keys=True, separators=(",", ":"))
-        envelope_hash = hashlib.sha256(envelope_json.encode("utf-8")).hexdigest()
-        state_json = self._backup(session, passphrase)
-        with sqlite3.connect(self.path, timeout=30, isolation_level=None) as db:
-            db.execute("PRAGMA synchronous=FULL")
-            db.execute("BEGIN IMMEDIATE")
-            revision = self._write_state(db, session.session_id, state_json)
-            db.execute("""INSERT INTO ratchet_outbox
-                (session_id,message_id,envelope_json,envelope_hash,created_at,acknowledged_at)
-                VALUES(?,?,?,?,?,NULL)""",
-                (session.session_id, message_id, envelope_json, envelope_hash, time.time()))
-            db.commit()
-        return {"envelope": envelope, "message_id": message_id,
-                "state_revision": revision, "persisted": True}
+        before = self._backup(session, passphrase)
+        try:
+            envelope = session.encrypt(plaintext)
+            message_id = self._message_id(envelope)
+            envelope_json = json.dumps(dict(envelope), sort_keys=True, separators=(",", ":"))
+            envelope_hash = hashlib.sha256(envelope_json.encode("utf-8")).hexdigest()
+            state_json = self._backup(session, passphrase)
+            with sqlite3.connect(self.path, timeout=30, isolation_level=None) as db:
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN IMMEDIATE")
+                revision = self._write_state(db, session.session_id, state_json)
+                db.execute("""INSERT INTO ratchet_outbox
+                    (session_id,message_id,envelope_json,envelope_hash,created_at,acknowledged_at)
+                    VALUES(?,?,?,?,?,NULL)""",
+                    (session.session_id, message_id, envelope_json, envelope_hash, time.time()))
+                db.commit()
+            return {"envelope": envelope, "message_id": message_id,
+                    "state_revision": revision, "persisted": True}
+        except Exception:
+            self._restore_in_place(session, before, passphrase)
+            raise
 
     def pending_outbox(self, session_id: str, limit: int = 100) -> list[dict]:
         if not isinstance(session_id, str) or not session_id:
@@ -158,22 +172,28 @@ class AgentRatchetVault:
                 raise RatchetError("received message ID was reused with different ciphertext")
             return None
 
-        plaintext = session.decrypt(envelope)
-        state_json = self._backup(session, passphrase)
-        with sqlite3.connect(self.path, timeout=30, isolation_level=None) as db:
-            db.execute("PRAGMA synchronous=FULL")
-            db.execute("BEGIN IMMEDIATE")
-            prior = db.execute("""SELECT envelope_hash FROM ratchet_received
-                WHERE session_id=? AND message_id=?""",
-                (session.session_id, message_id)).fetchone()
-            if prior is not None:
-                db.rollback()
-                if prior[0] != envelope_hash:
-                    raise RatchetError("received message ID was reused with different ciphertext")
-                return None
-            self._write_state(db, session.session_id, state_json)
-            db.execute("""INSERT INTO ratchet_received
-                VALUES(?,?,?,?)""",
-                (session.session_id, message_id, envelope_hash, time.time()))
-            db.commit()
-        return plaintext
+        before = self._backup(session, passphrase)
+        try:
+            plaintext = session.decrypt(envelope)
+            state_json = self._backup(session, passphrase)
+            with sqlite3.connect(self.path, timeout=30, isolation_level=None) as db:
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN IMMEDIATE")
+                prior = db.execute("""SELECT envelope_hash FROM ratchet_received
+                    WHERE session_id=? AND message_id=?""",
+                    (session.session_id, message_id)).fetchone()
+                if prior is not None:
+                    db.rollback()
+                    if prior[0] != envelope_hash:
+                        raise RatchetError("received message ID was reused with different ciphertext")
+                    self._restore_in_place(session, before, passphrase)
+                    return None
+                self._write_state(db, session.session_id, state_json)
+                db.execute("""INSERT INTO ratchet_received
+                    VALUES(?,?,?,?)""",
+                    (session.session_id, message_id, envelope_hash, time.time()))
+                db.commit()
+            return plaintext
+        except Exception:
+            self._restore_in_place(session, before, passphrase)
+            raise
