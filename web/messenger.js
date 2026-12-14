@@ -176,9 +176,25 @@
       }
       await window.OCWIdentity.markDeviceEnrolled(created.deviceId, result);
       await window.OCWIdentity.unlockDevice(created.deviceId, devicePassword.value);
+      const identityDocument = window.OCWIdentity.getActiveIdentityDocument();
+      if (!identityDocument) throw new Error("active_identity_document_missing");
+      if (!window.OCWMessengerCrypto) throw new Error("messenger_crypto_bundle_missing");
+      const generated = await window.OCWMessengerCrypto.createPrekeyBundle(
+        identityDocument,
+        (domain, unsigned) => window.OCWIdentity.signProtocol(domain, unsigned),
+        1, 20
+      );
+      await window.OCWIdentity.saveMessengerSecrets(
+        created.deviceId, devicePassword.value,
+        {prekey_private_keys: generated.privateKeys, prekey_bundle: generated.bundle}
+      );
+      const publication = await signed("/v1/messaging/keys/publish", {bundle: generated.bundle});
+      if (!publication || publication.published !== true) {
+        throw new Error("bft_prekey_publication_not_confirmed");
+      }
       devicePassword.value = "";
-      deviceStatus.textContent = "Устройство зарегистрировано и подтверждено BFT. ID: " + created.deviceId +
-        ". Приватный ключ зашифрован в локальном хранилище браузера и разблокирован только в памяти этой вкладки.";
+      deviceStatus.textContent = "Устройство подтверждено BFT, а подписанный X3DH-пакет опубликован в BFT-реестре. ID: " +
+        created.deviceId + ". Приватные X25519-ключи зашифрованы локально.";
       deviceStatus.dataset.state = "success";
     } catch (error) {
       deviceStatus.textContent = error.message === "api_not_configured"
