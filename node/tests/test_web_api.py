@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import rfc8785
 from ocw_node.one_id import create_one_id
+from ocw_node.agent_double_ratchet import create_device_credential, RATCHET_DOMAIN
+from ocw_node.p2p import node_id_for_key
 from ocw_node.web_api import (
     IdentityLoginService, IdentityRegistrationService, NetworkStatusMonitor,
     ParticipantSearchService, BFTPrivateMessagingService, create_server,
@@ -483,3 +485,141 @@ def test_private_messaging_key_publish_uses_existing_p2p_bft_dispatch():
         loop.call_soon_threadsafe(loop.stop)
         worker.join(timeout=2)
         loop.close()
+
+
+def test_private_message_send_verifies_bft_devices_and_ratchet_signature_before_replication():
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+
+    sender_identity, sender_controller = make_identity()
+    recipient_identity, recipient_controller = make_identity()
+    sender_device_key = Ed25519PrivateKey.generate()
+    recipient_device_key = Ed25519PrivateKey.generate()
+    sender_credential = create_device_credential(
+        sender_identity, sender_controller, sender_device_key.public_key(), "sender-phone", "Sender phone")
+    recipient_credential = create_device_credential(
+        recipient_identity, recipient_controller, recipient_device_key.public_key(), "recipient-phone", "Recipient phone")
+
+    class Registry:
+        docs = {sender_identity["one_id"]: sender_identity,
+                recipient_identity["one_id"]: recipient_identity}
+        def get_current(self, one_id):
+            return self.docs.get(one_id)
+
+    class DeviceRegistry:
+        credentials = {
+            (sender_identity["one_id"], "sender-phone"): sender_credential,
+            (recipient_identity["one_id"], "recipient-phone"): recipient_credential,
+        }
+        def require_active(self, one_id, device_id):
+            credential = self.credentials.get((one_id, device_id))
+            if credential is None:
+                raise PermissionError("device not enrolled")
+            return {"credential": credential}
+
+    validators = {
+        "v1": Ed25519PrivateKey.generate().public_key(),
+        "v2": Ed25519PrivateKey.generate().public_key(),
+    }
+    class FakeMessagingNode:
+        node_id = "ocw-node:local"
+        registry = Registry()
+        agent_device_registry = DeviceRegistry()
+        consensus_engine = SimpleNamespace(members=SimpleNamespace(validators=validators))
+        trusted_peers = {node_id_for_key(key): key for key in validators.values()}
+        consensus_peers = {"v1": ("127.0.0.1", 9001), "v2": ("127.0.0.1", 9002)}
+        def __init__(self):
+            self.queued = []
+            self.replicated = None
+        def enqueue_agent_message(self, one_id, stream_id, idempotency_key, payload):
+            self.queued.append((one_id, stream_id, idempotency_key, payload))
+            return {"sequence": 1, "duplicate": False}
+        async def replicate_agent_messages_to_peers(self, peers, one_id, stream_id, min_replicas):
+            self.replicated = (peers, one_id, stream_id, min_replicas)
+            return {"sent": 1, "replica_acks": 2, "acknowledged": 1}
+
+    node = FakeMessagingNode()
+    envelope = {
+        "protocol": "ocw-agent-double-ratchet", "version": 1,
+        "session_id": "session-123", "sender_one_id": sender_identity["one_id"],
+        "recipient_one_id": recipient_identity["one_id"],
+        "sender_device_id": "sender-phone", "recipient_device_id": "recipient-phone",
+        "dh": base64.urlsafe_b64encode(X25519PrivateKey.generate().public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw)).rstrip(b"=").decode(),
+        "pn": 0, "n": 0,
+        "nonce": base64.urlsafe_b64encode(b"n" * 12).rstrip(b"=").decode(),
+        "ciphertext": base64.urlsafe_b64encode(b"c" * 32).rstrip(b"=").decode(),
+    }
+    envelope["signature"] = base64.urlsafe_b64encode(sender_device_key.sign(
+        RATCHET_DOMAIN + rfc8785.dumps(envelope))).rstrip(b"=").decode()
+    loop = asyncio.new_event_loop()
+    import threading
+    worker = threading.Thread(target=loop.run_forever, daemon=True)
+    worker.start()
+    try:
+        service = BFTPrivateMessagingService(node, loop, lambda: {"fresh": True})
+        result = service.send(sender_identity["one_id"], envelope,
+                              sender_credential, recipient_credential)
+        assert result["accepted"] is True
+        assert result["replication"]["replica_acks"] == 2
+        assert len(node.queued) == 1
+        assert node.replicated[3] == 2
+        assert len(node.replicated[0]) == 2
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        worker.join(timeout=2)
+        loop.close()
+
+
+def test_private_message_send_rejects_bad_ratchet_signature_before_enqueue():
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    sender_identity, sender_controller = make_identity()
+    recipient_identity, recipient_controller = make_identity()
+    sender_device_key = Ed25519PrivateKey.generate()
+    recipient_device_key = Ed25519PrivateKey.generate()
+    sender_credential = create_device_credential(
+        sender_identity, sender_controller, sender_device_key.public_key(), "sender", "Sender")
+    recipient_credential = create_device_credential(
+        recipient_identity, recipient_controller, recipient_device_key.public_key(), "recipient", "Recipient")
+    class Registry:
+        def get_current(self, one_id):
+            return {sender_identity["one_id"]: sender_identity,
+                    recipient_identity["one_id"]: recipient_identity}.get(one_id)
+    class DeviceRegistry:
+        def require_active(self, one_id, device_id):
+            credential = sender_credential if one_id == sender_identity["one_id"] else recipient_credential
+            return {"credential": credential}
+    class Node:
+        registry = Registry()
+        agent_device_registry = DeviceRegistry()
+        node_id = "ocw-node:local"
+        consensus_engine = SimpleNamespace(members=SimpleNamespace(validators={}))
+        trusted_peers = {}
+        consensus_peers = {}
+        def __init__(self): self.queued = []
+        def enqueue_agent_message(self, *args): self.queued.append(args)
+    node = Node()
+    envelope = {
+        "protocol": "ocw-agent-double-ratchet", "version": 1,
+        "session_id": "session-123", "sender_one_id": sender_identity["one_id"],
+        "recipient_one_id": recipient_identity["one_id"],
+        "sender_device_id": "sender", "recipient_device_id": "recipient",
+        "dh": base64.urlsafe_b64encode(X25519PrivateKey.generate().public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw)).rstrip(b"=").decode(),
+        "pn": 0, "n": 0,
+        "nonce": base64.urlsafe_b64encode(b"n" * 12).rstrip(b"=").decode(),
+        "ciphertext": base64.urlsafe_b64encode(b"c" * 32).rstrip(b"=").decode(),
+        "signature": base64.urlsafe_b64encode(b"x" * 64).rstrip(b"=").decode(),
+    }
+    service = BFTPrivateMessagingService(node, asyncio.new_event_loop(),
+                                         lambda: {"fresh": True})
+    try:
+        service.send(sender_identity["one_id"], envelope, sender_credential, recipient_credential)
+        assert False, "invalid Ratchet signature must be rejected"
+    except PermissionError:
+        pass
+    assert node.queued == []
+    service.loop.close()
