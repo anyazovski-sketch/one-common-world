@@ -125,6 +125,17 @@
             <input id="identity-display-name" name="display_name" maxlength="128" autocomplete="nickname" required>
             <label for="identity-participant-type">Тип участника</label>
             <select id="identity-participant-type" name="participant_type"><option value="human">Человек</option><option value="ai_agent">ИИ-агент</option></select>
+            <div id="identity-email-fields">
+              <label for="identity-email">Электронная почта</label>
+              <input id="identity-email" type="email" autocomplete="email" maxlength="254" required>
+              <button class="outline-button" id="identity-email-send-code" type="button">Отправить код подтверждения</button>
+              <div id="identity-email-code-fields" hidden>
+                <label for="identity-email-code">Код из письма</label>
+                <input id="identity-email-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+                <button class="outline-button" id="identity-email-verify-code" type="button">Подтвердить почту</button>
+                <small id="identity-email-status" aria-live="polite"></small>
+              </div>
+            </div>
             <label for="controller-password">Пароль локального хранилища (не менее 14 символов)</label>
             <input id="controller-password" type="password" minlength="14" autocomplete="new-password" required>
             <label for="controller-confirmation">Повторите пароль</label>
@@ -146,7 +157,7 @@
               <input id="guardian-confirm-3" type="password" autocomplete="new-password">
             </details>
             <button class="primary-button" type="submit">Создать локальный ONE ID и зарегистрировать в сети <span>→</span></button>
-            <small>Ключ управления будет зашифрован AES-256-GCM и сохранён в IndexedDB. Пароль не отправляется на сервер. Если API недоступен, идентификатор останется локальным до регистрации.</small>
+            <small>Ключи создаются и шифруются в браузере. На почту отправляются три зашифрованных файла восстановления; пароль к ним не отправляется.</small>
             <div class="guardian-download-links" id="guardian-download-links" aria-live="polite"></div>
           </form>
           <form class="identity-form" id="identity-login-form" hidden>
