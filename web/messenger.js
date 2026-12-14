@@ -132,7 +132,10 @@
       let envelope = null;
       try {
         const transition = await window.OCWMessengerCrypto.durableRatchetTransition(
-          session, current => current.encrypt(new TextEncoder().encode(messageText)),
+          session, async current => {
+            envelope = await current.encrypt(new TextEncoder().encode(messageText));
+            return envelope;
+          },
           async state => {
             messengerSecrets.ratchet_sessions[sessionId] = state;
             messengerSecrets.pending_outbox[sessionId] = {
@@ -376,6 +379,8 @@
         bundle: response.recipient_prekey_bundle,
         devices: response.recipient_devices
       };
+      const storedSessionId = messengerSecrets?.conversation_sessions?.[response.conversation_id];
+      if (storedSessionId && ratchetSessions.has(storedSessionId)) conversation.sessionId = storedSessionId;
       conversations.set(response.conversation_id, conversation);
       activateConversation(response.conversation_id);
       setStatus("Собеседник подтверждён BFT. Диалог подготовлен; шифрование браузера ещё не активировано.", "success");
@@ -477,6 +482,10 @@
       messengerSecrets = await window.OCWIdentity.loadMessengerSecrets(deviceId, password);
       messengerVaultPassword = password;
       restoreRatchetSessions();
+      for (const conversation of conversations.values()) {
+        const savedSession = messengerSecrets.conversation_sessions?.[conversation.conversation_id];
+        if (savedSession && ratchetSessions.has(savedSession)) conversation.sessionId = savedSession;
+      }
       byId("messenger-unlock-device-password").value = "";
       unlockStatus.textContent = "Устройство разблокировано; восстановлено Ratchet-сессий: " +
         ratchetSessions.size + ". Пароль остаётся только в памяти вкладки.";
