@@ -148,6 +148,13 @@ class BFTAgentPrekeyClaimRegistry:
                 raise BFTPrekeyClaimError("one-time prekey was already consumed by another claim")
             if prior is not None and prior["requester_one_id"] != requester["one_id"]:
                 raise BFTPrekeyClaimError("prekey claim ID was reused by another requester")
+            claim_id_row = db.execute(
+                "SELECT key_id,requester_one_id FROM agent_prekey_claims WHERE one_id=? AND revision=? AND claim_id=?",
+                (one_id, revision, claim_id)).fetchone()
+            if claim_id_row is not None and (
+                    claim_id_row["key_id"] != key_id
+                    or claim_id_row["requester_one_id"] != requester["one_id"]):
+                raise BFTPrekeyClaimError("prekey claim ID is already bound to another key or requester")
         return True
 
     def apply_consensus_command(self, epoch: int, height: int,
