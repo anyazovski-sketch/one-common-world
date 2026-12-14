@@ -85,9 +85,17 @@ independent sending nodes. The recipient must retain the origin node identifier 
 - The browser UI now calls the participant search and conversation-open endpoints using the
   existing ONE ID signed-request session. It keeps opened conversation metadata in tab memory
   only; it does not persist chat history.
-- The Messenger composer remains disabled until browser-side X3DH/Double Ratchet encoding,
-  device enrollment, and an encrypted local Ratchet vault are implemented and tested against
-  the node protocol. No plaintext message is submitted by this UI.
+- Browser X3DH and the Double Ratchet implementation now exist in a locally bundled,
+  pinned libsodium.js 0.8.4 Sumo dependency. X25519, HMAC-SHA256 and IETF ChaCha20-Poly1305
+  are provided by libsodium; HKDF-SHA256 and Ed25519 signatures use WebCrypto.
+- Browser-generated X3DH identity, signed-prekey and one-time-prekey private material is
+  encrypted in IndexedDB using PBKDF2-SHA-256 (310,000 iterations) and AES-256-GCM.
+  The signed public bundle is published through the existing BFT prekey registry after
+  device enrollment.
+- The browser Ratchet state is not yet persisted in the encrypted vault across reloads;
+  the browser-side X3DH handshake transport and one-time-prekey claim flow are not yet
+  connected to the conversation lifecycle. The Messenger composer therefore remains
+  disabled and no plaintext message is submitted by this UI.
 - The sidebar currently lists conversations opened in the current tab only; durable conversation
   discovery/history and recipient-side automatic retrieval orchestration remain.
 - The current sync endpoint reads the local node's durable replica inbox; automatic retrieval
@@ -127,10 +135,37 @@ existing BFT consensus path. The API reports success only after the exact creden
 visible in the BFT device projection and fresh BFT quorum is re-confirmed. It does not
 write a separate authoritative device database.
 
-This device-signing foundation does not yet implement browser X3DH, X25519 prekey private-key
-custody, the Double Ratchet state machine, or ChaCha20-Poly1305 interoperability. The
-message composer therefore remains disabled. WebCrypto's Ed25519 support is not a substitute
-for the complete messaging cryptographic suite.
+The browser now generates a signed X3DH bundle after BFT device enrollment and publishes
+the public bundle through `POST /v1/messaging/keys/publish`. Private X25519 identity, signed
+prekey and one-time-prekey material is encrypted locally in a separate IndexedDB vault record.
+The controller signing operation remains inside the active ONE ID session; private controller
+and device signing keys are not sent to the server.
+
+## Browser cryptography and interoperability
+
+The browser crypto module is bundled locally for GitHub Pages; it does not load cryptographic
+code from a runtime CDN. Direct dependencies are pinned to `libsodium-wrappers-sumo` and
+`libsodium-sumo` 0.8.4. The build pins esbuild 0.25.12.
+
+The browser implementation follows the existing OCW Python profile:
+- X25519 prekey key generation and DH via libsodium;
+- signed prekey bundle and X3DH handshake transcript using the current ONE ID controller
+  Ed25519 key;
+- X3DH HKDF-SHA-256 context and domain separation matching `agent_x3dh.py`;
+- Double Ratchet initial root/chain derivation, HMAC-SHA-256 chain steps, DH root steps,
+  skipped-message key handling and envelope format matching `agent_double_ratchet.py`;
+- ChaCha20-Poly1305-IETF authenticated encryption via libsodium;
+- canonical JSON authenticated data and Ed25519 device envelope signatures via WebCrypto.
+
+The web UI CI checks Python-originated known-answer vectors for X25519, X3DH HKDF,
+ChaCha20-Poly1305, Ratchet initial material and chain steps. It also checks a Python-signed
+X3DH bundle/transcript and a Python-generated Double Ratchet envelope in the browser, plus
+browser-side X3DH initiator/responder agreement and bidirectional Ratchet/DH rotation.
+
+These tests establish implementation interoperability for the covered vectors and flows;
+they are not a formal protocol proof, a Signal compatibility claim, or an independent
+security audit. The Ratchet state is still in memory in the browser and must be encrypted
+and durably committed before message send/receive is enabled.
 
 ## Required acceptance tests
 
