@@ -753,6 +753,7 @@ def test_x3dh_handshake_requires_matching_bft_opk_claim_and_replicates_over_p2p(
     class Node:
         node_id = "ocw-node:test-origin"
         registry = Registry()
+        agent_delivery = object()
         def __init__(self): self.queued = []
         async def _dispatch(self, *args): return {}
         def enqueue_agent_message(self, one_id, stream_id, idempotency_key, payload):
@@ -814,7 +815,9 @@ def test_x3dh_handshake_rejects_claim_for_a_different_one_time_prekey():
         sender, sender_controller, recipient["one_id"], 3, "opk-not-in-transcript",
         "stable-claim-id-for-retry-002")
     class MinimalNode:
+        agent_delivery = object()
         async def _dispatch(self, *args): return {}
+        def enqueue_agent_message(self, *args): return {}
     service = BFTPrivateMessagingService(MinimalNode(), asyncio.new_event_loop(), lambda: {"fresh": True})
     service._fresh = lambda: {"fresh": True}
     service.get_keys = lambda one_id: {"bundle": bundle, "identity_document": recipient}
