@@ -86,7 +86,7 @@ def test_two_independent_nodes_x3dh_ratchet_delivery_ack_and_restart(tmp_path):
         bob["one_id"], "direct:alice-bob-session-1")[0]["processed"] is True
 
 
-def test_p2p_delivery_handler_between_two_independent_node_instances(tmp_path):
+async def test_p2p_delivery_handler_between_two_independent_node_instances(tmp_path):
     from types import SimpleNamespace
     from ocw_node.p2p import P2PNode
 
