@@ -41,7 +41,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.prekey.publish", "agent.prekey.get", "agent.prekey.claim", "agent.device.status", "network.discovery.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.delivery.receive", "agent.delivery.ack", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.prekey.publish", "agent.prekey.get", "agent.prekey.claim", "agent.device.status", "network.discovery.get"}
 
 
 class P2PError(ValueError):
@@ -1418,6 +1418,32 @@ class P2PNode:
                 return {"messages": self.agent_delivery.export_after(one_id, stream_id, after, limit)}
             except Exception as exc:
                 raise P2PError("agent delivery export rejected: " + str(exc)) from exc
+        if message_type == "agent.delivery.receive":
+            self._require_bootstrap_ready()
+            message = payload.get("message")
+            try:
+                await self.require_fresh_bft_state()
+                one_id = message.get("one_id") if isinstance(message, Mapping) else None
+                current = self.registry.get_current(one_id) if isinstance(one_id, str) else None
+                envelope = message.get("payload") if isinstance(message, Mapping) else None
+                if not isinstance(current, Mapping) or not isinstance(envelope, Mapping):
+                    raise P2PError("message recipient must be a current BFT-registered ONE ID")
+                if envelope.get("recipient_one_id") != one_id:
+                    raise P2PError("encrypted message recipient does not match delivery inbox")
+                return self.agent_delivery.receive(message)
+            except P2PError:
+                raise
+            except Exception as exc:
+                raise P2PError("durable message receive failed: " + str(exc)) from exc
+        if message_type == "agent.delivery.ack":
+            self._require_bootstrap_ready()
+            try:
+                await self.require_fresh_bft_state()
+                return {"acknowledged": self.agent_delivery.acknowledge(
+                    payload.get("one_id"), payload.get("stream_id"),
+                    payload.get("sequence"), payload.get("payload_hash"))}
+            except Exception as exc:
+                raise P2PError("message acknowledgement rejected: " + str(exc)) from exc
         if message_type == "agent.delivery.import":
             self._require_bootstrap_ready()
             messages = payload.get("messages")
@@ -3453,6 +3479,32 @@ class P2PNode:
         return {"sent": len(messages), "replica_acks": len(successful),
                 "replicas": successful, "acknowledged": len(messages),
                 "last_sequence": messages[-1]["sequence"]}
+
+    async def deliver_agent_messages_to_peer(
+            self, peer_id: str, host: str, port: int, one_id: str,
+            stream_id: str, limit: int = 100) -> dict[str, Any]:
+        """Deliver pending ciphertext to a trusted peer and acknowledge only its durable inbox receipt."""
+        self._require_bootstrap_ready()
+        if peer_id not in self.trusted_peers:
+            raise P2PError("message delivery requires an explicitly trusted peer")
+        messages = self.agent_delivery.pending(one_id, stream_id, 0, limit)
+        delivered = []
+        for message in messages:
+            receipt = await self.request(
+                peer_id, host, port, "agent.delivery.receive", {"message": message})
+            ack = receipt.get("ack")
+            if (receipt.get("accepted") is not True or not isinstance(ack, Mapping)
+                    or ack.get("sequence") != message["sequence"]
+                    or ack.get("payload_hash") != message["payload_hash"]):
+                raise P2PError("recipient peer returned no matching durable inbox receipt")
+            await self.request(peer_id, host, port, "agent.delivery.ack", {
+                "one_id": one_id, "stream_id": stream_id,
+                "sequence": message["sequence"], "payload_hash": message["payload_hash"]})
+            self.agent_delivery.acknowledge(
+                one_id, stream_id, message["sequence"], message["payload_hash"])
+            delivered.append(message["sequence"])
+        return {"delivered": len(delivered), "sequences": delivered,
+                "receipt_type": "durable_peer_inbox"}
 
     async def recover_agent_messages_from_peer(self, peer_id: str, host: str, port: int,
                                                one_id: str, stream_id: str,
