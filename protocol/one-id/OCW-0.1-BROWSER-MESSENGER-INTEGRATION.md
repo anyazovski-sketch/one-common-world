@@ -34,6 +34,9 @@ Every endpoint below is POST and requires:
   - Publication is accepted only after matching BFT-finalized state is visible.
 - `/v1/messaging/keys/get`
   - Retrieves the current BFT-published signed bundle and available one-time prekey IDs.
+- `/v1/messaging/devices/list`
+  - Returns public credentials for active devices from the current BFT device-registry projection.
+  - The caller must name an exact ONE ID; no global device enumeration is exposed.
 - `/v1/messaging/keys/claim`
   - Claims a one-time prekey through the existing BFT claim protocol, bound to the authenticated
     requester identity and the caller's claim signature.
