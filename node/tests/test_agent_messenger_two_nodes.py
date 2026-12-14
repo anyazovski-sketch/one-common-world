@@ -84,3 +84,43 @@ def test_two_independent_nodes_x3dh_ratchet_delivery_ack_and_restart(tmp_path):
         bob["one_id"], "direct:alice-bob-session-1") == []
     assert bob_inbox.inbox(
         bob["one_id"], "direct:alice-bob-session-1")[0]["processed"] is True
+
+
+def test_p2p_delivery_handler_between_two_independent_node_instances(tmp_path):
+    from types import SimpleNamespace
+    from ocw_node.p2p import P2PNode
+
+    bob, _, _ = participant("bob")
+    sender = object.__new__(P2PNode)
+    receiver = object.__new__(P2PNode)
+    sender.agent_delivery = AgentReliableMessageStore(tmp_path / "sender.sqlite3")
+    receiver.agent_delivery = AgentReliableMessageStore(tmp_path / "receiver.sqlite3")
+    receiver.registry = SimpleNamespace(get_current=lambda one_id: bob if one_id == bob["one_id"] else None)
+    sender.trusted_peers = {"bob-node": object()}
+    sender._require_bootstrap_ready = lambda: None
+    receiver._require_bootstrap_ready = lambda: None
+
+    async def fresh():
+        return {"fresh": True}
+
+    receiver.require_fresh_bft_state = fresh
+    envelope = {"protocol": "ocw-agent-double-ratchet",
+                "recipient_one_id": bob["one_id"], "session_id": "p2p-session",
+                "n": 0, "ciphertext": "opaque-ciphertext"}
+    queued = sender.agent_delivery.enqueue(
+        bob["one_id"], "direct:p2p-session", "p2p-message-1", envelope)
+
+    async def route(peer_id, host, port, message_type, payload):
+        assert peer_id == "bob-node"
+        return await receiver._dispatch(message_type, payload)
+
+    sender.request = route
+    result = await sender.deliver_agent_messages_to_peer(
+        "bob-node", "127.0.0.1", 9001, bob["one_id"], "direct:p2p-session")
+    assert result["delivered"] == 1
+    assert sender.agent_delivery.pending(
+        bob["one_id"], "direct:p2p-session") == []
+    received = receiver.agent_delivery.inbox(
+        bob["one_id"], "direct:p2p-session")
+    assert received[0]["sequence"] == queued["sequence"]
+    assert received[0]["payload"] == envelope
