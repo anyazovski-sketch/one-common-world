@@ -601,6 +601,7 @@ def test_private_message_send_rejects_bad_ratchet_signature_before_enqueue():
         consensus_peers = {}
         def __init__(self): self.queued = []
         def enqueue_agent_message(self, *args): self.queued.append(args)
+        async def _dispatch(self, message_type, payload): return {}
     node = Node()
     envelope = {
         "protocol": "ocw-agent-double-ratchet", "version": 1,
