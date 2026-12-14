@@ -67,6 +67,25 @@ async function signingIdentity(oneId) {
     signController,verifyPeer};
 }
 
+test("browser creates a Python-compatible signed idempotent BFT prekey claim", async () => {
+  const alice=await signingIdentity("one:alice");
+  const claim=await ocw.createPrekeyClaimRequest({
+    requesterIdentity:alice.identity,targetOneId:"one:bob",revision:7,
+    keyId:"opk-bob-7",claimId:"stable-claim-id-for-retry-001",
+    signController:alice.signController
+  });
+  assert.equal(claim.one_id,"one:bob");
+  assert.equal(claim.requester_one_id,"one:alice");
+  assert.equal(claim.revision,7);
+  const statement={one_id:claim.one_id,revision:claim.revision,key_id:claim.key_id,
+    claim_id:claim.claim_id,requester_one_id:claim.requester_one_id};
+  const publicKey=await crypto.webcrypto.subtle.importKey(
+    "raw",decode(alice.identity.controller.public_key),{name:"Ed25519"},false,["verify"]);
+  assert.equal(await crypto.webcrypto.subtle.verify(
+    {name:"Ed25519"},publicKey,decode(claim.request_signature),
+    new TextEncoder().encode("OCW-ONE-MESSENGER-PREKEY-CLAIM-V1\\\\n"+ocw.canonical(statement))),true);
+});
+
 test("browser X3DH bundle and initiator/responder handshake derive the same root", async () => {
   const alice=await signingIdentity("one:alice");
   const bob=await signingIdentity("one:bob");
