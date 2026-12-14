@@ -635,8 +635,11 @@ def test_open_conversation_requires_current_bft_identity_and_published_prekeys()
     class Registry:
         def get_current(self, one_id):
             return {sender["one_id"]: sender, recipient["one_id"]: recipient}.get(one_id)
+    class DeviceRegistry:
+        def list_active(self, one_id): return []
     class Node:
         registry = Registry()
+        agent_device_registry = DeviceRegistry()
         agent_delivery = object()
         async def _dispatch(self, message_type, payload):
             calls.append((message_type, payload))
