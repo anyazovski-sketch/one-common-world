@@ -150,6 +150,51 @@
     }
   }
 
+  const deviceForm = byId("messenger-device-enroll-form");
+  const deviceLabel = byId("messenger-device-label");
+  const devicePassword = byId("messenger-device-password");
+  const deviceStatus = byId("messenger-device-status");
+
+  deviceForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const activeOneId = window.OCWIdentity?.getActiveOneId();
+    if (!activeOneId) {
+      deviceStatus.textContent = "Сначала войдите через ONE ID.";
+      deviceStatus.dataset.state = "error";
+      return;
+    }
+    const submit = deviceForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    deviceStatus.textContent = "Создаём ключ устройства и подписываем сертификат вашим ONE ID…";
+    deviceStatus.dataset.state = "info";
+    try {
+      const created = await window.OCWIdentity.createDeviceCredential(
+        deviceLabel.value, devicePassword.value);
+      const result = await signed("/v1/messaging/devices/enroll", {credential: created.credential});
+      if (!result || !["finalized", "already_finalized"].includes(result.status)) {
+        throw new Error("device_enrollment_not_finalized");
+      }
+      await window.OCWIdentity.markDeviceEnrolled(created.deviceId, result);
+      devicePassword.value = "";
+      deviceStatus.textContent = "Устройство зарегистрировано и подтверждено BFT. ID: " + created.deviceId +
+        ". Приватный ключ зашифрован в локальном хранилище браузера.";
+      deviceStatus.dataset.state = "success";
+    } catch (error) {
+      deviceStatus.textContent = error.message === "api_not_configured"
+        ? "Адрес API узла не настроен."
+        : error.message === "login_required"
+          ? "Сначала войдите через ONE ID."
+          : error.message === "device_password_too_short"
+            ? "Пароль локального хранилища должен содержать не менее 14 символов."
+            : error.message === "identity_proof_rejected"
+              ? "Подпись запроса отклонена. Повторите вход через ONE ID."
+              : "Не удалось зарегистрировать устройство: " + error.message;
+      deviceStatus.dataset.state = "error";
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
   searchForm.addEventListener("submit", async event => {
     event.preventDefault();
     const query = searchInput.value.trim();
@@ -189,6 +234,7 @@
     composerButton.disabled = true;
     setStatus("Войдите через ONE ID, чтобы пользоваться поиском участников.");
     securityStatus.textContent = "Сеанс завершён. Доступ к личным диалогам закрыт.";
+    deviceStatus.textContent = "Сеанс завершён. Войдите через ONE ID для регистрации устройства.";
   });
 
   renderConversationList();
