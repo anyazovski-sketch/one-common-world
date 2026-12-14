@@ -30,7 +30,10 @@
   }
   function ratchetOptions(peerCredential) {
     return {
-      signLocal: (domain, unsigned) => window.OCWIdentity.signRatchetEnvelope(activeDeviceId, unsigned),
+      signLocal: async (domain, unsigned) => {
+        const signed = await window.OCWIdentity.signRatchetEnvelope(activeDeviceId, unsigned);
+        return signed.signature;
+      },
       verifyPeer: (domain, unsigned, signature) =>
         window.OCWIdentity.verifyRatchetEnvelope({...unsigned, signature}, peerCredential)
     };
