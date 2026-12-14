@@ -9,7 +9,7 @@
   const DB_NAME = "ocw-one-id";
   const DB_VERSION = 2;
   const DEVICE_STORE = "devices";
-  const DEVICE_DOMAIN = "OCW-ONE-ID-DEVICE-CREDENTIAL-V1\\n";
+  const DEVICE_DOMAIN = "OCW-ONE-ID-DEVICE-CREDENTIAL-V1\n";
   const STORE = "identities";
   const KDF_ITERATIONS = 310000;
   const DOC_DOMAIN = "OCW-ONE-ID-DOC-V1\n";
