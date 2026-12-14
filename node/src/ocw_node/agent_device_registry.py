@@ -158,6 +158,18 @@ class BFTDeviceRegistry:
                 "credential": json.loads(row[1]) if row[1] else None,
                 "bft_epoch": row[2], "bft_height": row[3], "bft_value_hash": row[4]}
 
+    def list_active(self, one_id: str) -> list[dict[str, Any]]:
+        """Return public credentials from this replica's BFT-finalized device projection."""
+        if not isinstance(one_id, str) or not one_id.startswith("one:"):
+            raise DeviceRegistryError("invalid ONE ID for device listing")
+        with closing(self._connect()) as db:
+            rows = db.execute("""SELECT device_id,credential_json,bft_epoch,bft_height,value_hash
+                FROM device_state WHERE one_id=? AND status='active' ORDER BY device_id""",
+                (one_id,)).fetchall()
+        return [{"one_id": one_id, "device_id": row[0], "status": "active",
+                 "credential": json.loads(row[1]), "bft_epoch": row[2],
+                 "bft_height": row[3], "bft_value_hash": row[4]} for row in rows]
+
     def require_active(self, one_id: str, device_id: str) -> dict[str, Any]:
         result = self.status(one_id, device_id)
         if result["status"] != "active":
