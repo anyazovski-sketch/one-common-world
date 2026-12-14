@@ -220,10 +220,15 @@
           const claim = payload.bft_prekey_claim;
           if (!claim || claim.one_id !== window.OCWIdentity.getActiveOneId() ||
               claim.requester_one_id !== stream.sender_one_id ||
-              claim.key_id !== payload.transcript?.responder_one_time_prekey_id)
-            throw new Error("Входящее X3DH не связано с подтверждённым BFT claim.");
-          if (payload.recipient_device_credential?.device_id !== activeDeviceId)
-            throw new Error("X3DH-рукопожатие адресовано другому устройству.");
+              claim.revision !== payload.transcript?.responder_bundle_revision ||
+              claim.key_id !== payload.transcript?.responder_one_time_prekey_id ||
+              payload.sender_identity?.one_id !== stream.sender_one_id ||
+              payload.sender_device_credential?.one_id !== stream.sender_one_id)
+            throw new Error("Входящее X3DH не связано с текущими ONE ID и BFT claim.");
+          if (payload.recipient_device_credential?.device_id !== activeDeviceId ||
+              payload.recipient_device_credential?.one_id !== window.OCWIdentity.getActiveOneId() ||
+              payload.recipient_device_credential?.device_signing_public_key !== activeDeviceCredential?.device_signing_public_key)
+            throw new Error("X3DH-рукопожатие адресовано другому или неактивному устройству.");
           const localIdentity = window.OCWIdentity.getActiveIdentityDocument();
           const privateKeys = messengerSecrets.prekey_private_keys;
           const localOneTimePrekeys = {...(privateKeys.one_time_prekeys || {})};
