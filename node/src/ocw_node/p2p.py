@@ -1442,6 +1442,23 @@ class P2PNode:
             after, limit = payload.get("after_sequence", 0), payload.get("limit", 100)
             if not isinstance(one_id, str) or not isinstance(stream_id, str):
                 raise P2PError("agent delivery export requires ONE ID and stream ID")
+            if stream_id.startswith("private-chat|"):
+                parts = stream_id.split("|")
+                if len(parts) != 5 or parts[2] != one_id or not parts[1].startswith("one:"):
+                    raise P2PError("private chat export stream is not bound to its recipient")
+                sender_identity = self.registry.get_current(parts[1])
+                recipient_identity = self.registry.get_current(one_id)
+                if (not isinstance(sender_identity, Mapping)
+                        or not isinstance(recipient_identity, Mapping)):
+                    raise P2PError("private chat export requires current sender and recipient ONE IDs")
+                try:
+                    from .one_id import verify_one_id
+                    if (not verify_one_id(sender_identity, expected_one_id=parts[1])
+                            or not verify_one_id(recipient_identity, expected_one_id=one_id)):
+                        raise P2PError("private chat export identity proof is invalid")
+                    await self.require_fresh_bft_state()
+                except Exception as exc:
+                    raise P2PError("private chat export denied because BFT state is not fresh: " + str(exc)) from exc
             if stream_id.startswith("device-history:"):
                 credential = payload.get("device_credential")
                 identity = payload.get("identity_document")
