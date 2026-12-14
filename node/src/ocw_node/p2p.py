@@ -1672,7 +1672,7 @@ class P2PNode:
                     "governance.decision", "governance.ruleset.activate", "treasury.ledger_event",
                     "treasury.snapshot.checkpoint", "network.genesis",
                     "identity.device.enroll", "identity.device.revoke", "network.node.admit",
-                    "agent.prekey.claim"}:
+                    "agent.prekey.publish", "agent.prekey.claim"}:
                 raise P2PError("unsupported consensus command")
             if value.get("operation") in {"identity.device.enroll", "identity.device.revoke"}:
                 try:
