@@ -35,9 +35,14 @@
         window.OCWIdentity.verifyRatchetEnvelope({...unsigned, signature}, peerCredential)
     };
   }
+  async function commitMessengerVault(nextSecrets) {
+    if (!activeDeviceId || !messengerVaultPassword) throw new Error("messenger_vault_locked");
+    await window.OCWIdentity.saveMessengerSecrets(activeDeviceId, messengerVaultPassword, nextSecrets);
+    messengerSecrets = nextSecrets;
+  }
   async function saveMessengerVault() {
-    if (!activeDeviceId || !messengerVaultPassword || !messengerSecrets) throw new Error("messenger_vault_locked");
-    await window.OCWIdentity.saveMessengerSecrets(activeDeviceId, messengerVaultPassword, messengerSecrets);
+    if (!messengerSecrets) throw new Error("messenger_vault_locked");
+    await commitMessengerVault(structuredClone(messengerSecrets));
   }
   function restoreRatchetSessions() {
     ratchetSessions.clear();
@@ -51,6 +56,23 @@
     if (!activeDeviceId || !activeDeviceCredential || !messengerSecrets || !messengerVaultPassword)
       throw new Error("Сначала разблокируйте устройство.");
     if (!conversation.devices.length) throw new Error("У собеседника нет активного BFT-устройства.");
+    const priorPending = Object.entries(messengerSecrets.pending_handshakes || {})
+      .find(([, item]) => item.conversation_id === conversation.conversation_id);
+    if (priorPending) {
+      const [priorSessionId, pending] = priorPending;
+      const retry = await signed("/v1/messaging/handshakes/send", {
+        transcript: pending.transcript, claim_request: pending.claim_request,
+        sender_device_credential: pending.sender_device_credential,
+        recipient_device_credential: pending.recipient_device_credential
+      });
+      if (!retry?.accepted || !retry.bft_claim?.claimed) throw new Error("Повтор X3DH пока не подтверждён BFT/P2P.");
+      const next = structuredClone(messengerSecrets);
+      delete next.pending_handshakes[priorSessionId];
+      await commitMessengerVault(next);
+      conversation.sessionId = priorSessionId;
+      activateConversation(conversation.conversation_id);
+      return;
+    }
     const peerCredential = conversation.devices[0];
     const opks = conversation.bundle.one_time_prekeys || [];
     if (!opks.length) throw new Error("В BFT-пакете собеседника закончились одноразовые prekey.");
@@ -74,26 +96,30 @@
       remoteOneId: conversation.oneId, localDeviceId: activeDeviceId,
       remoteDeviceId: peerCredential.device_id, role: "initiator", ...ratchetOptions(peerCredential)
     });
-    messengerSecrets.ratchet_sessions ||= {};
-    messengerSecrets.peer_device_credentials ||= {};
-    messengerSecrets.conversation_sessions ||= {};
-    messengerSecrets.pending_handshakes ||= {};
-    messengerSecrets.ratchet_sessions[sessionId] = session.exportState();
-    messengerSecrets.peer_device_credentials[sessionId] = peerCredential;
-    messengerSecrets.conversation_sessions[conversation.conversation_id] = sessionId;
-    messengerSecrets.pending_handshakes[sessionId] = {
+    initiated.rootSecret.fill(0);
+    const next = structuredClone(messengerSecrets);
+    next.ratchet_sessions ||= {};
+    next.peer_device_credentials ||= {};
+    next.conversation_sessions ||= {};
+    next.pending_handshakes ||= {};
+    next.ratchet_sessions[sessionId] = session.exportState();
+    next.peer_device_credentials[sessionId] = peerCredential;
+    next.conversation_sessions[conversation.conversation_id] = sessionId;
+    next.pending_handshakes[sessionId] = {
+      conversation_id: conversation.conversation_id,
       transcript: initiated.transcript, claim_request: claimRequest,
       sender_device_credential: activeDeviceCredential, recipient_device_credential: peerCredential
     };
-    await saveMessengerVault();
+    await commitMessengerVault(next);
     ratchetSessions.set(sessionId, session);
     const result = await signed("/v1/messaging/handshakes/send", {
       transcript: initiated.transcript, claim_request: claimRequest,
       sender_device_credential: activeDeviceCredential, recipient_device_credential: peerCredential
     });
     if (!result?.accepted || !result.bft_claim?.claimed) throw new Error("BFT claim или P2P-доставка X3DH не подтверждены.");
-    delete messengerSecrets.pending_handshakes[sessionId];
-    await saveMessengerVault();
+    const completed = structuredClone(messengerSecrets);
+    delete completed.pending_handshakes[sessionId];
+    await commitMessengerVault(completed);
     conversation.sessionId = sessionId;
     activateConversation(conversation.conversation_id);
     securityStatus.textContent = "X3DH подтверждён BFT, рукопожатие сохранено в P2P-кворуме. Ratchet-состояние зашифровано локально.";
@@ -115,8 +141,9 @@
       recipient_device_credential: pending.recipient_device_credential
     });
     if (!result?.accepted) throw new Error("P2P-доставка сообщения не подтверждена.");
-    delete messengerSecrets.pending_outbox[sessionId];
-    await saveMessengerVault();
+    const completed = structuredClone(messengerSecrets);
+    delete completed.pending_outbox[sessionId];
+    await commitMessengerVault(completed);
     return result;
   }
   async function sendMessage(messageText) {
@@ -137,12 +164,14 @@
             return envelope;
           },
           async state => {
-            messengerSecrets.ratchet_sessions[sessionId] = state;
-            messengerSecrets.pending_outbox[sessionId] = {
+            const next = structuredClone(messengerSecrets);
+            next.ratchet_sessions[sessionId] = state;
+            next.pending_outbox ||= {};
+            next.pending_outbox[sessionId] = {
               envelope, sender_device_credential: activeDeviceCredential,
               recipient_device_credential: peerCredential
             };
-            await saveMessengerVault();
+            await commitMessengerVault(next);
           }, ratchetOptions(peerCredential));
         envelope = transition.result;
         pending = messengerSecrets.pending_outbox[sessionId];
@@ -180,6 +209,14 @@
         }
         const payload = message.payload;
         if (payload?.kind === "x3dh_handshake") {
+          if (ratchetSessions.has(stream.session_id)) {
+            const duplicateState = structuredClone(messengerSecrets);
+            duplicateState.processed_inbox ||= {};
+            duplicateState.processed_inbox[marker] = true;
+            await commitMessengerVault(duplicateState);
+            await acknowledgeInbox(stream, message);
+            continue;
+          }
           const claim = payload.bft_prekey_claim;
           if (!claim || claim.one_id !== window.OCWIdentity.getActiveOneId() ||
               claim.requester_one_id !== stream.sender_one_id ||
@@ -204,15 +241,18 @@
             localDeviceId: activeDeviceId, remoteDeviceId: peerCredential.device_id,
             role: "responder", ...ratchetOptions(peerCredential)
           });
-          messengerSecrets.prekey_private_keys.one_time_prekeys = localOneTimePrekeys;
-          messengerSecrets.ratchet_sessions ||= {};
-          messengerSecrets.peer_device_credentials ||= {};
-          messengerSecrets.conversation_sessions ||= {};
-          messengerSecrets.ratchet_sessions[stream.session_id] = session.exportState();
-          messengerSecrets.peer_device_credentials[stream.session_id] = peerCredential;
-          messengerSecrets.conversation_sessions[conversation.conversation_id] = stream.session_id;
-          messengerSecrets.processed_inbox[marker] = true;
-          await saveMessengerVault();
+          rootSecret.fill(0);
+          const next = structuredClone(messengerSecrets);
+          next.prekey_private_keys.one_time_prekeys = localOneTimePrekeys;
+          next.ratchet_sessions ||= {};
+          next.peer_device_credentials ||= {};
+          next.conversation_sessions ||= {};
+          next.ratchet_sessions[stream.session_id] = session.exportState();
+          next.peer_device_credentials[stream.session_id] = peerCredential;
+          next.conversation_sessions[conversation.conversation_id] = stream.session_id;
+          next.processed_inbox ||= {};
+          next.processed_inbox[marker] = true;
+          await commitMessengerVault(next);
           ratchetSessions.set(stream.session_id, session);
           conversation.sessionId = stream.session_id;
         } else if (payload?.protocol === "ocw-agent-double-ratchet") {
@@ -223,9 +263,11 @@
             const transition = await window.OCWMessengerCrypto.durableRatchetTransition(
               session, current => current.decrypt(payload),
               async state => {
-                messengerSecrets.ratchet_sessions[stream.session_id] = state;
-                messengerSecrets.processed_inbox[marker] = true;
-                await saveMessengerVault();
+                const next = structuredClone(messengerSecrets);
+                next.ratchet_sessions[stream.session_id] = state;
+                next.processed_inbox ||= {};
+                next.processed_inbox[marker] = true;
+                await commitMessengerVault(next);
               }, ratchetOptions(peerCredential));
             session = transition.session;
             ratchetSessions.set(stream.session_id, session);
