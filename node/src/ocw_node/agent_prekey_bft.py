@@ -99,8 +99,10 @@ class BFTAgentPrekeyClaimRegistry:
             raise BFTPrekeyClaimError("prekey target is not the current BFT ONE ID revision")
         if not isinstance(current_requester, Mapping) or dict(current_requester) != dict(requester):
             raise BFTPrekeyClaimError("prekey requester is not the current BFT ONE ID revision")
-        if not verify_prekey_bundle(bundle, target) or bundle.get("one_id") != one_id:
-            raise BFTPrekeyClaimError("signed public prekey bundle is invalid")
+        if (not verify_prekey_bundle(bundle, target) or bundle.get("one_id") != one_id
+                or bundle.get("claim_protocol") != "ocw-bft-prekey-claims-v1"):
+            raise BFTPrekeyClaimError(
+                "signed prekey bundle is invalid or predates the BFT claim cutover; publish a fresh bundle")
         revision, key_id, claim_id = command["revision"], command["key_id"], command["claim_id"]
         if (isinstance(revision, bool) or not isinstance(revision, int)
                 or revision != bundle.get("revision") or revision < 1
