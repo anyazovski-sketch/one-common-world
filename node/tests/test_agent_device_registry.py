@@ -99,3 +99,29 @@ def test_device_registry_rejects_stale_identity_and_conflicting_bft_position(tmp
     stale = dict(command, identity_document=stale_identity)
     with pytest.raises(DeviceRegistryError, match="current BFT-registered"):
         registry.validate_consensus_command(0, 5, stale, digest(stale))
+
+
+def test_list_active_devices_returns_only_bft_finalized_public_credentials(tmp_path):
+    identity, controller = make_identity()
+    active_key, _ = generate_keypair()
+    revoked_key, _ = generate_keypair()
+    active = create_device_credential(
+        identity, controller, active_key.public_key(), "active-phone", "Phone")
+    revoked = create_device_credential(
+        identity, controller, revoked_key.public_key(), "revoked-tablet", "Tablet")
+    registry = BFTDeviceRegistry(tmp_path / "device-list.sqlite3", IdentityRegistry(identity))
+    enroll_active = {"operation": "identity.device.enroll",
+                     "identity_document": identity, "credential": active}
+    enroll_revoked = {"operation": "identity.device.enroll",
+                      "identity_document": identity, "credential": revoked}
+    registry.apply_consensus_command(0, 1, enroll_active, digest(enroll_active))
+    registry.apply_consensus_command(0, 2, enroll_revoked, digest(enroll_revoked))
+    revocation = create_device_revocation(identity, controller, "revoked-tablet")
+    revoke = {"operation": "identity.device.revoke",
+              "identity_document": identity, "revocation": revocation}
+    registry.apply_consensus_command(0, 3, revoke, digest(revoke))
+    listed = registry.list_active(identity["one_id"])
+    assert len(listed) == 1
+    assert listed[0]["device_id"] == "active-phone"
+    assert listed[0]["credential"] == active
+    assert listed[0]["status"] == "active"
