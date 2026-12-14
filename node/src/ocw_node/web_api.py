@@ -559,7 +559,8 @@ class BFTPrivateMessagingService:
         except Exception as exc:
             raise PermissionError("Double Ratchet sender signature is invalid") from exc
 
-        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}"
+        origin_node_id = self.node.node_id
+        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}:{origin_node_id}"
         idempotency_key = f"{session_id}:{sender_credential['device_id']}:{envelope['n']}"
         stored = self.node.enqueue_agent_message(
             recipient_one_id, stream_id, idempotency_key, dict(envelope))
@@ -569,10 +570,11 @@ class BFTPrivateMessagingService:
         replication = self._run(self.node.replicate_agent_messages_to_peers(
             peers, recipient_one_id, stream_id, min_replicas=2))
         return {"accepted": True, "queued": True, "sequence": stored["sequence"],
-                "duplicate": stored["duplicate"], "replication": replication,
-                "encryption": "double_ratchet_e2ee"}
+                "duplicate": stored["duplicate"], "origin_node_id": origin_node_id,
+                "replication": replication, "encryption": "double_ratchet_e2ee"}
 
-    def sync(self, recipient_one_id, sender_one_id, session_id, after_sequence=0, limit=100):
+    def sync(self, recipient_one_id, sender_one_id, session_id, origin_node_id,
+             after_sequence=0, limit=100):
         self._fresh()
         if not isinstance(sender_one_id, str) or not isinstance(session_id, str):
             raise ValueError("sender ONE ID and session ID are required")
@@ -583,18 +585,23 @@ class BFTPrivateMessagingService:
         sender_identity = self.node.registry.get_current(sender_one_id)
         if not isinstance(sender_identity, Mapping):
             raise LookupError("sender ONE ID is not current in BFT registry")
-        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}"
+        if not isinstance(origin_node_id, str) or not origin_node_id:
+            raise ValueError("origin node ID is required")
+        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}:{origin_node_id}"
         messages = self.node.agent_delivery.inbox(
             recipient_one_id, stream_id, after_sequence, limit)
         return {"messages": messages, "stream_id": stream_id,
                 "next_after_sequence": messages[-1]["sequence"] if messages else after_sequence}
 
-    def acknowledge(self, recipient_one_id, sender_one_id, session_id, sequence, payload_hash):
+    def acknowledge(self, recipient_one_id, sender_one_id, session_id, origin_node_id,
+                    sequence, payload_hash):
         self._fresh()
         if (isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1
                 or not isinstance(payload_hash, str) or len(payload_hash) != 64):
             raise ValueError("invalid message acknowledgement")
-        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}"
+        if not isinstance(origin_node_id, str) or not origin_node_id:
+            raise ValueError("origin node ID is required")
+        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}:{origin_node_id}"
         rows = self.node.agent_delivery.inbox(recipient_one_id, stream_id, sequence - 1, 1)
         if not rows or rows[0]["sequence"] != sequence or rows[0]["payload_hash"] != payload_hash:
             raise LookupError("message acknowledgement does not match durable inbox record")
@@ -762,12 +769,12 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     elif path == "/v1/messaging/messages/sync":
                         result = messaging.sync(
                             one_id, payload.get("sender_one_id"), payload.get("session_id"),
-                            payload.get("after_sequence", 0), payload.get("limit", 100))
+                            payload.get("origin_node_id"), payload.get("after_sequence", 0), payload.get("limit", 100))
                         self._send(200, result)
                     elif path == "/v1/messaging/messages/ack":
                         result = messaging.acknowledge(
                             one_id, payload.get("sender_one_id"), payload.get("session_id"),
-                            payload.get("sequence"), payload.get("payload_hash"))
+                            payload.get("origin_node_id"), payload.get("sequence"), payload.get("payload_hash"))
                         self._send(200, result)
                     else:
                         self._send(404, {"error": "not_found"})
