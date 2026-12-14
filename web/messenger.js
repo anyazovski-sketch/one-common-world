@@ -175,9 +175,10 @@
         throw new Error("device_enrollment_not_finalized");
       }
       await window.OCWIdentity.markDeviceEnrolled(created.deviceId, result);
+      await window.OCWIdentity.unlockDevice(created.deviceId, devicePassword.value);
       devicePassword.value = "";
       deviceStatus.textContent = "Устройство зарегистрировано и подтверждено BFT. ID: " + created.deviceId +
-        ". Приватный ключ зашифрован в локальном хранилище браузера.";
+        ". Приватный ключ зашифрован в локальном хранилище браузера и разблокирован только в памяти этой вкладки.";
       deviceStatus.dataset.state = "success";
     } catch (error) {
       deviceStatus.textContent = error.message === "api_not_configured"
