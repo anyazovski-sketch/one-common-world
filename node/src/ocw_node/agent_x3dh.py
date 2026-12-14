@@ -272,3 +272,26 @@ def encrypt_and_enqueue(ratchet, delivery_node, stream_id: str,
     except Exception as exc:
         raise PrekeyError("encrypted message could not be durably queued") from exc
     return {"envelope": envelope, "delivery": stored, "queued": True}
+
+
+PREKEY_CLAIM_DOMAIN = b"OCW-ONE-MESSENGER-PREKEY-CLAIM-V1\\n"
+
+
+def create_prekey_claim_request(requester_identity: Mapping[str, Any],
+                                requester_controller_key: Ed25519PrivateKey,
+                                target_one_id: str, revision: int,
+                                key_id: str, claim_id: str) -> dict:
+    """Sign an idempotent request to atomically consume a recipient one-time prekey."""
+    if not _controller_matches(requester_identity, requester_controller_key):
+        raise PrekeyError("requester controller key does not match ONE ID")
+    if (not isinstance(target_one_id, str) or not target_one_id or len(target_one_id) > 256
+            or isinstance(revision, bool) or not isinstance(revision, int) or revision < 1
+            or not isinstance(key_id, str) or not key_id or len(key_id) > 128
+            or not isinstance(claim_id, str) or not 16 <= len(claim_id) <= 128):
+        raise PrekeyError("invalid prekey claim request")
+    statement = {"one_id": target_one_id, "revision": revision, "key_id": key_id,
+                 "claim_id": claim_id, "requester_one_id": requester_identity["one_id"]}
+    return {"one_id": target_one_id, "revision": revision, "key_id": key_id,
+            "claim_id": claim_id, "requester_identity": dict(requester_identity),
+            "request_signature": _b64e(requester_controller_key.sign(
+                PREKEY_CLAIM_DOMAIN + rfc8785.dumps(statement)))}
