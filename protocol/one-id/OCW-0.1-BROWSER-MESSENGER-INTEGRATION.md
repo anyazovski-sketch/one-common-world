@@ -1,9 +1,10 @@
 # OCW Browser Messenger Integration
 
-Status: the authenticated server API and the first browser discovery/conversation UI slice are
-implemented. The browser UI can call exact ONE ID search and conversation-open endpoints when
-a live API is configured and a ONE ID session is active. Message encryption and sending from
-the browser remain disabled; this is not a production deployment.
+Status: browser X3DH/Double Ratchet, BFT one-time-prekey claims, handshake transport,
+recipient inbox discovery, encrypted local Ratchet persistence and ciphertext delivery are
+implemented. The local four-process qualification runtime can now expose this authenticated
+browser API on loopback. A physical two-browser run against a locally started cluster remains
+pending; GitHub Pages still has no public API endpoint and this is not a production deployment.
 
 ## Implemented API surface
 
