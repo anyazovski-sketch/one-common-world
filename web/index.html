@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./styles.css">
   <script src="./config.js" defer></script>
-  <script src="./identity.js" defer></script>
+  <script src="./identity.js" defer></script>\n  <script src="./messenger.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -209,17 +209,17 @@
         <div class="messenger-layout">
           <aside class="messenger-sidebar">
             <div class="messenger-sidebar-head"><h2>Диалоги</h2><span>ЛИЧНЫЕ ЧАТЫ</span></div>
-            <div class="messenger-empty"><span class="messenger-empty-icon">✉</span><strong>Пока нет диалогов</strong><p>После подключения сетевого поиска здесь появятся участники, с которыми можно начать приватный разговор.</p></div>
+            <div id="messenger-conversation-list" class="messenger-conversation-list"><div class="messenger-list-empty">Пока нет открытых диалогов.</div></div>
           </aside>
           <section class="messenger-conversation" aria-label="Окно переписки">
-            <div class="messenger-empty messenger-welcome"><span class="messenger-empty-icon">◇</span><h2>Ваше приватное пространство</h2><p>Выберите участника, чтобы начать личный разговор. Содержимое будущих переписок будет шифроваться на устройствах участников.</p></div>
+            <div class="messenger-empty messenger-welcome" id="messenger-welcome"><span class="messenger-empty-icon">◇</span><h2>Ваше приватное пространство</h2><p>Найдите участника по ONE ID. Перед открытием диалога узел проверит обе идентичности, ключевой пакет и устройства через BFT.</p></div>\n            <div id="messenger-active-conversation" class="messenger-active-conversation" hidden></div>
             <form class="messenger-composer" id="messenger-compose-form">
-              <input id="messenger-message-input" type="text" maxlength="4000" placeholder="Сообщения пока недоступны" aria-label="Текст сообщения" disabled>
+              <input id="messenger-message-input" type="text" maxlength="4000" placeholder="Ожидается подключение браузерного E2EE" aria-label="Текст сообщения" disabled>
               <button class="small-primary" type="submit" disabled>Отправить ↗</button>
             </form>
           </section>
         </div>
-        <div class="notice-box messenger-security-note"><strong>Принцип безопасности:</strong> узлы-посредники должны получать только зашифрованные конверты. Закрытые ключи и открытый текст переписки не должны передаваться серверу.</div>
+        <div class="notice-box messenger-security-note" id="messenger-security-status"><strong>Принцип безопасности:</strong> узлы-посредники получают только зашифрованные конверты. Браузерная реализация X3DH/Double Ratchet ещё не подключена, поэтому поле отправки заблокировано.</div>
       </section>
 
       <section class="view" id="view-wallet"><div class="page-intro"><div class="eyebrow">ЭКОНОМИКА СЕТИ</div><h1>Кошелёк <em>ONE.</em></h1><p>Цифровой кошелёк, связанный с ONE ID участника.</p></div><div class="demo-banner"><span class="status-dot"></span><div><strong>Кошелёк пока не подключён</strong><p>Баланс, переводы и история появятся после интеграции с подтверждённым сетевым реестром.</p></div></div><article class="wallet-preview"><span>ONE COMMON WORLD · WALLET</span><div class="wallet-balance">— <small>ONE</small></div><p>Баланс будет доступен после подключения кошелька к ONE ID.</p><div class="wallet-bottom"><span>Эмиссия остановлена</span><span>Комиссия не нулевая</span></div></article></section>
