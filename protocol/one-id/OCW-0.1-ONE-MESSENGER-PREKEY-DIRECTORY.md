@@ -13,7 +13,10 @@ The public bundle contains:
 - static X25519 identity public key;
 - controller-signed X25519 signed prekey;
 - up to 100 one-time X25519 public prekeys;
-- controller signature over the canonical bundle.
+- controller signature over the canonical bundle;
+- `claim_protocol=ocw-bft-prekey-claims-v1`, which marks bundles created
+  after the BFT claim cutover. Older signed bundles remain readable for
+  compatibility but cannot be used to consume an OPK through BFT.
 
 All private X25519 keys remain on the participant device. The directory stores
 public bundle JSON and one-time-prekey claim state only.
