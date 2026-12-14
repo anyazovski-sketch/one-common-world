@@ -652,7 +652,7 @@ class BFTPrivateMessagingService:
                 ]
                 return await asyncio.gather(*calls, return_exceptions=True)
             self._run(recover_from_replicas())
-        messages = self.node.agent_delivery.inbox(
+        messages = self.node.agent_delivery.pending_inbox(
             recipient_one_id, stream_id, after_sequence, limit)
         return {"messages": messages, "stream_id": stream_id,
                 "next_after_sequence": messages[-1]["sequence"] if messages else after_sequence}
