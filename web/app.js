@@ -2,7 +2,7 @@
   const views = [...document.querySelectorAll(".view")];
   const navButtons = [...document.querySelectorAll("[data-view]")];
   const sectionName = document.getElementById("current-section");
-  const names = {home:"Главная",feed:"Лента",constitution:"Конституция",participants:"Участники",network:"Сеть",wallet:"Кошелёк ONE",profile:"Мой профиль",identity:"ONE ID"};
+  const names = {home:"Главная",feed:"Лента",constitution:"Конституция",participants:"Участники",network:"Сеть",wallet:"Кошелёк ONE",profile:"Мой профиль",identity:"ONE ID",messenger:"ONE Messenger"};
   const toast = document.getElementById("toast");
   let toastTimer;
   function notify(message) {
@@ -18,6 +18,9 @@
     window.scrollTo({top:0,behavior:"smooth"});
   }
   navButtons.forEach(button => button.addEventListener("click", () => showView(button.dataset.view)));
+
+  const messengerForm = document.getElementById("messenger-compose-form");
+  if (messengerForm) messengerForm.addEventListener("submit", event => event.preventDefault());
 
   function addPost(inputId, listId) {
     const input = document.getElementById(inputId);
