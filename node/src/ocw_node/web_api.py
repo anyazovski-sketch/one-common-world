@@ -896,7 +896,8 @@ class BFTPrivateMessagingService:
         return self.node.agent_delivery.process_message_once(
             recipient_one_id, stream_id, sequence, mark_processed)
 
-def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None, identity_transition: IdentityTransitionService | None = None, participant_search: ParticipantSearchService | None = None, messaging: BFTPrivateMessagingService | None = None):
+def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None, identity_transition: IdentityTransitionService | None = None, participant_search: ParticipantSearchService | None = None, messaging: BFTPrivateMessagingService | None = None,
+                  identity_email=None):
     provider = status_provider or (lambda: dict(UNAVAILABLE))
 
     class Handler(BaseHTTPRequestHandler):
@@ -946,7 +947,25 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
             path = urlsplit(self.path).path
             try:
                 payload = self._read_json()
-                if path == "/v1/identity/register":
+                if path == "/v1/identity/email/request-code":
+                    if identity_email is None:
+                        self._send(503, {"error": "email_delivery_not_configured"})
+                        return
+                    self._send(202, identity_email.request_code(payload.get("email")))
+                elif path == "/v1/identity/email/verify-code":
+                    if identity_email is None:
+                        self._send(503, {"error": "email_delivery_not_configured"})
+                        return
+                    self._send(200, identity_email.verify_code(
+                        payload.get("email"), payload.get("code")))
+                elif path == "/v1/identity/email/send-recovery":
+                    if identity_email is None:
+                        self._send(503, {"error": "email_delivery_not_configured"})
+                        return
+                    self._send(202, identity_email.send_recovery_files(
+                        payload.get("email"), payload.get("delivery_token"),
+                        payload.get("one_id"), payload.get("files")))
+                elif path == "/v1/identity/register":
                     if identity_registration is None:
                         self._send(503, {"error": "bft_identity_registration_unavailable"})
                         return
@@ -1130,11 +1149,12 @@ def create_server(host: str = "127.0.0.1", port: int = 8765,
                   identity_registration: IdentityRegistrationService | None = None,
                   identity_transition: IdentityTransitionService | None = None,
                   participant_search: ParticipantSearchService | None = None,
-                  messaging: BFTPrivateMessagingService | None = None) -> ThreadingHTTPServer:
+                  messaging: BFTPrivateMessagingService | None = None,
+                  identity_email=None) -> ThreadingHTTPServer:
     origins = allowed_origins or set()
     return ThreadingHTTPServer((host, port), make_handler(
         origins, status_provider, identity_auth, identity_registration, identity_transition,
-        participant_search, messaging))
+        participant_search, messaging, identity_email))
 
 
 async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
@@ -1180,9 +1200,12 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
                 submit_transition(document, request_id), loop)
             return future.result(timeout=40)
         identity_transition = IdentityTransitionService(transition_submitter)
+    from .identity_email import IdentityEmailService, SMTPMailer
+    mailer = SMTPMailer.from_env()
+    identity_email = IdentityEmailService(mailer) if mailer is not None else None
     server = create_server(host, port, allowed_origins, monitor.snapshot,
                            identity_auth, identity_registration, identity_transition,
-                           participant_search, messaging)
+                           participant_search, messaging, identity_email)
     thread = threading.Thread(target=server.serve_forever, name="ocw-web-api", daemon=True)
     monitor_task = asyncio.create_task(monitor.run_forever(), name="ocw-web-status-monitor")
     thread.start()
