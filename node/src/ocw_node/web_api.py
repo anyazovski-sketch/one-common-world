@@ -552,7 +552,10 @@ class BFTPrivateMessagingService:
                 "participants": participants,
                 "recipient_identity": dict(recipient),
                 "recipient_prekey_bundle": published["bundle"],
-                "recipient_devices": self.list_devices(recipient_one_id)["devices"],
+                "recipient_devices": [
+                    item["credential"] for item in self.list_devices(recipient_one_id)["devices"]
+                    if isinstance(item, Mapping) and isinstance(item.get("credential"), Mapping)
+                ],
                 "key_source": "bft_prekey_registry"}
 
     @staticmethod
