@@ -576,10 +576,15 @@ class BFTPrivateMessagingService:
         registry = getattr(self.node, "agent_device_registry", None)
         if not isinstance(identity, Mapping) or registry is None:
             raise PermissionError("BFT identity and device registries are required")
-        if (not isinstance(credential, Mapping)
-                or not verify_device_credential(credential, identity)
-                or credential.get("one_id") != one_id):
-            raise PermissionError("device credential is invalid for the current ONE ID")
+        valid_credential = (
+            isinstance(credential, Mapping) and verify_device_credential(credential, identity)
+        )
+        matching_one_id = isinstance(credential, Mapping) and credential.get("one_id") == one_id
+        if not valid_credential or not matching_one_id:
+            raise PermissionError(
+                "device credential is invalid for the current ONE ID "
+                f"(signature_valid={valid_credential}, one_id_match={matching_one_id})"
+            )
         state = registry.require_active(one_id, credential["device_id"])
         if state.get("credential") != dict(credential):
             raise PermissionError("device credential is not the active BFT registry version")
