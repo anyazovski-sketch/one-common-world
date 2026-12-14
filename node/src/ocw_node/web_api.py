@@ -460,6 +460,19 @@ class BFTPrivateMessagingService:
         result = self._run(self.node._dispatch("agent.prekey.get", {"one_id": one_id}))
         return result.get("result")
 
+    def list_devices(self, one_id):
+        from .one_id import verify_one_id
+        self._fresh()
+        identity = self.node.registry.get_current(one_id)
+        if not isinstance(identity, Mapping) or not verify_one_id(
+                identity, expected_one_id=one_id):
+            raise LookupError("target ONE ID is not current in BFT registry")
+        registry = getattr(self.node, "agent_device_registry", None)
+        if registry is None or not callable(getattr(registry, "list_active", None)):
+            raise RuntimeError("BFT device registry listing is unavailable")
+        return {"one_id": one_id, "devices": registry.list_active(one_id),
+                "device_source": "bft_device_registry"}
+
     def claim_key(self, authenticated_one_id, payload):
         if not isinstance(payload, Mapping):
             raise ValueError("prekey claim object is required")
@@ -501,6 +514,7 @@ class BFTPrivateMessagingService:
                 "participants": participants,
                 "recipient_identity": dict(recipient),
                 "recipient_prekey_bundle": published["bundle"],
+                "recipient_devices": self.list_devices(recipient_one_id)["devices"],
                 "key_source": "bft_prekey_registry"}
 
     @staticmethod
@@ -799,6 +813,9 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     elif path == "/v1/messaging/keys/get":
                         result = messaging.get_keys(payload.get("one_id"))
                         self._send(200, {"result": result})
+                    elif path == "/v1/messaging/devices/list":
+                        result = messaging.list_devices(payload.get("one_id"))
+                        self._send(200, result)
                     elif path == "/v1/messaging/keys/claim":
                         result = messaging.claim_key(one_id, payload)
                         self._send(200, result)
