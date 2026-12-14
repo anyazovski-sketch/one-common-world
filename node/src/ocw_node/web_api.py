@@ -770,6 +770,54 @@ class BFTPrivateMessagingService:
                 "duplicate": stored["duplicate"], "origin_node_id": origin_node_id,
                 "replication": replication, "encryption": "double_ratchet_e2ee"}
 
+    def list_inbox_streams(self, recipient_one_id):
+        """Discover only unprocessed private-chat streams addressed to the authenticated ONE ID."""
+        from .one_id import verify_one_id
+        self._fresh()
+        recipient = self.node.registry.get_current(recipient_one_id)
+        if not isinstance(recipient, Mapping) or not verify_one_id(
+                recipient, expected_one_id=recipient_one_id):
+            raise LookupError("recipient ONE ID is not current in BFT registry")
+        found = {}
+        local = self.node.agent_delivery.pending_streams(recipient_one_id)
+        for item in local:
+            found[item["stream_id"]] = item
+        peers = self._replication_peers()
+        if peers:
+            async def discover():
+                calls = [
+                    self.node.request(peer_id, address[0], address[1],
+                                      "agent.delivery.streams", {"one_id": recipient_one_id})
+                    for peer_id, address in peers.items()
+                ]
+                return await asyncio.gather(*calls, return_exceptions=True)
+            responses = self._run(discover())
+            for response in responses:
+                if isinstance(response, Exception) or not isinstance(response, Mapping):
+                    continue
+                for item in response.get("streams", []):
+                    if isinstance(item, Mapping) and isinstance(item.get("stream_id"), str):
+                        found[item["stream_id"]] = dict(item)
+        visible = []
+        for stream_id, item in found.items():
+            parts = stream_id.split("|")
+            if (len(parts) != 5 or parts[0] != "private-chat"
+                    or parts[2] != recipient_one_id or not parts[1].startswith("one:")):
+                continue
+            sender = self.node.registry.get_current(parts[1])
+            if not isinstance(sender, Mapping) or not verify_one_id(
+                    sender, expected_one_id=parts[1]):
+                continue
+            visible.append({
+                "sender_one_id": parts[1], "recipient_one_id": recipient_one_id,
+                "session_id": parts[3], "origin_node_id": parts[4],
+                "pending_count": item.get("pending_count", 0),
+                "first_sequence": item.get("first_sequence", 1),
+            })
+        visible.sort(key=lambda item: (item["sender_one_id"], item["session_id"],
+                                       item["origin_node_id"]))
+        return {"streams": visible, "source": "local_and_trusted_p2p_replicas"}
+
     def sync(self, recipient_one_id, sender_one_id, session_id, origin_node_id,
              after_sequence=0, limit=100):
         self._fresh()
@@ -989,6 +1037,9 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                             payload.get("sender_device_credential"),
                             payload.get("recipient_device_credential"))
                         self._send(202, result)
+                    elif path == "/v1/messaging/messages/inbox":
+                        result = messaging.list_inbox_streams(one_id)
+                        self._send(200, result)
                     elif path == "/v1/messaging/messages/sync":
                         result = messaging.sync(
                             one_id, payload.get("sender_one_id"), payload.get("session_id"),
