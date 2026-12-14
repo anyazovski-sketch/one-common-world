@@ -192,6 +192,22 @@ test("browser login signs challenge and a body-bound request without exporting t
     await window.OCWIdentity.markDeviceEnrolled(device.deviceId, {status: "finalized"});
     assert.equal((await window.OCWIdentity.getEnrolledDeviceCredential(device.deviceId)).device_id,
       device.deviceId);
+    const unlocked = await window.OCWIdentity.unlockDevice(
+      device.deviceId, "device-local-password-long");
+    assert.equal(unlocked.unlocked, true);
+    const unsignedEnvelope = {
+      protocol: "ocw-agent-double-ratchet", version: 1, session_id: "browser-test-session",
+      sender_one_id: doc.one_id, recipient_one_id: "one:recipient",
+      sender_device_id: device.deviceId, recipient_device_id: "remote-device",
+      dh: encode(new Uint8Array(32)), pn: 0, n: 0,
+      nonce: encode(new Uint8Array(12)), ciphertext: encode(new Uint8Array(32))
+    };
+    const signedEnvelope = await window.OCWIdentity.signRatchetEnvelope(
+      device.deviceId, unsignedEnvelope);
+    assert.equal(await window.OCWIdentity.verifyRatchetEnvelope(
+      signedEnvelope, device.credential), true);
+    assert.equal(await window.OCWIdentity.verifyRatchetEnvelope(
+      {...signedEnvelope, n: 1}, device.credential), false);
     window.OCWIdentity.logout();
     assert.equal(window.OCWIdentity.getActiveOneId(), null);
   } finally {
