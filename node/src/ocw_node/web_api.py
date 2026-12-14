@@ -1071,7 +1071,8 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                 self._send(404, {"error": "identity_or_challenge_not_available"})
             except PermissionError:
                 self._send(401, {"error": "identity_proof_rejected"})
-            except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                print(f"web_api_invalid_request: {type(exc).__name__}: {exc}", flush=True)
                 self._send(400, {"error": "invalid_request"})
             except Exception:
                 self._send(503, {"error": "identity_service_unavailable"})
