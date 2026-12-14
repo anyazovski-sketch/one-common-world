@@ -1,0 +1,17 @@
+{
+  "name": "ocw-web",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ONE COMMON WORLD browser client",
+  "scripts": {
+    "build:messenger-crypto": "esbuild messenger-crypto.js --bundle --platform=browser --format=iife --global-name=OCWMessengerCrypto --outfile=assets/messenger-crypto.bundle.js",
+    "test:messenger-crypto": "node --test messenger-crypto.test.cjs"
+  },
+  "dependencies": {
+    "libsodium-sumo": "0.8.4",
+    "libsodium-wrappers-sumo": "0.8.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}
