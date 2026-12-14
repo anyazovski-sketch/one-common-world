@@ -80,14 +80,16 @@ test("browser X3DH bundle and initiator/responder handshake derive the same root
     sessionId:"browser-x3dh-session",signController:alice.signController,
     oneTimePrekeyId:opkId
   });
+  const responderOneTimePrekeys={...bobBundle.privateKeys.one_time_prekeys};
   const responded=await ocw.respondPrekeyHandshake({
     transcript:initiated.transcript,localIdentity:bob.identity,
     localSignedPrekeyPrivate:decode(bobBundle.privateKeys.signed_prekey_private_key),
     localIdentityDhPrivate:decode(bobBundle.privateKeys.identity_private_key),
-    localOneTimePrekeys:bobBundle.privateKeys.one_time_prekeys,
+    localOneTimePrekeys:responderOneTimePrekeys,
     remoteIdentity:alice.identity,remoteBundle:bobBundle.bundle
   });
   assert.deepEqual(responded,initiated.rootSecret);
+  assert.equal(Object.hasOwn(responderOneTimePrekeys,opkId),false);
 });
 
 test("browser Double Ratchet exchanges messages in both directions and rotates DH", async () => {
