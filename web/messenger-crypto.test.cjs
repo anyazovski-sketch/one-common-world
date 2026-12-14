@@ -140,9 +140,10 @@ test("two browser ONE IDs complete claimed X3DH, durable Ratchet exchange and re
     transcript:initiated.transcript,localIdentity:bob.identity,
     localSignedPrekeyPrivate:decode(bobBundle.privateKeys.signed_prekey_private_key),
     localIdentityDhPrivate:decode(bobBundle.privateKeys.identity_private_key),
-    localOneTimePrekeys:bobOpks,remoteIdentity:alice.identity,remoteBundle:aliceBundle.bundle
+    localOneTimePrekeys:bobOpks,remoteIdentity:alice.identity,remoteBundle:bobBundle.bundle
   });
   assert.deepEqual(bobRoot,initiated.rootSecret);
+  assert.equal(initiated.transcript.initiator_identity_key,aliceBundle.bundle.identity_key);
   assert.equal(Object.hasOwn(bobOpks,opkId),false);
 
   const aliceOptions={signLocal:alice.signController,verifyPeer:bob.verifyPeer};
@@ -170,6 +171,7 @@ test("two browser ONE IDs complete claimed X3DH, durable Ratchet exchange and re
   aliceSession=sent.session;
   assert.ok(aliceVault.ratchet && aliceVault.pending);
   p2pQueue.push(structuredClone(aliceVault.pending));
+  delete aliceVault.pending;
   let receivedText;
   const received=await ocw.durableRatchetTransition(
     bobSession,current=>current.decrypt(p2pQueue[0]),
@@ -198,8 +200,9 @@ test("two browser ONE IDs complete claimed X3DH, durable Ratchet exchange and re
   );
   aliceSession=restoredAlice.session;
   assert.equal(new TextDecoder().decode(restoredAlice.result),"Hello Alice");
-  assert.equal(aliceVault.pending.signature,undefined);
+  assert.equal(Object.hasOwn(aliceVault,"pending"),false);
   assert.ok(bobVault.pending.signature);
+  assert.equal(JSON.stringify(aliceVault).includes("Hello Bob"),false);
 });
 
 test("browser X3DH bundle and initiator/responder handshake derive the same root", async () => {
