@@ -75,6 +75,8 @@ def test_bft_checked_p2p_prekey_publish_get_and_signed_claim(tmp_path):
     import asyncio
     from types import SimpleNamespace
     from ocw_node.p2p import P2PError, P2PNode
+    from ocw_node.agent_prekey_bft import BFTAgentPrekeyClaimRegistry
+    from ocw_node.bft import value_digest
 
     alice, alice_controller, _ = participant("alice-p2p")
     bob, bob_controller, bob_ik = participant("bob-p2p")
@@ -85,7 +87,16 @@ def test_bft_checked_p2p_prekey_publish_get_and_signed_claim(tmp_path):
     node.agent_prekeys = AgentPrekeyDirectory(tmp_path / "p2p-prekeys.sqlite3")
     identities = {alice["one_id"]: alice, bob["one_id"]: bob}
     node.registry = SimpleNamespace(get_current=lambda one_id: identities.get(one_id))
+    node.agent_prekey_claims = BFTAgentPrekeyClaimRegistry(
+        tmp_path / "p2p-prekey-claims.sqlite3", node.registry)
     node._require_bootstrap_ready = lambda: None
+
+    async def submit_claim(command):
+        digest = value_digest(dict(command))
+        node.agent_prekey_claims.apply_consensus_command(1, 1, command, digest)
+        return {"status": "finalized", "epoch": 1, "height": 1, "value_hash": digest}
+
+    node.submit_agent_prekey_claim = submit_claim
 
     async def fresh():
         return {"fresh": True}
