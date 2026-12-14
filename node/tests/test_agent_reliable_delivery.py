@@ -150,3 +150,19 @@ def test_pending_inbox_hides_only_messages_with_durable_processing_marker(tmp_pa
     pending = store.pending_inbox("one:human:a", "private-chat|a|b|session|node")
     assert [item["sequence"] for item in pending] == [2]
     assert pending[0]["payload"] == {"ciphertext": "b"}
+
+
+def test_pending_stream_discovery_is_recipient_scoped_and_hides_processed_messages(tmp_path):
+    store = AgentReliableMessageStore(tmp_path / "delivery.sqlite3")
+    sender = AgentReliableMessageStore(tmp_path / "sender.sqlite3")
+    stream_a = "private-chat|one:alice|one:bob|session-a|node-a"
+    stream_b = "private-chat|one:carol|one:bob|session-b|node-b"
+    sender.enqueue("one:bob", stream_a, "a1", {"kind": "x3dh_handshake"})
+    sender.enqueue("one:bob", stream_b, "b1", {"kind": "x3dh_handshake"})
+    store.import_batch(sender.export_after("one:bob", stream_a))
+    store.import_batch(sender.export_after("one:bob", stream_b))
+    assert {item["stream_id"] for item in store.pending_streams("one:bob")} == {stream_a, stream_b}
+    store.process_message_once("one:bob", stream_a, 1, lambda db, ctx: {"ok": True})
+    remaining = store.pending_streams("one:bob")
+    assert len(remaining) == 1 and remaining[0]["stream_id"] == stream_b
+    assert store.pending_streams("one:alice") == []
