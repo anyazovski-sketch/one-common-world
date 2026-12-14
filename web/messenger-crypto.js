@@ -7,11 +7,11 @@
 
 const sodiumModule = require("libsodium-wrappers-sumo");
 const encoder = new TextEncoder();
-const X3DH_BUNDLE_DOMAIN = "OCW-ONE-MESSENGER-X3DH-BUNDLE-V1\\\\n";
-const X3DH_SPK_DOMAIN = "OCW-ONE-MESSENGER-X3DH-SPK-V1\\\\n";
-const X3DH_HANDSHAKE_DOMAIN = "OCW-ONE-MESSENGER-X3DH-HANDSHAKE-V1\\\\n";
-const X3DH_KDF_DOMAIN = "OCW-ONE-MESSENGER-X3DH-ROOT-V1\\\\n";
-const RATCHET_DOMAIN = "OCW-AGENT-DOUBLE-RATCHET-V1\\n";
+const X3DH_BUNDLE_DOMAIN = "OCW-ONE-MESSENGER-X3DH-BUNDLE-V1\\n";
+const X3DH_SPK_DOMAIN = "OCW-ONE-MESSENGER-X3DH-SPK-V1\\n";
+const X3DH_HANDSHAKE_DOMAIN = "OCW-ONE-MESSENGER-X3DH-HANDSHAKE-V1\\n";
+const X3DH_KDF_DOMAIN = "OCW-ONE-MESSENGER-X3DH-ROOT-V1\\n";
+const RATCHET_DOMAIN = "OCW-AGENT-DOUBLE-RATCHET-V1\n";
 
 let sodiumPromise;
 function sodiumReady() {
@@ -33,7 +33,7 @@ function canonical(value) {
 function b64e(bytes) {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 function b64d(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]*$/.test(value)) throw new TypeError("invalid_base64url");
@@ -81,7 +81,7 @@ async function deriveX3dhRoot(parts, sessionId, initiatorOneId, responderOneId) 
     session_id: sessionId, initiator: initiatorOneId, responder: responderOneId, version: 1
   }));
   const salt = await sha256(context);
-  const info = concat(encoder.encode(X3DH_KDF_DOMAIN), ikm);
+const X3DH_KDF_DOMAIN = "OCW-ONE-MESSENGER-X3DH-ROOT-V1\\n";
   try { return await hkdfSha256(ikm, salt, info, 32); }
   finally { ikm.fill(0); }
 }
@@ -107,7 +107,7 @@ async function verifyPrekeyBundle(bundle, identity) {
         !spk.key_id || b64d(spk.public_key).length !== 32) return false;
     const spkUnsigned = {...spk}; delete spkUnsigned.signature;
     if (!await verifyEd25519(identity.controller.public_key,
-      concat(encoder.encode(X3DH_SPK_DOMAIN), encoder.encode(canonical(spkUnsigned))), spk.signature)) return false;
+const X3DH_SPK_DOMAIN = "OCW-ONE-MESSENGER-X3DH-SPK-V1\\n";
     const seen = new Set();
     for (const item of bundle.one_time_prekeys) {
       if (!item || Object.keys(item).sort().join(",") !== "key_id,public_key" ||
@@ -116,7 +116,7 @@ async function verifyPrekeyBundle(bundle, identity) {
     }
     const unsigned = {...bundle}; delete unsigned.bundle_signature;
     return await verifyEd25519(identity.controller.public_key,
-      concat(encoder.encode(X3DH_BUNDLE_DOMAIN), encoder.encode(canonical(unsigned))), bundle.bundle_signature);
+const X3DH_BUNDLE_DOMAIN = "OCW-ONE-MESSENGER-X3DH-BUNDLE-V1\\n";
   } catch (_) { return false; }
 }
 async function createPrekeyBundle(identity, signController, revision = 1, oneTimeCount = 20) {
@@ -130,7 +130,7 @@ async function createPrekeyBundle(identity, signController, revision = 1, oneTim
   const unsignedSpk = {one_id: identity.one_id, revision,
     key_id: "spk-" + b64e((await sodiumReady()).randombytes_buf(12)),
     public_key: b64e(signedPrekey.publicKey)};
-  const spkSignature = await signController(X3DH_SPK_DOMAIN, unsignedSpk);
+const X3DH_SPK_DOMAIN = "OCW-ONE-MESSENGER-X3DH-SPK-V1\\n";
   const opks = [];
   const privateOneTimePrekeys = {};
   for (let i = 0; i < oneTimeCount; i++) {
@@ -144,7 +144,7 @@ async function createPrekeyBundle(identity, signController, revision = 1, oneTim
     identity_key:b64e(identityDh.publicKey),
     signed_prekey:{...unsignedSpk,signature:spkSignature},
     one_time_prekeys:opks};
-  const bundle = {...unsigned,bundle_signature:await signController(X3DH_BUNDLE_DOMAIN,unsigned)};
+const X3DH_BUNDLE_DOMAIN = "OCW-ONE-MESSENGER-X3DH-BUNDLE-V1\\n";
   return {bundle, privateKeys:{
     identity_private_key:b64e(identityDh.privateKey),
     signed_prekey_private_key:b64e(signedPrekey.privateKey),
@@ -176,7 +176,7 @@ async function initiatePrekeyHandshake({localIdentity, localIdentityDhPrivate, r
     initiator_ephemeral_key:b64e(ephemeral.publicKey),
     initiator_identity_key:b64e((await sodiumReady()).crypto_scalarmult_base(localIdentityDhPrivate))
   };
-  transcript.initiator_signature = await signController(X3DH_HANDSHAKE_DOMAIN, transcript);
+const X3DH_HANDSHAKE_DOMAIN = "OCW-ONE-MESSENGER-X3DH-HANDSHAKE-V1\\n";
   for (const part of parts) part.fill(0);
   ephemeral.privateKey.fill(0);
   return {transcript, rootSecret};
@@ -194,7 +194,7 @@ async function respondPrekeyHandshake({transcript, localIdentity, localSignedPre
       !await verifyPrekeyBundle(remoteBundle, localIdentity)) throw new Error("x3dh_identity_or_bundle_mismatch");
   const unsigned = {...transcript}; delete unsigned.initiator_signature;
   if (!await verifyEd25519(remoteIdentity.controller.public_key,
-      concat(encoder.encode(X3DH_HANDSHAKE_DOMAIN), encoder.encode(canonical(unsigned))),
+const X3DH_HANDSHAKE_DOMAIN = "OCW-ONE-MESSENGER-X3DH-HANDSHAKE-V1\\n";
       transcript.initiator_signature)) throw new Error("x3dh_initiator_signature_invalid");
   const selected = transcript.responder_one_time_prekey_id;
   if (selected !== null && (!localOneTimePrekeys || !localOneTimePrekeys[selected])) throw new Error("one_time_prekey_missing_or_consumed");
