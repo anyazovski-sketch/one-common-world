@@ -814,8 +814,12 @@ def test_x3dh_handshake_rejects_claim_for_a_different_one_time_prekey():
     wrong_claim = create_prekey_claim_request(
         sender, sender_controller, recipient["one_id"], 3, "opk-not-in-transcript",
         "stable-claim-id-for-retry-002")
+    class MinimalRegistry:
+        def get_current(self, one_id):
+            return {sender["one_id"]: sender, recipient["one_id"]: recipient}.get(one_id)
     class MinimalNode:
         agent_delivery = object()
+        registry = MinimalRegistry()
         async def _dispatch(self, *args): return {}
         def enqueue_agent_message(self, *args): return {}
     service = BFTPrivateMessagingService(MinimalNode(), asyncio.new_event_loop(), lambda: {"fresh": True})
