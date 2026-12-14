@@ -41,7 +41,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.delivery.receive", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.prekey.publish", "agent.prekey.get", "agent.prekey.claim", "agent.device.status", "network.discovery.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.delivery.receive", "agent.delivery.streams", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.prekey.publish", "agent.prekey.get", "agent.prekey.claim", "agent.device.status", "network.discovery.get"}
 
 
 class P2PError(ValueError):
@@ -1436,6 +1436,36 @@ class P2PNode:
                 raise
             except Exception as exc:
                 raise P2PError("BFT prekey claim rejected: " + str(exc)) from exc
+        if message_type == "agent.delivery.streams":
+            self._require_bootstrap_ready()
+            one_id = payload.get("one_id")
+            if not isinstance(one_id, str) or not one_id:
+                raise P2PError("delivery stream discovery requires recipient ONE ID")
+            try:
+                await self.require_fresh_bft_state()
+                identity = self.registry.get_current(one_id)
+                from .one_id import verify_one_id
+                if not isinstance(identity, Mapping) or not verify_one_id(
+                        identity, expected_one_id=one_id):
+                    raise P2PError("recipient ONE ID is not current in BFT registry")
+                streams = self.agent_delivery.pending_streams(one_id)
+                visible = []
+                for item in streams:
+                    stream_id = item.get("stream_id", "")
+                    if not stream_id.startswith("private-chat|"):
+                        continue
+                    parts = stream_id.split("|")
+                    if len(parts) != 5 or parts[2] != one_id or not parts[1].startswith("one:"):
+                        continue
+                    sender = self.registry.get_current(parts[1])
+                    if isinstance(sender, Mapping) and verify_one_id(
+                            sender, expected_one_id=parts[1]):
+                        visible.append(item)
+                return {"streams": visible}
+            except P2PError:
+                raise
+            except Exception as exc:
+                raise P2PError("delivery stream discovery failed: " + str(exc)) from exc
         if message_type == "agent.delivery.export":
             self._require_bootstrap_ready()
             one_id, stream_id = payload.get("one_id"), payload.get("stream_id")
