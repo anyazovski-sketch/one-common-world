@@ -122,9 +122,25 @@ in the browser, plus browser initiator/responder and bidirectional Ratchet tests
 The deployed-site Chromium smoke test initializes the bundled libsodium runtime and
 checks the X25519 known-answer vector.
 
-This does not yet enable message sending. Browser handshake transport, BFT one-time
-prekey claim orchestration, encrypted Ratchet-state persistence/recovery, incoming
-message processing and full two-browser P2P delivery remain before enabling the composer.
-The browser implementation has not undergone an independent security audit and is
-not claimed to be Signal wire-compatible.
+The browser messenger lifecycle now connects:
+- signed OPK claim creation and /v1/messaging/handshakes/send, which finalizes the claim
+  through BFT before queueing the X3DH transcript in the existing P2P reliable-delivery store;
+- recipient-only /v1/messaging/messages/inbox stream discovery across the local inbox and
+  trusted P2P replicas, followed by /messages/sync and /messages/ack;
+- local X3DH response and Double Ratchet initialization;
+- encrypted vault restoration after the user re-enters the device password;
+- durable Ratchet transitions: state and ciphertext outbox are encrypted and committed before
+  send, and receive state plus deduplication marker are committed before ACK;
+- retry of pending handshakes and ciphertext envelopes using stable IDs/idempotency keys.
+
+The UI dynamically enables the composer only after the device is unlocked and an X3DH
+handshake has been confirmed delivered. The public GitHub Pages configuration still leaves
+apiBaseUrl empty, so live chat requires an operator-run HTTPS API with fresh BFT and P2P
+quorum. The deterministic two-ONE-ID integration test uses test identities and an in-memory
+queue; it is not a live independent-node test. The current BFT prekey directory is one bundle
+per ONE ID, so the handshake API fails closed unless each participant has exactly one active
+device. Multi-device prekey separation remains outstanding.
+
+This implementation is not claimed to be Signal wire-compatible and has not undergone an
+independent security audit.
 
