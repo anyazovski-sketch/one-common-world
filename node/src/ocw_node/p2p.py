@@ -1398,6 +1398,10 @@ class P2PNode:
                 revision, key_id, claim_id = payload.get("revision"), payload.get("key_id"), payload.get("claim_id")
                 if revision != target["bundle"]["revision"]:
                     raise P2PError("prekey claim targets a stale bundle revision")
+                existing_claim = self.agent_prekey_claims.get_claim(one_id, revision, key_id)
+                if (existing_claim is None
+                        and key_id not in target.get("available_one_time_prekey_ids", [])):
+                    raise P2PError("one-time prekey was consumed in the legacy local journal; publish a fresh bundle revision before BFT claims")
                 command = {
                     "operation": "agent.prekey.claim",
                     "command_id": secrets.token_urlsafe(24),
