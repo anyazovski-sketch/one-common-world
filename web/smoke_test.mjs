@@ -21,6 +21,18 @@ try {
   }
   await page.locator('[data-view="feed"]').first().click();
   await page.waitForSelector("#view-feed.view.active", { state: "visible", timeout: 5000 });
+  await page.locator('[data-view="messenger"]').first().click();
+  await page.waitForSelector("#view-messenger.view.active", { state: "visible", timeout: 5000 });
+  await page.waitForSelector("#messenger-search-form", { state: "visible", timeout: 5000 });
+  if (!(await page.locator("#messenger-message-input").isDisabled())) {
+    throw new Error("Messenger composer must remain disabled until browser E2EE is qualified");
+  }
+  await page.locator("#messenger-search-one-id").fill("not-a-one-id");
+  await page.locator("#messenger-search-form button[type=submit]").click();
+  const searchStatus = await page.locator("#messenger-search-status").textContent();
+  if (!searchStatus.includes("Введите полный ONE ID")) {
+    throw new Error("Messenger exact ONE ID validation did not run: " + searchStatus);
+  }
   await page.locator('[data-view="home"]').first().click();
   await page.waitForSelector("#view-home.view.active", { state: "visible", timeout: 5000 });
   if (failures.length) throw new Error(failures.join("\n"));
