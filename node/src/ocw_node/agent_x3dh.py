@@ -155,14 +155,16 @@ def _derive(parts: list[bytes], session_id: str, initiator_one_id: str,
 
 
 def initiate_prekey_handshake(local_identity: Mapping[str, Any],
+                              local_controller_key: Ed25519PrivateKey,
                               local_identity_dh_key: X25519PrivateKey,
                               remote_identity: Mapping[str, Any],
                               remote_bundle: Mapping[str, Any],
                               session_id: str,
                               one_time_prekey_id: str | None = None) -> tuple[dict, bytes, X25519PrivateKey]:
     """Initiator side. Returns signed transcript, root secret and ephemeral private key."""
-    if not verify_one_id(local_identity) or not verify_prekey_bundle(remote_bundle, remote_identity):
-        raise PrekeyError("both current ONE ID documents and signed remote prekeys are required")
+    if (not _controller_matches(local_identity, local_controller_key)
+            or not verify_prekey_bundle(remote_bundle, remote_identity)):
+        raise PrekeyError("valid local controller and signed remote prekeys are required")
     if _pub(local_identity_dh_key) == b"":
         raise PrekeyError("invalid local identity DH key")
     opks = {item["key_id"]: item["public_key"] for item in remote_bundle["one_time_prekeys"]}
@@ -185,7 +187,10 @@ def initiate_prekey_handshake(local_identity: Mapping[str, Any],
         "responder_signed_prekey_id": remote_bundle["signed_prekey"]["key_id"],
         "responder_one_time_prekey_id": selected,
         "initiator_ephemeral_key": _b64e(_pub(ephemeral)),
+        "initiator_identity_key": _b64e(_pub(local_identity_dh_key)),
     }
+    transcript["initiator_signature"] = _b64e(
+        local_controller_key.sign(HANDSHAKE_DOMAIN + rfc8785.dumps(transcript)))
     return transcript, secret, ephemeral
 
 
@@ -200,7 +205,7 @@ def respond_prekey_handshake(transcript: Mapping[str, Any],
     required = {"protocol", "version", "session_id", "initiator_one_id",
                 "responder_one_id", "responder_bundle_revision",
                 "responder_signed_prekey_id", "responder_one_time_prekey_id",
-                "initiator_ephemeral_key"}
+                "initiator_ephemeral_key", "initiator_identity_key", "initiator_signature"}
     if not isinstance(transcript, Mapping) or set(transcript) != required:
         raise PrekeyError("malformed X3DH handshake transcript")
     if not verify_one_id(local_identity) or not verify_one_id(remote_identity):
@@ -210,6 +215,7 @@ def respond_prekey_handshake(transcript: Mapping[str, Any],
             or transcript["initiator_one_id"] != remote_identity["one_id"]
             or transcript["responder_one_id"] != local_identity["one_id"]
             or transcript["responder_bundle_revision"] != remote_bundle.get("revision")
+            or not verify_prekey_bundle(remote_bundle, local_identity)
             or not verify_prekey_bundle(remote_bundle, local_identity)):
         raise PrekeyError("handshake identity or prekey bundle binding failed")
     spk = remote_bundle["signed_prekey"]
@@ -218,8 +224,15 @@ def respond_prekey_handshake(transcript: Mapping[str, Any],
     selected = transcript["responder_one_time_prekey_id"]
     if selected is not None and (not isinstance(selected, str) or selected not in local_one_time_prekeys):
         raise PrekeyError("one-time prekey is missing or already consumed")
+    unsigned_transcript = {k: v for k, v in transcript.items() if k != "initiator_signature"}
+    try:
+        _public_key_from_text(remote_identity["controller"]["public_key"]).verify(
+            _b64d(transcript["initiator_signature"]),
+            HANDSHAKE_DOMAIN + rfc8785.dumps(unsigned_transcript))
+    except Exception as exc:
+        raise PrekeyError("initiator handshake signature verification failed") from exc
     ephemeral = X25519PublicKey.from_public_bytes(_b64d(transcript["initiator_ephemeral_key"]))
-    initiator_ik = X25519PublicKey.from_public_bytes(_b64d(remote_bundle_identity_key(remote_identity, transcript)))
+    initiator_ik = X25519PublicKey.from_public_bytes(_b64d(transcript["initiator_identity_key"]))
     parts = [local_signed_prekey.exchange(initiator_ik),
              local_identity_dh_key.exchange(ephemeral),
              local_signed_prekey.exchange(ephemeral)]
@@ -228,9 +241,3 @@ def respond_prekey_handshake(transcript: Mapping[str, Any],
     return _derive(parts, transcript["session_id"], remote_identity["one_id"], local_identity["one_id"])
 
 
-def remote_bundle_identity_key(identity: Mapping[str, Any], transcript: Mapping[str, Any]) -> str:
-    """The initiator static X25519 key is carried in the authenticated transcript extension."""
-    value = transcript.get("initiator_identity_key")
-    if not isinstance(value, str) or len(_b64d(value)) != 32:
-        raise PrekeyError("handshake is missing the initiator static identity key")
-    return value
