@@ -55,7 +55,8 @@ prekey registry is the source of truth.
   - Replicates it to at least two explicitly trusted P2P peers before returning accepted.
   - If quorum replication fails, the local durable outbox copy is retained and the API fails closed.
 - `/v1/messaging/messages/sync`
-  - Recipient-only access to the durable inbox for a sender/session/origin-node stream.
+  - Recipient-only access to unprocessed durable inbox entries for a sender/session/origin-node stream.
+  - Recovers the stream from trusted P2P replicas before reading the local inbox.
   - Returns ciphertext envelopes, sequence numbers and hashes; it never decrypts messages.
 - `/v1/messaging/messages/ack`
   - Requires a recipient-authenticated signed request and matching durable inbox sequence/hash.
