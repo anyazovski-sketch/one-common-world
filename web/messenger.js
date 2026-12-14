@@ -157,6 +157,9 @@
     const conversation = conversations.get(activeConversationId);
     if (!conversation?.sessionId) throw new Error("Сначала установите защищённую сессию X3DH.");
     const sessionId = conversation.sessionId;
+    if (Object.values(messengerSecrets.pending_handshakes || {})
+        .some(item => item.conversation_id === conversation.conversation_id))
+      throw new Error("Сначала завершите повторную доставку X3DH-рукопожатия.");
     let session = ratchetSessions.get(sessionId);
     if (!session) throw new Error("Ratchet-сессия не восстановлена; разблокируйте устройство.");
     messengerSecrets.pending_outbox ||= {};
