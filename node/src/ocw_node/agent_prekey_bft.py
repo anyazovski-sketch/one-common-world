@@ -5,6 +5,7 @@ keys remain exclusively on participant devices.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -44,6 +45,11 @@ class BFTAgentPrekeyClaimRegistry:
                     command_id TEXT PRIMARY KEY, command_hash TEXT NOT NULL,
                     epoch INTEGER NOT NULL, height INTEGER NOT NULL,
                     result TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS agent_prekey_bundle_anchors(
+                    one_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                    bundle_hash TEXT NOT NULL,
+                    PRIMARY KEY(one_id,revision)
                 );
                 CREATE TABLE IF NOT EXISTS agent_prekey_claim_applied(
                     epoch INTEGER NOT NULL, height INTEGER NOT NULL,
@@ -119,7 +125,13 @@ class BFTAgentPrekeyClaimRegistry:
                 raw, b"OCW-ONE-MESSENGER-PREKEY-CLAIM-V1\\n" + rfc8785.dumps(statement))
         except Exception as exc:
             raise BFTPrekeyClaimError("prekey claim lacks a valid requester controller signature") from exc
+        bundle_hash = hashlib.sha256(rfc8785.dumps(dict(bundle))).hexdigest()
         with self._connect() as db:
+            anchor = db.execute(
+                "SELECT bundle_hash FROM agent_prekey_bundle_anchors WHERE one_id=? AND revision=?",
+                (one_id, revision)).fetchone()
+            if anchor is not None and anchor["bundle_hash"] != bundle_hash:
+                raise BFTPrekeyClaimError("signed prekey bundle conflicts with its BFT-anchored revision")
             prior_command = db.execute(
                 "SELECT command_hash,epoch,height FROM agent_prekey_claim_commands WHERE command_id=?",
                 (command_id,)).fetchone()
@@ -162,6 +174,16 @@ class BFTAgentPrekeyClaimRegistry:
                     raise BFTPrekeyClaimError("prekey command ID collision")
                 db.commit()
                 return False
+            bundle_hash = hashlib.sha256(rfc8785.dumps(dict(command["bundle"]))).hexdigest()
+            anchor = db.execute(
+                "SELECT bundle_hash FROM agent_prekey_bundle_anchors WHERE one_id=? AND revision=?",
+                (one_id, revision)).fetchone()
+            if anchor is not None and anchor["bundle_hash"] != bundle_hash:
+                db.rollback()
+                raise BFTPrekeyClaimError("signed prekey bundle conflicts with its BFT-anchored revision")
+            if anchor is None:
+                db.execute("INSERT INTO agent_prekey_bundle_anchors(one_id,revision,bundle_hash) VALUES(?,?,?)",
+                           (one_id, revision, bundle_hash))
             prior = db.execute(
                 "SELECT claim_id FROM agent_prekey_claims WHERE one_id=? AND revision=? AND key_id=?",
                 (one_id, revision, key_id)).fetchone()
