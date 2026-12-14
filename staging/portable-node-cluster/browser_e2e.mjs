@@ -54,7 +54,7 @@ async function json(url) {
 async function createAndLogin(page, displayName) {
   await page.goto(ORIGIN);
   await page.locator('[data-view="identity"]').click();
-  await page.locator('[data-identity-action="register"]').first().click();
+  await page.locator('[data-identity-action="register"]').last().click();
   const password = "OCW-Test-Controller-2026!";
   const guardianPasswords = [
     "Guardian-One-2026-Secret!",
