@@ -7,6 +7,7 @@ globalThis.window = {isSecureContext: true, crypto: webcrypto};
 
 const identities = new Map();
 const deviceRecords = new Map();
+const messengerSecrets = new Map();
 let objectUrlCounter = 0;
 globalThis.URL.createObjectURL = () => "blob:ocw-test/" + (++objectUrlCounter);
 globalThis.URL.revokeObjectURL = () => {};
@@ -20,8 +21,10 @@ globalThis.indexedDB = {
         transaction() {
           const tx = {
             objectStore(name) {
-              const store = name === "devices" ? deviceRecords : identities;
-              const keyFor = record => name === "devices" ? record.recordId : record.oneId;
+              const store = name === "devices" ? deviceRecords
+                : name === "messengerSecrets" ? messengerSecrets : identities;
+              const keyFor = record => name === "devices" || name === "messengerSecrets"
+                ? record.recordId : record.oneId;
               return {
                 put(record) {
                   store.set(keyFor(record), structuredClone(record));
@@ -172,6 +175,12 @@ test("browser login signs challenge and a body-bound request without exporting t
       "https://node.example", doc.one_id, "another-controller-passphrase");
     assert.equal(session.oneId, doc.one_id);
     assert.equal(session.signedRequestVerified, true);
+    assert.deepEqual(window.OCWIdentity.getActiveIdentityDocument(), doc);
+    const protocolSignature = await window.OCWIdentity.signProtocol(
+      "OCW-TEST-PROTOCOL-V1\\n", {purpose:"test"});
+    assert.equal(await webcrypto.subtle.verify(
+      {name:"Ed25519"}, publicKey, decode(protocolSignature),
+      new TextEncoder().encode("OCW-TEST-PROTOCOL-V1\\n" + canonical({purpose:"test"}))), true);
     const proof = await window.OCWIdentity.signedFetch(
       "https://node.example", "/v1/identity/request/verify",
       {method: "POST", body: {operation: "profile.read"}});
@@ -195,6 +204,16 @@ test("browser login signs challenge and a body-bound request without exporting t
     const unlocked = await window.OCWIdentity.unlockDevice(
       device.deviceId, "device-local-password-long");
     assert.equal(unlocked.unlocked, true);
+    await window.OCWIdentity.saveMessengerSecrets(device.deviceId,
+      "device-local-password-long", {identity_private_key:"secret-x25519",one_time_prekeys:["secret-opk"]});
+    const secretRecord = messengerSecrets.get(doc.one_id + ":" + device.deviceId);
+    assert.ok(secretRecord.encrypted.ciphertext);
+    assert.equal(JSON.stringify(secretRecord).includes("secret-x25519"), false);
+    assert.deepEqual(await window.OCWIdentity.loadMessengerSecrets(
+      device.deviceId, "device-local-password-long"),
+      {identity_private_key:"secret-x25519",one_time_prekeys:["secret-opk"]});
+    await assert.rejects(() => window.OCWIdentity.loadMessengerSecrets(
+      device.deviceId, "incorrect-device-password"));
     const unsignedEnvelope = {
       protocol: "ocw-agent-double-ratchet", version: 1, session_id: "browser-test-session",
       sender_one_id: doc.one_id, recipient_one_id: "one:recipient",
