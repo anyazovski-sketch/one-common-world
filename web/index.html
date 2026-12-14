@@ -219,6 +219,17 @@
           <button class="small-primary" type="submit">Создать ключ и зарегистрировать в BFT</button>
           <p id="messenger-device-status" class="messenger-search-status" role="status" aria-live="polite">Требуется активный сеанс ONE ID.</p>
         </form>
+        <form class="messenger-device-enroll" id="messenger-device-unlock-form">
+          <div><strong>Разблокировать зарегистрированное устройство</strong>
+            <p>После перезагрузки браузера введите ID устройства и его локальный пароль. Пароль остаётся только в памяти этой вкладки.</p>
+          </div>
+          <label for="messenger-unlock-device-id">ID устройства</label>
+          <input id="messenger-unlock-device-id" type="text" autocomplete="off" placeholder="device-…" required>
+          <label for="messenger-unlock-device-password">Пароль устройства</label>
+          <input id="messenger-unlock-device-password" type="password" minlength="14" autocomplete="current-password" required>
+          <button class="small-primary" type="submit">Разблокировать и восстановить Ratchet</button>
+          <p id="messenger-unlock-status" class="messenger-search-status" role="status" aria-live="polite">Локальные ключи и Ratchet-сессии доступны только после разблокировки.</p>
+        </form>
         <form class="messenger-search" id="messenger-search-form">
           <label for="messenger-search-one-id">Найти собеседника по ONE ID</label>
           <div class="messenger-search-row">
