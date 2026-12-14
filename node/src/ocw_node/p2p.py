@@ -180,6 +180,9 @@ class P2PNode:
         self.identity_session_registry = BFTIdentitySessionRegistry(
             registry.database, registry,
             submitter=self.submit_identity_session_command)
+        from .agent_prekey_bft import BFTAgentPrekeyClaimRegistry
+        self.agent_prekey_claims = BFTAgentPrekeyClaimRegistry(
+            str(state_db) + ".agent-prekey-claims-bft.sqlite3", registry)
         self.agent_admission_registry = agent_admission_registry
         self.network_node_registry = network_node_registry
         if network_node_registry is not None and not all(callable(getattr(network_node_registry, name, None))
@@ -390,6 +393,12 @@ class P2PNode:
                             self.consensus_engine.members.epoch, height, value, value_digest(value))
                     except Exception as exc:
                         raise P2PError("ONE ID session command rejected before BFT voting: " + str(exc)) from exc
+                if isinstance(value, Mapping) and value.get("operation") in self.agent_prekey_claims.OPERATIONS:
+                    try:
+                        self.agent_prekey_claims.validate_consensus_command(
+                            self.consensus_engine.members.epoch, height, value, value_digest(value))
+                    except Exception as exc:
+                        raise P2PError("ONE Messenger prekey claim rejected before BFT voting: " + str(exc)) from exc
                 if isinstance(value, Mapping) and value.get("operation") in {
                     "governance.proposal.submit", "governance.ballot.submit",
                     "governance.lifecycle.transition"
@@ -446,6 +455,8 @@ class P2PNode:
                     result = self.agent_device_registry.apply_consensus_command(epoch, height, value, digest)
                 elif operation in self.identity_session_registry.OPERATIONS:
                     result = self.identity_session_registry.apply_consensus_command(epoch, height, value, digest)
+                elif operation in self.agent_prekey_claims.OPERATIONS:
+                    result = self.agent_prekey_claims.apply_consensus_command(epoch, height, value, digest)
                 elif operation == "network.genesis":
                     if self.genesis_finalization_store is None:
                         raise P2PError("Genesis finalization store is not configured")
@@ -540,6 +551,9 @@ class P2PNode:
                         self.consensus_engine.members.epoch, height, value, digest)
                 elif value.get("operation") in self.identity_session_registry.OPERATIONS:
                     self.identity_session_registry.apply_consensus_command(
+                        self.consensus_engine.members.epoch, height, value, digest)
+                elif value.get("operation") in self.agent_prekey_claims.OPERATIONS:
+                    self.agent_prekey_claims.apply_consensus_command(
                         self.consensus_engine.members.epoch, height, value, digest)
                 elif value.get("operation") == "treasury.ledger_event":
                     if self.treasury_ledger is None:
@@ -1348,6 +1362,11 @@ class P2PNode:
                 await self.require_fresh_bft_state()
                 current = self.registry.get_current(one_id)
                 result = self.agent_prekeys.get(one_id)
+                if result is not None:
+                    claimed = self.agent_prekey_claims.claimed_ids(
+                        one_id, result["bundle"]["revision"])
+                    result["available_one_time_prekey_ids"] = sorted(
+                        set(result["available_one_time_prekey_ids"]) - claimed)
                 if result is not None and (not isinstance(current, Mapping)
                         or dict(current) != result.get("identity_document")):
                     raise P2PError("prekey bundle is not anchored to the current BFT identity revision")
@@ -1359,35 +1378,52 @@ class P2PNode:
         if message_type == "agent.prekey.claim":
             self._require_bootstrap_ready()
             try:
-                await self.require_fresh_bft_state()
-                one_id, revision = payload.get("one_id"), payload.get("revision")
-                requester = payload.get("requester_identity")
-                claim_id, key_id = payload.get("claim_id"), payload.get("key_id")
-                signature = payload.get("request_signature")
+                freshness = await self.require_fresh_bft_state()
+                if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+                    raise P2PError("prekey claim requires fresh BFT quorum state")
+                one_id = payload.get("one_id")
                 target = self.agent_prekeys.get(one_id) if isinstance(one_id, str) else None
-                current_target = self.registry.get_current(one_id) if isinstance(one_id, str) else None
-                if (target is None or not isinstance(current_target, Mapping)
-                        or dict(current_target) != target["identity_document"]):
+                if target is None:
+                    raise P2PError("target prekey bundle is unavailable")
+                identity = target["identity_document"]
+                current_target = self.registry.get_current(one_id)
+                if not isinstance(current_target, Mapping) or dict(current_target) != identity:
                     raise P2PError("target prekey bundle is not current in BFT registry")
+                requester = payload.get("requester_identity")
                 if not isinstance(requester, Mapping) or not isinstance(requester.get("one_id"), str):
                     raise P2PError("prekey claim requires a signed requester ONE ID")
                 current_requester = self.registry.get_current(requester["one_id"])
                 if not isinstance(current_requester, Mapping) or dict(current_requester) != dict(requester):
                     raise P2PError("requester identity is not current in BFT registry")
-                from .one_id import verify_one_id, _public_key_from_text
-                import base64
-                statement = {"one_id": one_id, "revision": revision, "key_id": key_id,
-                             "claim_id": claim_id, "requester_one_id": requester["one_id"]}
-                if not verify_one_id(requester):
-                    raise P2PError("requester ONE ID signature is invalid")
-                raw_sig = base64.urlsafe_b64decode(signature + "=" * ((4 - len(signature) % 4) % 4))
-                _public_key_from_text(requester["controller"]["public_key"]).verify(
-                    raw_sig, b"OCW-ONE-MESSENGER-PREKEY-CLAIM-V1\\n" + rfc8785.dumps(statement))
-                return self.agent_prekeys.claim(one_id, revision, key_id, claim_id)
+                revision, key_id, claim_id = payload.get("revision"), payload.get("key_id"), payload.get("claim_id")
+                if revision != target["bundle"]["revision"]:
+                    raise P2PError("prekey claim targets a stale bundle revision")
+                command = {
+                    "operation": "agent.prekey.claim",
+                    "command_id": secrets.token_urlsafe(24),
+                    "bundle": target["bundle"],
+                    "identity_document": identity,
+                    "requester_identity": dict(requester),
+                    "revision": revision,
+                    "key_id": key_id,
+                    "claim_id": claim_id,
+                    "request_signature": payload.get("request_signature"),
+                }
+                result = await self.submit_agent_prekey_claim(command)
+                claim = self.agent_prekey_claims.get_claim(one_id, revision, key_id)
+                if claim is None or claim["claim_id"] != claim_id:
+                    raise P2PError("BFT finality was reported without the matching prekey claim")
+                item = next(entry for entry in target["bundle"]["one_time_prekeys"]
+                            if entry["key_id"] == key_id)
+                return {"one_id": one_id, "revision": revision, "key_id": key_id,
+                        "public_key": item["public_key"], "claimed": True,
+                        "duplicate": self.agent_prekey_claims.command_result(
+                            command["command_id"]) == "duplicate",
+                        "bft": result}
             except P2PError:
                 raise
             except Exception as exc:
-                raise P2PError("prekey claim rejected: " + str(exc)) from exc
+                raise P2PError("BFT prekey claim rejected: " + str(exc)) from exc
         if message_type == "agent.delivery.export":
             self._require_bootstrap_ready()
             one_id, stream_id = payload.get("one_id"), payload.get("stream_id")
@@ -1621,7 +1657,8 @@ class P2PNode:
                     "identity.genesis", "identity.transition", "validator.epoch_transition",
                     "governance.decision", "governance.ruleset.activate", "treasury.ledger_event",
                     "treasury.snapshot.checkpoint", "network.genesis",
-                    "identity.device.enroll", "identity.device.revoke", "network.node.admit"}:
+                    "identity.device.enroll", "identity.device.revoke", "network.node.admit",
+                    "agent.prekey.claim"}:
                 raise P2PError("unsupported consensus command")
             if value.get("operation") in {"identity.device.enroll", "identity.device.revoke"}:
                 try:
@@ -2026,6 +2063,54 @@ class P2PNode:
                 }
             await asyncio.sleep(0.1)
         raise P2PError("BFT identity session command finality was not observed before timeout")
+
+    async def submit_agent_prekey_claim(self, command: Mapping[str, Any],
+                                         finality_timeout: float = 30.0) -> dict[str, Any]:
+        """Submit a one-time-prekey claim and return only after BFT commit finality."""
+        if self.consensus_engine is None or self.certificate_store is None:
+            raise P2PError("BFT prekey claim journal is not available")
+        if not isinstance(command, Mapping) or command.get("operation") not in self.agent_prekey_claims.OPERATIONS:
+            raise P2PError("unsupported BFT prekey claim command")
+        if (isinstance(finality_timeout, bool) or not isinstance(finality_timeout, (int, float))
+                or not 1 <= finality_timeout <= 120):
+            raise P2PError("finality_timeout must be between 1 and 120 seconds")
+        self._require_bootstrap_ready()
+        freshness = await self.require_fresh_bft_state()
+        if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+            raise P2PError("prekey claim requires a fresh authenticated BFT quorum")
+        height = self.certificate_store.next_missing_height()
+        digest = value_digest(dict(command))
+        self.agent_prekey_claims.validate_consensus_command(
+            self.consensus_engine.members.epoch, height, command, digest)
+        leader_id = self.consensus_engine.leader(self.consensus_engine._state(height)["view"])
+        if not self.validator_retired and leader_id == self.consensus_engine.validator_id:
+            outbound = self.consensus_engine.propose(height, dict(command))
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
+        else:
+            if leader_id not in self.consensus_peers:
+                raise P2PError("current BFT leader is not configured as a consensus peer")
+            peer_id = node_id_for_key(self.consensus_engine.members.validators[leader_id])
+            if peer_id not in self.trusted_peers:
+                raise P2PError("current BFT leader P2P identity is not pinned")
+            host, port = self.consensus_peers[leader_id]
+            await self.request(peer_id, host, port, "consensus.propose",
+                               {"height": height, "value": dict(command)})
+        deadline = asyncio.get_running_loop().time() + float(finality_timeout)
+        while asyncio.get_running_loop().time() < deadline:
+            if self.agent_prekey_claims.command_applied(command["command_id"]):
+                certificates = self.certificate_store.export_range(height, 1)
+                certificate = next((item for item in certificates
+                                    if item.get("height") == height
+                                    and item.get("value") == dict(command)), None)
+                if certificate is None:
+                    raise P2PError("prekey claim registry changed without its matching BFT commit certificate")
+                return {"status": "finalized", "epoch": certificate["epoch"],
+                        "height": certificate["height"], "value_hash": certificate["value_hash"],
+                        "certificate": certificate}
+            await asyncio.sleep(0.1)
+        raise P2PError("BFT prekey claim finality was not observed before timeout")
 
     async def submit_one_id_genesis(self, document: Mapping[str, Any],
                                     finality_timeout: float = 30.0) -> dict[str, Any]:
