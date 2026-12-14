@@ -893,7 +893,7 @@ def test_email_verification_and_encrypted_recovery_delivery(tmp_path):
     result = service.request_code("Person@Example.test")
     assert result["sent"] is True
     assert len(mailer.messages) == 1
-    code_match = re.search(r"(?<!\\d)(\\d{6})(?!\\d)", mailer.messages[0].get_body().get_content())
+    code_match = re.search(r"(?<!\d)(\d{6})(?!\d)", mailer.messages[0].get_body().get_content())
     assert code_match
     verified = service.verify_code("person@example.test", code_match.group(1))
     assert verified["verified"] is True
