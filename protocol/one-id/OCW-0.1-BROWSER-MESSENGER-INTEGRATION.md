@@ -16,6 +16,15 @@ Every endpoint below is POST and requires:
 - Accepts an exact ONE ID only; it does not enumerate the registry or perform fuzzy name search.
 - Returns the current signed public identity document from the BFT identity registry.
 
+### Conversation opening
+
+- `/v1/messaging/conversations/open`
+  - Requires the authenticated sender and an exact recipient ONE ID.
+  - Verifies both current identities against the BFT identity registry.
+  - Returns a deterministic conversation identifier and the recipient's current
+    BFT-published signed prekey bundle.
+  - Does not persist a separate conversation database or create a plaintext server-side chat.
+
 ### Messaging keys
 
 - `/v1/messaging/keys/publish`
