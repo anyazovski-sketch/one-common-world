@@ -42,6 +42,19 @@ def build_command(alice, alice_key, bob, bob_key, claim_id, command_id, bundle=N
     }
 
 
+def publish_bundle(registry, identity, bundle, epoch=3, height=43):
+    command = {
+        "operation": "agent.prekey.publish",
+        "command_id": f"publish-{identity['one_id']}-{height}",
+        "bundle": bundle,
+        "identity_document": identity,
+    }
+    digest = value_digest(command)
+    assert registry.validate_consensus_command(epoch, height, command, digest)
+    assert registry.apply_consensus_command(epoch, height, command, digest)
+    return command
+
+
 def test_bft_prekey_claim_is_replicated_and_rejects_conflicting_claims(tmp_path):
     alice, alice_key = participant("alice")
     bob, bob_key = participant("bob")
@@ -51,6 +64,9 @@ def test_bft_prekey_claim_is_replicated_and_rejects_conflicting_claims(tmp_path)
     replica_b = BFTAgentPrekeyClaimRegistry(tmp_path / "validator-b.sqlite3", identity_registry)
     command = build_command(alice, alice_key, bob, bob_key,
                             "claim-idempotent-000001", "command-idempotent-000001")
+    publish_bundle(replica_a, bob, command["bundle"], height=43)
+    publish_bundle(replica_b, bob, command["bundle"], height=43)
+    assert replica_a.get_published_bundle(bob["one_id"]) == replica_b.get_published_bundle(bob["one_id"])
     digest = value_digest(command)
 
     assert replica_a.validate_consensus_command(3, 44, command, digest)
@@ -80,6 +96,7 @@ def test_same_claim_id_can_be_replayed_without_consuming_another_key(tmp_path):
         SimpleNamespace(get_current=lambda one_id: identities.get(one_id)))
     first = build_command(alice, alice_key, bob, bob_key,
                           "claim-repeat-000001", "command-repeat-000001")
+    publish_bundle(registry, bob, first["bundle"], epoch=1, height=9)
     registry.apply_consensus_command(1, 10, first, value_digest(first))
     retry = dict(first)
     retry["command_id"] = "command-repeat-000002"
@@ -120,6 +137,7 @@ def test_bft_claim_projection_rejects_racing_conflicting_claims(tmp_path):
     registry = BFTAgentPrekeyClaimRegistry(
         tmp_path / "racing.sqlite3",
         SimpleNamespace(get_current=lambda one_id: identities.get(one_id)))
+    publish_bundle(registry, bob, first["bundle"], epoch=2, height=19)
 
     def apply(item, height):
         try:
