@@ -202,10 +202,19 @@
         </div>
         <div class="messenger-status" role="status">
           <span class="status-dot"></span>
-          <div><strong>Подготовка защищённого мессенджера</strong>
-            <p>Интерфейс создан. Отправка сообщений будет включена после подключения проверенных E2EE-сессий, ONE ID и сетевой доставки. Сейчас сообщения не отправляются и не сохраняются.</p>
+          <div><strong>ONE ID и BFT-поиск подключены</strong>
+            <p>Можно найти участника по точному ONE ID и проверить его публичные ключи и устройства через действующий API узла. Отправка сообщений останется выключенной до подключения совместимого браузерного E2EE.</p>
           </div>
         </div>
+        <form class="messenger-search" id="messenger-search-form">
+          <label for="messenger-search-one-id">Найти собеседника по ONE ID</label>
+          <div class="messenger-search-row">
+            <input id="messenger-search-one-id" type="text" inputmode="text" autocomplete="off" spellcheck="false" placeholder="one:…" aria-label="Полный ONE ID собеседника" required>
+            <button class="small-primary" type="submit">Найти участника</button>
+          </div>
+          <p id="messenger-search-status" class="messenger-search-status" role="status" aria-live="polite">Войдите через ONE ID, чтобы искать собеседников.</p>
+          <div id="messenger-search-results" class="messenger-search-results"></div>
+        </form>
         <div class="messenger-layout">
           <aside class="messenger-sidebar">
             <div class="messenger-sidebar-head"><h2>Диалоги</h2><span>ЛИЧНЫЕ ЧАТЫ</span></div>
