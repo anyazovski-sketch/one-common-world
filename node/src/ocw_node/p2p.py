@@ -623,10 +623,8 @@ class P2PNode:
         self.state_db = str(state_db)
         from .agent_reliable_delivery import AgentReliableMessageStore
         from .agent_e2ee import AgentMessagingKeyDirectory
-        from .agent_prekey_store import AgentPrekeyDirectory
         self.agent_delivery = AgentReliableMessageStore(self.state_db + ".agent-delivery.sqlite3")
         self.agent_messaging_keys = AgentMessagingKeyDirectory(self.state_db + ".agent-messaging-keys.sqlite3")
-        self.agent_prekeys = AgentPrekeyDirectory(self.state_db + ".agent-prekeys.sqlite3")
         self.configure_validator_attestation_service()
         self.server = None
         self._web_api_task = None
