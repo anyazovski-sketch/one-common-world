@@ -27,6 +27,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Set up Node.js for browser cryptography bundle
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pinned browser cryptography dependencies
+        run: npm install --prefix web --no-audit --no-fund
+
+      - name: Build locally bundled libsodium browser module
+        run: npm --prefix web run build:messenger-crypto
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
