@@ -151,7 +151,7 @@ async function main() {
     return status.state === "quorum_verified" && status.quorum >= 3 &&
       (status.matching_validators || []).length >= 3;
   });
-  await writeFile(path.resolve("web/config.js"), `window.OCW_CONFIG = { apiBaseUrl: "${API}" };\\n`, "utf8");
+  await writeFile(path.resolve("web/config.js"), `window.OCW_CONFIG = { apiBaseUrl: "${API}" };\n`, "utf8");
   start("python", ["-m", "http.server", "8000", "--bind", "127.0.0.1", "--directory", "web"]);
   await waitFor("static browser app", async () => (await fetch(ORIGIN)).ok);
 
