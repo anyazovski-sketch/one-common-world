@@ -107,16 +107,25 @@ independent sending nodes. The recipient must retain the origin node identifier 
   encrypted in IndexedDB using PBKDF2-SHA-256 (310,000 iterations) and AES-256-GCM.
   The signed public bundle is published through the existing BFT prekey registry after
   device enrollment.
-- The browser Ratchet state is not yet persisted in the encrypted vault across reloads;
-  the browser-side X3DH handshake transport and one-time-prekey claim flow are not yet
-  connected to the conversation lifecycle. The Messenger composer therefore remains
-  disabled and no plaintext message is submitted by this UI.
-- The sidebar currently lists conversations opened in the current tab only; durable conversation
-  discovery/history and recipient-side automatic retrieval orchestration remain.
-- The current sync endpoint reads the local node's durable replica inbox; automatic retrieval
-  from another validator after a browser reconnect still needs end-to-end testing.
+- The browser now persists Ratchet state, skipped keys, prekey secrets, pending handshake claims,
+  encrypted outbox envelopes and processed-inbox markers in the encrypted device vault. A vault
+  commit failure rolls the in-memory Ratchet session back; plaintext is not stored.
+- The browser lifecycle now connects signed X3DH initiation, BFT OPK claim, P2P handshake delivery,
+  recipient inbox-stream discovery, local X3DH response, Double Ratchet send/receive, and durable
+  acknowledgements. The composer is enabled only after a device is unlocked and the X3DH handshake
+  has been confirmed delivered.
+- Conversation metadata and visible message history still live only in the current tab; durable
+  conversation history and background/push retrieval are not implemented. Incoming messages are
+  retrieved when the participant presses “Обновить сообщения”.
+- The current prekey registry stores one bundle per ONE ID rather than a device-scoped bundle.
+  Handshake delivery therefore fails closed unless each participant has exactly one active device.
+  Multi-device routing and key publication must be implemented before enabling multiple devices.
+- A deterministic two-ONE-ID browser integration test covers claim signatures, X3DH agreement,
+  Ratchet exchange, encrypted-state restoration and ciphertext-only persistence. It uses test
+  identities and an in-memory queue; it is not a live independent-node or production-network test.
 - No public production API endpoint, production TLS/DNS, or independent production validator
-  deployment is available yet.
+  deployment is available yet. A live Alice/Bob test requires two registered ONE IDs, one enrolled
+  device each, and a reachable HTTPS API backed by the deployed BFT/P2P nodes.
 - These API changes do not constitute an independent cryptographic security audit.
 
 ## Browser discovery slice
@@ -126,8 +135,9 @@ The current UI provides:
 - current signed identity display from the BFT registry;
 - conversation opening that verifies both current identities and retrieves the recipient's
   BFT-published signed prekey bundle and active BFT device credentials;
-- tab-memory-only conversation metadata;
-- fail-closed behavior: message composer stays disabled until browser E2EE is qualified.
+- local device enrollment and unlock, with encrypted X3DH and Ratchet vault restoration;
+- explicit X3DH initiation, recipient inbox refresh, encrypted send, and retry of durable outbox items;
+- composer activation only after BFT-claimed X3DH delivery and a locally persisted Ratchet session.
 
 The static site still has apiBaseUrl unset by default. This UI does not create a public API
 endpoint or make GitHub Pages a messaging server.
