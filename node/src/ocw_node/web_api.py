@@ -579,15 +579,10 @@ class BFTPrivateMessagingService:
         registry = getattr(self.node, "agent_device_registry", None)
         if not isinstance(identity, Mapping) or registry is None:
             raise PermissionError("BFT identity and device registries are required")
-        valid_credential = (
-            isinstance(credential, Mapping) and verify_device_credential(credential, identity)
-        )
-        matching_one_id = isinstance(credential, Mapping) and credential.get("one_id") == one_id
-        if not valid_credential or not matching_one_id:
-            raise PermissionError(
-                "device credential is invalid for the current ONE ID "
-                f"(signature_valid={valid_credential}, one_id_match={matching_one_id})"
-            )
+        if (not isinstance(credential, Mapping)
+                or not verify_device_credential(credential, identity)
+                or credential.get("one_id") != one_id):
+            raise PermissionError("device credential is invalid for the current ONE ID")
         state = registry.require_active(one_id, credential["device_id"])
         if state.get("credential") != dict(credential):
             raise PermissionError("device credential is not the active BFT registry version")
@@ -1091,14 +1086,11 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     self._send(404, {"error": "not_found"})
             except LookupError:
                 self._send(404, {"error": "identity_or_challenge_not_available"})
-            except PermissionError as exc:
-                print(f"web_api_permission_rejected: {type(exc).__name__}: {exc}", flush=True)
+            except PermissionError:
                 self._send(401, {"error": "identity_proof_rejected"})
-            except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                print(f"web_api_invalid_request: {type(exc).__name__}: {exc}", flush=True)
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
                 self._send(400, {"error": "invalid_request"})
-            except Exception as exc:
-                print(f"web_api_service_unavailable: {type(exc).__name__}: {exc}", flush=True)
+            except Exception:
                 self._send(503, {"error": "identity_service_unavailable"})
 
         def do_GET(self) -> None:
