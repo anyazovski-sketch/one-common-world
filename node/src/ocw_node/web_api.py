@@ -664,14 +664,6 @@ class BFTPrivateMessagingService:
         except Exception as exc:
             raise PermissionError("X3DH initiator controller signature is invalid") from exc
 
-        sender_identity, sender_credential = self._active_device(sender_one_id, sender_credential)
-        recipient_identity, recipient_credential = self._active_device(
-            recipient_one_id, recipient_credential)
-        sender_devices = self.list_devices(sender_one_id)["devices"]
-        recipient_devices = self.list_devices(recipient_one_id)["devices"]
-        if (len(sender_devices) != 1 or sender_devices[0] != dict(sender_credential)
-                or len(recipient_devices) != 1 or recipient_devices[0] != dict(recipient_credential)):
-            raise PermissionError("X3DH handshake currently requires one active device per ONE ID")
         if not isinstance(claim_request, Mapping):
             raise ValueError("signed BFT one-time-prekey claim is required")
         expected_claim = {
@@ -687,6 +679,14 @@ class BFTPrivateMessagingService:
         claim_id = claim_request.get("claim_id")
         if not isinstance(claim_id, str) or not 16 <= len(claim_id) <= 128:
             raise ValueError("stable BFT claim ID is required for safe retries")
+        sender_identity, sender_credential = self._active_device(sender_one_id, sender_credential)
+        recipient_identity, recipient_credential = self._active_device(
+            recipient_one_id, recipient_credential)
+        sender_devices = self.list_devices(sender_one_id)["devices"]
+        recipient_devices = self.list_devices(recipient_one_id)["devices"]
+        if (len(sender_devices) != 1 or sender_devices[0] != dict(sender_credential)
+                or len(recipient_devices) != 1 or recipient_devices[0] != dict(recipient_credential)):
+            raise PermissionError("X3DH handshake currently requires one active device per ONE ID")
         claim_result = self.claim_key(sender_one_id, claim_request)
         if not isinstance(claim_result, Mapping) or claim_result.get("claimed") is not True:
             raise RuntimeError("one-time prekey claim has not reached BFT finality")
