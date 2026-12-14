@@ -74,6 +74,11 @@ class AgentRuntime:
         self.state_directory.mkdir(parents=True, exist_ok=True)
         self.delivery_store = AgentReliableMessageStore(self.state_directory / "agent-delivery.sqlite3")
         self.streams = tuple(streams)
+        if self.failover_client.message_store is None:
+            self.failover_client.configure_message_recovery(self.delivery_store, self.streams)
+        elif (self.failover_client.message_store is not self.delivery_store
+              or self.failover_client.message_streams != self.streams):
+            raise AgentRuntimeError("failover client must use this runtime's durable message store and streams")
         if maintenance is not None and (delivery_send is not None or discovery_refresh is not None or recovery_cycle is not None):
             raise AgentRuntimeError("supply either a complete maintenance controller or runtime callbacks")
         if maintenance is None:
