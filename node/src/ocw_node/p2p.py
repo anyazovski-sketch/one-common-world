@@ -3497,9 +3497,6 @@ class P2PNode:
                     or ack.get("sequence") != message["sequence"]
                     or ack.get("payload_hash") != message["payload_hash"]):
                 raise P2PError("recipient peer returned no matching durable inbox receipt")
-            await self.request(peer_id, host, port, "agent.delivery.ack", {
-                "one_id": one_id, "stream_id": stream_id,
-                "sequence": message["sequence"], "payload_hash": message["payload_hash"]})
             self.agent_delivery.acknowledge(
                 one_id, stream_id, message["sequence"], message["payload_hash"])
             delivered.append(message["sequence"])
