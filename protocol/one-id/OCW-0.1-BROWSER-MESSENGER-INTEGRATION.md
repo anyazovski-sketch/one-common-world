@@ -1,7 +1,9 @@
 # OCW Browser Messenger Integration
 
-Status: the first authenticated server API vertical slice is implemented. The browser
-messenger UI is not yet connected, and this is not a production deployment.
+Status: the authenticated server API and the first browser discovery/conversation UI slice are
+implemented. The browser UI can call exact ONE ID search and conversation-open endpoints when
+a live API is configured and a ONE ID session is active. Message encryption and sending from
+the browser remain disabled; this is not a production deployment.
 
 ## Implemented API surface
 
@@ -80,15 +82,32 @@ independent sending nodes. The recipient must retain the origin node identifier 
 
 ## Not yet implemented / qualified
 
-- The browser UI is not yet wired to these endpoints; the Messenger composer remains disabled.
-- Browser-side X3DH/Double Ratchet encoding and secure local ratchet vault interoperability
-  still need to be completed and tested against the node protocol.
-- Conversation list/open endpoint and recipient-side automatic retrieval orchestration remain.
+- The browser UI now calls the participant search and conversation-open endpoints using the
+  existing ONE ID signed-request session. It keeps opened conversation metadata in tab memory
+  only; it does not persist chat history.
+- The Messenger composer remains disabled until browser-side X3DH/Double Ratchet encoding,
+  device enrollment, and an encrypted local Ratchet vault are implemented and tested against
+  the node protocol. No plaintext message is submitted by this UI.
+- The sidebar currently lists conversations opened in the current tab only; durable conversation
+  discovery/history and recipient-side automatic retrieval orchestration remain.
 - The current sync endpoint reads the local node's durable replica inbox; automatic retrieval
   from another validator after a browser reconnect still needs end-to-end testing.
 - No public production API endpoint, production TLS/DNS, or independent production validator
   deployment is available yet.
 - These API changes do not constitute an independent cryptographic security audit.
+
+## Browser discovery slice
+
+The current UI provides:
+- exact ONE ID lookup only; no global participant enumeration or fuzzy search;
+- current signed identity display from the BFT registry;
+- conversation opening that verifies both current identities and retrieves the recipient's
+  BFT-published signed prekey bundle and active BFT device credentials;
+- tab-memory-only conversation metadata;
+- fail-closed behavior: message composer stays disabled until browser E2EE is qualified.
+
+The static site still has apiBaseUrl unset by default. This UI does not create a public API
+endpoint or make GitHub Pages a messaging server.
 
 ## Required acceptance tests
 
