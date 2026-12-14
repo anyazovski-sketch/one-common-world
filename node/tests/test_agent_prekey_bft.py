@@ -1,10 +1,12 @@
 from types import SimpleNamespace
+import base64
 
 import pytest
+import rfc8785
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from ocw_node.agent_prekey_bft import BFTAgentPrekeyClaimRegistry, BFTPrekeyClaimError
-from ocw_node.agent_x3dh import create_prekey_bundle, create_prekey_claim_request
+from ocw_node.agent_x3dh import BUNDLE_DOMAIN, create_prekey_bundle, create_prekey_claim_request
 from ocw_node.bft import value_digest
 from ocw_node.crypto import generate_keypair
 from ocw_node.one_id import create_one_id
@@ -85,3 +87,22 @@ def test_same_claim_id_can_be_replayed_without_consuming_another_key(tmp_path):
     assert registry.apply_consensus_command(1, 11, retry, digest) is False
     assert registry.command_result("command-repeat-000002") == "duplicate"
     assert registry.claimed_ids(bob["one_id"], 1) == {"opk-shared"}
+
+def test_legacy_bundle_without_bft_cutover_marker_is_rejected(tmp_path):
+    alice, alice_key = participant("alice-legacy")
+    bob, bob_key = participant("bob-legacy")
+    command = build_command(alice, alice_key, bob, bob_key,
+                            "claim-legacy-000001", "command-legacy-000001")
+    legacy = dict(command["bundle"])
+    unsigned = {key: value for key, value in legacy.items() if key != "bundle_signature"}
+    unsigned.pop("claim_protocol")
+    legacy["bundle_signature"] = base64.urlsafe_b64encode(
+        bob_key.sign(BUNDLE_DOMAIN + rfc8785.dumps(unsigned))
+    ).rstrip(b"=").decode("ascii")
+    command["bundle"] = legacy
+    identities = {alice["one_id"]: alice, bob["one_id"]: bob}
+    registry = BFTAgentPrekeyClaimRegistry(
+        tmp_path / "legacy.sqlite3",
+        SimpleNamespace(get_current=lambda one_id: identities.get(one_id)))
+    with pytest.raises(BFTPrekeyClaimError, match="predates the BFT claim cutover"):
+        registry.validate_consensus_command(1, 5, command, value_digest(command))
