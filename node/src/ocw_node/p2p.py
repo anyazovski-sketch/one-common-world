@@ -1704,10 +1704,17 @@ class P2PNode:
                 raise P2PError("recovery.approval requires approval")
             return {"relayed": True, "guardian_id": approval.get("guardian_id")}
         if message_type == "consensus.propose":
-            self._require_bootstrap_ready()
             if self.consensus_engine is None:
                 raise P2PError("this node has no BFT consensus engine configured")
             height, value = payload.get("height"), payload.get("value")
+            genesis_bootstrap_proposal = (
+                self.genesis_finalization_store is not None
+                and not self.genesis_finalization_store.is_finalized
+                and height == 0 and isinstance(value, Mapping)
+                and value.get("operation") == "network.genesis"
+            )
+            if not genesis_bootstrap_proposal:
+                self._require_bootstrap_ready()
             if isinstance(height, bool) or not isinstance(height, int) or height < 0:
                 raise P2PError("consensus.propose requires a non-negative height")
             if self.validator_retired:
@@ -1795,7 +1802,12 @@ class P2PNode:
                     await self.broadcast(self.consensus_peers, "consensus.message", {"message": item})
             return {"accepted": True, "outbound_count": len(outbound)}
         if message_type == "consensus.message":
-            self._require_bootstrap_ready()
+            genesis_bootstrap_message = (
+                self.genesis_finalization_store is not None
+                and not self.genesis_finalization_store.is_finalized
+            )
+            if not genesis_bootstrap_message:
+                self._require_bootstrap_ready()
             if self.consensus_engine is None or self.validator_retired:
                 raise P2PError("this node is not an active BFT validator")
             message = payload.get("message")
@@ -3725,7 +3737,13 @@ class P2PNode:
 
     async def broadcast(self, peers: Mapping[str, tuple[str, int]],
                         message_type: str, payload: Mapping[str, Any], timeout: float = 10):
-        self._require_bootstrap_ready()
+        genesis_bootstrap_message = (
+            message_type == "consensus.message"
+            and self.genesis_finalization_store is not None
+            and not self.genesis_finalization_store.is_finalized
+        )
+        if not genesis_bootstrap_message:
+            self._require_bootstrap_ready()
         async def send(peer_id, address):
             try:
                 result = await self.request(peer_id, address[0], address[1], message_type, payload, timeout)
