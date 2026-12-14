@@ -208,6 +208,7 @@ async function respondPrekeyHandshake({transcript, localIdentity, localSignedPre
   if (selected !== null) parts.push(await x25519(b64d(localOneTimePrekeys[selected]), ephemeral));
   const rootSecret = await deriveX3dhRoot(parts, transcript.session_id, remoteIdentity.one_id, localIdentity.one_id);
   for (const part of parts) part.fill(0);
+  if (selected !== null) delete localOneTimePrekeys[selected];
   return rootSecret;
 }
 
