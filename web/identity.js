@@ -419,11 +419,15 @@
         options.displayName.trim().length > 128) throw new Error("invalid_display_name");
     if (options.controllerPassword.length < 14) throw new Error("controller_password_too_short");
     if (options.controllerPassword !== options.controllerConfirmation) throw new Error("controller_password_mismatch");
-    if (!Array.isArray(options.guardianPasswords) || options.guardianPasswords.length !== 3 ||
-        options.guardianPasswords.some(password => typeof password !== "string" || password.length < 14)) {
+    const guardianPasswords = options.guardianPasswords;
+    if (guardianPasswords !== undefined &&
+        (!Array.isArray(guardianPasswords) || guardianPasswords.length !== 3 ||
+         guardianPasswords.some(password => typeof password !== "string" || password.length < 14))) {
       throw new Error("guardian_password_too_short");
     }
-    if (new Set(options.guardianPasswords).size !== 3) throw new Error("guardian_passwords_must_differ");
+    if (guardianPasswords && new Set(guardianPasswords).size !== 3) {
+      throw new Error("guardian_passwords_must_differ");
+    }
 
     const controllerPair = await crypto.subtle.generateKey({name: "Ed25519"}, true, ["sign", "verify"]);
     const oneId = "one:" + base32(randomBytes(32));
@@ -436,16 +440,21 @@
 
     const guardianRecords = [];
     const guardianDownloads = [];
+    const encryptedGuardianKeys = [];
     for (let index = 0; index < 3; index += 1) {
       const pair = await crypto.subtle.generateKey({name: "Ed25519"}, true, ["sign", "verify"]);
       const guardianId = "guardian-" + (index + 1);
       const publicText = await publicKeyText(pair.publicKey);
       const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
-      const encryptedKey = await encryptPkcs8(pkcs8, options.guardianPasswords[index],
-        "guardian:" + oneId + ":" + guardianId);
+      const encryptedForLocalVault = await encryptPkcs8(
+        pkcs8, options.controllerPassword, "guardian-vault:" + oneId + ":" + guardianId);
+      encryptedGuardianKeys.push({guardian_id: guardianId, encrypted_private_key: encryptedForLocalVault});
+      const encryptedKey = guardianPasswords
+        ? await encryptPkcs8(pkcs8, guardianPasswords[index], "guardian:" + oneId + ":" + guardianId)
+        : null;
       pkcs8.fill(0);
       guardianRecords.push({guardian_id: guardianId, public_key: publicText});
-      guardianDownloads.push({
+      if (encryptedKey) guardianDownloads.push({
         filename: "one-id-" + guardianId + ".guardian.json",
         payload: {
           format: "ocw-one-id-guardian-custody",
@@ -490,12 +499,45 @@
       oneId: document.one_id,
       document,
       encryptedControllerKey: controllerEncrypted,
+      encryptedGuardianKeys,
       createdAt: Date.now(),
       vaultVersion: 1
     });
 
     const downloadLinks = guardianDownloads.map(item => makeDownload(item.filename, item.payload));
-    return {document, guardianFiles: downloadLinks};
+    return {document, guardianFiles: downloadLinks, recoverySetupAvailable: true};
+  }
+
+  async function exportRecoveryGuardianFiles(oneId, controllerPassword, guardianPasswords) {
+    requireCrypto();
+    if (!Array.isArray(guardianPasswords) || guardianPasswords.length !== 3 ||
+        guardianPasswords.some(password => typeof password !== "string" || password.length < 14)) {
+      throw new Error("guardian_password_too_short");
+    }
+    if (new Set(guardianPasswords).size !== 3) throw new Error("guardian_passwords_must_differ");
+    const record = await dbGet(oneId);
+    if (!record || !Array.isArray(record.encryptedGuardianKeys) || record.encryptedGuardianKeys.length !== 3) {
+      throw new Error("recovery_material_not_found");
+    }
+    const files = [];
+    for (let index = 0; index < 3; index += 1) {
+      const item = record.encryptedGuardianKeys[index];
+      const pkcs8 = await decryptPkcs8(item.encrypted_private_key, controllerPassword,
+        "guardian-vault:" + oneId + ":" + item.guardian_id);
+      try {
+        const encrypted = await encryptPkcs8(pkcs8, guardianPasswords[index],
+          "guardian:" + oneId + ":" + item.guardian_id);
+        const guardian = record.document.recovery.guardians.find(entry => entry.guardian_id === item.guardian_id);
+        if (!guardian) throw new Error("recovery_policy_invalid");
+        files.push(makeDownload("one-id-" + item.guardian_id + ".guardian.json", {
+          format: "ocw-one-id-guardian-custody", version: 1, one_id: oneId,
+          guardian_id: item.guardian_id, public_key: guardian.public_key,
+          encrypted_private_key: encrypted,
+          notice: "Give this encrypted file and its passphrase only to the named independent recovery guardian. Do not keep all guardian files and passphrases together."
+        }));
+      } finally { pkcs8.fill(0); }
+    }
+    return files;
   }
 
   async function getLocalIdentity(oneId) {
@@ -789,6 +831,7 @@
 
   window.OCWIdentity = Object.freeze({
     createIdentity,
+    exportRecoveryGuardianFiles,
     registerIdentity,
     getLocalIdentity,
     login,
