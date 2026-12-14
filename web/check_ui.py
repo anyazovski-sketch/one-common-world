@@ -8,6 +8,8 @@ CSS = ROOT / "styles.css"
 JS = ROOT / "app.js"
 IDENTITY_JS = ROOT / "identity.js"
 MESSENGER_JS = ROOT / "messenger.js"
+MESSENGER_CRYPTO_JS = ROOT / "messenger-crypto.js"
+MESSENGER_CRYPTO_BUNDLE = ROOT / "assets" / "messenger-crypto.bundle.js"
 
 
 class InterfaceParser(HTMLParser):
@@ -34,7 +36,7 @@ class InterfaceParser(HTMLParser):
 
 
 def main():
-    for path in (HTML, CSS, JS, IDENTITY_JS, MESSENGER_JS):
+    for path in (HTML, CSS, JS, IDENTITY_JS, MESSENGER_JS, MESSENGER_CRYPTO_JS, MESSENGER_CRYPTO_BUNDLE):
         if not path.is_file() or path.stat().st_size == 0:
             raise SystemExit(f"Missing or empty UI asset: {path.name}")
 
@@ -73,7 +75,7 @@ def main():
             raise SystemExit(f"ONE Messenger integration hook is missing: {hook}")
     if "messenger-message-input" not in HTML.read_text(encoding="utf-8"):
         raise SystemExit("ONE Messenger composer is missing")
-    if "messenger.js" not in HTML.read_text(encoding="utf-8"):
+    if "messenger.js" not in HTML.read_text(encoding="utf-8") or "messenger-crypto.bundle.js" not in HTML.read_text(encoding="utf-8"):
         raise SystemExit("ONE Messenger client script is not loaded")
     if "composerInput.disabled = true" not in messenger_js or "composerButton.disabled = true" not in messenger_js:
         raise SystemExit("ONE Messenger must fail closed until browser E2EE is ready")
