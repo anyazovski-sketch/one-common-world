@@ -529,6 +529,8 @@ def test_private_message_send_verifies_bft_devices_and_ratchet_signature_before_
         consensus_engine = SimpleNamespace(members=SimpleNamespace(validators=validators))
         trusted_peers = {node_id_for_key(key): key for key in validators.values()}
         consensus_peers = {"v1": ("127.0.0.1", 9001), "v2": ("127.0.0.1", 9002)}
+        agent_delivery = object()
+        async def _dispatch(self, message_type, payload): return {}
         def __init__(self):
             self.queued = []
             self.replicated = None
@@ -595,6 +597,7 @@ def test_private_message_send_rejects_bad_ratchet_signature_before_enqueue():
     class Node:
         registry = Registry()
         agent_device_registry = DeviceRegistry()
+        agent_delivery = object()
         node_id = "ocw-node:local"
         consensus_engine = SimpleNamespace(members=SimpleNamespace(validators={}))
         trusted_peers = {}
