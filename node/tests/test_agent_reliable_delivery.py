@@ -136,3 +136,17 @@ def test_process_message_once_marks_inbox_and_effect_atomically(tmp_path):
     assert store.inbox("one:ai:a", "chat:1")[0]["processed"] is True
     with sqlite3.connect(store.path) as db:
         assert db.execute("SELECT COUNT(*) FROM applied_messages").fetchone()[0] == 1
+
+
+def test_pending_inbox_hides_only_messages_with_durable_processing_marker(tmp_path):
+    store = AgentReliableMessageStore(tmp_path / "pending-inbox.sqlite3")
+    sender = AgentReliableMessageStore(tmp_path / "pending-sender.sqlite3")
+    sender.enqueue("one:human:a", "private-chat|a|b|session|node", "m1", {"ciphertext": "a"})
+    sender.enqueue("one:human:a", "private-chat|a|b|session|node", "m2", {"ciphertext": "b"})
+    store.import_batch(sender.export_after("one:human:a", "private-chat|a|b|session|node"))
+    store.process_message_once(
+        "one:human:a", "private-chat|a|b|session|node", 1,
+        lambda db, context: {"decrypted_locally": True})
+    pending = store.pending_inbox("one:human:a", "private-chat|a|b|session|node")
+    assert [item["sequence"] for item in pending] == [2]
+    assert pending[0]["payload"] == {"ciphertext": "b"}
