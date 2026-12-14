@@ -809,6 +809,7 @@ class BFTPrivateMessagingService:
                     sender, expected_one_id=parts[1]):
                 continue
             visible.append({
+                "stream_id": stream_id,
                 "sender_one_id": parts[1], "recipient_one_id": recipient_one_id,
                 "session_id": parts[3], "origin_node_id": parts[4],
                 "pending_count": item.get("pending_count", 0),
