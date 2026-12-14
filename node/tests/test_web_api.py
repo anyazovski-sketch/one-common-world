@@ -10,9 +10,11 @@ import urllib.request
 
 from types import SimpleNamespace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 import rfc8785
 from ocw_node.one_id import create_one_id
 from ocw_node.agent_double_ratchet import create_device_credential, RATCHET_DOMAIN
+from ocw_node.agent_x3dh import create_prekey_bundle, create_prekey_claim_request, HANDSHAKE_DOMAIN
 from ocw_node.p2p import node_id_for_key
 from ocw_node.web_api import (
     IdentityLoginService, IdentityRegistrationService, NetworkStatusMonitor,
@@ -715,3 +717,104 @@ def test_open_conversation_requires_current_bft_identity_and_published_prekeys()
         loop.call_soon_threadsafe(loop.stop)
         worker.join(timeout=2)
         loop.close()
+
+
+def test_x3dh_handshake_requires_matching_bft_opk_claim_and_replicates_over_p2p():
+    import base64
+    sender, sender_controller = make_identity()
+    recipient, recipient_controller = make_identity()
+    opk_id = "opk-browser-test"
+    bundle = create_prekey_bundle(
+        recipient, recipient_controller, X25519PrivateKey.generate(),
+        one_time_prekeys={opk_id: X25519PrivateKey.generate()}, revision=3)
+    transcript = {
+        "protocol": "ocw-one-messenger-x3dh-handshake", "version": 1,
+        "session_id": "x3dh-test-session",
+        "initiator_one_id": sender["one_id"], "responder_one_id": recipient["one_id"],
+        "responder_bundle_revision": 3,
+        "responder_signed_prekey_id": bundle["signed_prekey"]["key_id"],
+        "responder_one_time_prekey_id": opk_id,
+        "initiator_ephemeral_key": base64.urlsafe_b64encode(b"e" * 32).rstrip(b"=").decode(),
+        "initiator_identity_key": base64.urlsafe_b64encode(b"i" * 32).rstrip(b"=").decode(),
+    }
+    transcript["initiator_signature"] = base64.urlsafe_b64encode(
+        sender_controller.sign(HANDSHAKE_DOMAIN + rfc8785.dumps(transcript))
+    ).rstrip(b"=").decode()
+    claim = create_prekey_claim_request(
+        sender, sender_controller, recipient["one_id"], 3, opk_id,
+        "stable-claim-id-for-retry-001")
+    sender_credential = {"one_id": sender["one_id"], "device_id": "sender-device"}
+    recipient_credential = {"one_id": recipient["one_id"], "device_id": "recipient-device"}
+
+    class Registry:
+        def get_current(self, one_id):
+            return {sender["one_id"]: sender, recipient["one_id"]: recipient}.get(one_id)
+
+    class Node:
+        node_id = "ocw-node:test-origin"
+        registry = Registry()
+        def __init__(self): self.queued = []
+        def enqueue_agent_message(self, one_id, stream_id, idempotency_key, payload):
+            self.queued.append((one_id, stream_id, idempotency_key, payload))
+            return {"sequence": 1, "duplicate": False}
+        async def replicate_agent_messages_to_peers(self, peers, one_id, stream_id, min_replicas):
+            assert len(peers) == 2 and min_replicas == 2
+            return {"durable": True, "replica_acks": 2}
+
+    node = Node()
+    service = BFTPrivateMessagingService(node, asyncio.new_event_loop(), lambda: {"fresh": True})
+    service._fresh = lambda: {"fresh": True}
+    service.get_keys = lambda one_id: {
+        "bundle": bundle, "identity_document": recipient,
+        "available_one_time_prekey_ids": [opk_id]}
+    claims = []
+    service.claim_key = lambda one_id, request: (
+        claims.append((one_id, dict(request))) or {"claimed": True, "bft_finalized": True})
+    service._active_device = lambda one_id, credential: (
+        sender if one_id == sender["one_id"] else recipient, credential)
+    service._replication_peers = lambda: {
+        "peer-a": ("127.0.0.1", 9001), "peer-b": ("127.0.0.1", 9002)}
+    service._run = lambda coroutine, timeout=60: asyncio.run(coroutine)
+
+    result = service.send_handshake(
+        sender["one_id"], transcript, claim, sender_credential, recipient_credential)
+    assert result["accepted"] is True
+    assert result["bft_claim"]["claimed"] is True
+    assert claims[0][0] == sender["one_id"]
+    assert node.queued[0][0] == recipient["one_id"]
+    assert node.queued[0][3]["kind"] == "x3dh_handshake"
+    assert node.queued[0][3]["transcript"] == transcript
+    assert node.queued[0][1].startswith(
+        f"private-chat|{sender['one_id']}|{recipient['one_id']}|x3dh-test-session|")
+
+
+def test_x3dh_handshake_rejects_claim_for_a_different_one_time_prekey():
+    import base64
+    sender, sender_controller = make_identity()
+    recipient, recipient_controller = make_identity()
+    opk_id = "opk-browser-test"
+    bundle = create_prekey_bundle(
+        recipient, recipient_controller, X25519PrivateKey.generate(),
+        one_time_prekeys={opk_id: X25519PrivateKey.generate()}, revision=3)
+    transcript = {
+        "protocol": "ocw-one-messenger-x3dh-handshake", "version": 1,
+        "session_id": "x3dh-test-session",
+        "initiator_one_id": sender["one_id"], "responder_one_id": recipient["one_id"],
+        "responder_bundle_revision": 3,
+        "responder_signed_prekey_id": bundle["signed_prekey"]["key_id"],
+        "responder_one_time_prekey_id": opk_id,
+        "initiator_ephemeral_key": base64.urlsafe_b64encode(b"e" * 32).rstrip(b"=").decode(),
+        "initiator_identity_key": base64.urlsafe_b64encode(b"i" * 32).rstrip(b"=").decode(),
+    }
+    transcript["initiator_signature"] = base64.urlsafe_b64encode(
+        sender_controller.sign(HANDSHAKE_DOMAIN + rfc8785.dumps(transcript))
+    ).rstrip(b"=").decode()
+    wrong_claim = create_prekey_claim_request(
+        sender, sender_controller, recipient["one_id"], 3, "opk-not-in-transcript",
+        "stable-claim-id-for-retry-002")
+    service = BFTPrivateMessagingService(object(), asyncio.new_event_loop(), lambda: {"fresh": True})
+    service._fresh = lambda: {"fresh": True}
+    service.get_keys = lambda one_id: {"bundle": bundle, "identity_document": recipient}
+    service.claim_key = lambda *args: (_ for _ in ()).throw(AssertionError("claim must not run"))
+    with __import__("pytest").raises(PermissionError):
+        service.send_handshake(sender["one_id"], transcript, wrong_claim, {}, {})
