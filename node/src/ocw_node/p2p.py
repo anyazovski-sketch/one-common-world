@@ -1716,7 +1716,8 @@ class P2PNode:
                     "identity.genesis", "identity.transition", "validator.epoch_transition",
                     "governance.decision", "governance.ruleset.activate", "treasury.ledger_event",
                     "treasury.snapshot.checkpoint", "network.genesis",
-                    "identity.device.enroll", "identity.device.revoke", "network.node.admit",
+                    "identity.device.enroll", "identity.device.revoke", "identity.session.create",
+                    "identity.session.revoke", "identity.session.nonce.consume", "network.node.admit",
                     "agent.prekey.publish", "agent.prekey.claim"}:
                 raise P2PError("unsupported consensus command")
             if value.get("operation") in {"identity.device.enroll", "identity.device.revoke"}:
@@ -1725,6 +1726,12 @@ class P2PNode:
                         self.consensus_engine.members.epoch, height, value, value_digest(value))
                 except Exception as exc:
                     raise P2PError("ONE ID device command rejected before BFT proposal: " + str(exc)) from exc
+            if value.get("operation") in self.identity_session_registry.OPERATIONS:
+                try:
+                    self.identity_session_registry.validate_consensus_command(
+                        self.consensus_engine.members.epoch, height, value, value_digest(value))
+                except Exception as exc:
+                    raise P2PError("ONE ID session command rejected before BFT proposal: " + str(exc)) from exc
             if value.get("operation") == "network.node.admit":
                 if self.network_node_registry is None:
                     raise P2PError("BFT Network Node Admission Registry is not configured")
