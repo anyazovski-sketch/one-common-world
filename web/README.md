@@ -144,3 +144,19 @@ device. Multi-device prekey separation remains outstanding.
 This implementation is not claimed to be Signal wire-compatible and has not undergone an
 independent security audit.
 
+
+## Two-browser live Messenger qualification
+
+The `OCW Two-Browser Messenger E2E` GitHub Actions workflow now launches four local
+validator processes, enables the browser API on loopback only, and opens two isolated
+Chromium browser contexts for Alice and Bob. It creates separate ONE IDs, logs both in,
+enrolls one device per participant, publishes BFT prekeys, completes the X3DH handshake
+and BFT OPK claim, exchanges encrypted messages in both directions through the P2P
+reliable-delivery path, checks that plaintext is absent from message-send HTTP payloads,
+then reloads Alice and restores her encrypted Ratchet state from IndexedDB.
+
+The workflow is a successful integration qualification of the browser-to-API-to-BFT/P2P
+software path. Its four validators are separate processes on one GitHub-hosted runner,
+not independent operators or physical servers. It does not establish production-network
+availability, internet-facing TLS, independent validator fault tolerance, or an external
+security audit. The public GitHub Pages configuration remains API-disconnected by default.
