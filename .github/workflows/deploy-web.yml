@@ -38,3 +38,16 @@ jobs:
       - name: Deploy website
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Set up Node.js for deployed-site browser test
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright browser
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Verify the published website in Chromium
+        run: node web/smoke_test.mjs "${{ steps.deployment.outputs.page_url }}"
