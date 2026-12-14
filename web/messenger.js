@@ -18,6 +18,232 @@
   const composerButton = searchForm.closest(".view").querySelector("#messenger-compose-form button");
   const conversations = new Map();
   let activeConversationId = null;
+  let activeDeviceId = null;
+  let activeDeviceCredential = null;
+  let messengerVaultPassword = null;
+  let messengerSecrets = null;
+  const ratchetSessions = new Map();
+  const renderedMessages = new Set();
+
+  function randomSessionId() {
+    return "s-" + window.OCWMessengerCrypto.b64e(crypto.getRandomValues(new Uint8Array(16)));
+  }
+  function ratchetOptions(peerCredential) {
+    return {
+      signLocal: (domain, unsigned) => window.OCWIdentity.signRatchetEnvelope(activeDeviceId, unsigned),
+      verifyPeer: (domain, unsigned, signature) =>
+        window.OCWIdentity.verifyRatchetEnvelope({...unsigned, signature}, peerCredential)
+    };
+  }
+  async function saveMessengerVault() {
+    if (!activeDeviceId || !messengerVaultPassword || !messengerSecrets) throw new Error("messenger_vault_locked");
+    await window.OCWIdentity.saveMessengerSecrets(activeDeviceId, messengerVaultPassword, messengerSecrets);
+  }
+  function restoreRatchetSessions() {
+    ratchetSessions.clear();
+    for (const [sessionId, state] of Object.entries(messengerSecrets?.ratchet_sessions || {})) {
+      const peer = messengerSecrets.peer_device_credentials?.[sessionId];
+      if (peer) ratchetSessions.set(sessionId,
+        window.OCWMessengerCrypto.DoubleRatchetSession.restoreState(state, ratchetOptions(peer)));
+    }
+  }
+  async function startSecureConversation(conversation) {
+    if (!activeDeviceId || !activeDeviceCredential || !messengerSecrets || !messengerVaultPassword)
+      throw new Error("Сначала разблокируйте устройство.");
+    if (!conversation.devices.length) throw new Error("У собеседника нет активного BFT-устройства.");
+    const peerCredential = conversation.devices[0];
+    const opks = conversation.bundle.one_time_prekeys || [];
+    if (!opks.length) throw new Error("В BFT-пакете собеседника закончились одноразовые prekey.");
+    const localIdentity = window.OCWIdentity.getActiveIdentityDocument();
+    const privateKeys = messengerSecrets.prekey_private_keys;
+    if (!localIdentity || !privateKeys?.identity_private_key) throw new Error("Локальные X3DH-ключи не разблокированы.");
+    const sessionId = randomSessionId();
+    const opkId = opks[0].key_id;
+    const signController = (domain, unsigned) => window.OCWIdentity.signProtocol(domain, unsigned);
+    const initiated = await window.OCWMessengerCrypto.initiatePrekeyHandshake({
+      localIdentity, localIdentityDhPrivate: window.OCWMessengerCrypto.b64d(privateKeys.identity_private_key),
+      remoteIdentity: conversation.identity, remoteBundle: conversation.bundle,
+      sessionId, signController, oneTimePrekeyId: opkId
+    });
+    const claimRequest = await window.OCWMessengerCrypto.createPrekeyClaimRequest({
+      requesterIdentity: localIdentity, targetOneId: conversation.oneId,
+      revision: conversation.bundle.revision, keyId: opkId, signController
+    });
+    const session = await window.OCWMessengerCrypto.DoubleRatchetSession.initialize({
+      sharedSecret: initiated.rootSecret, sessionId, localOneId: localIdentity.one_id,
+      remoteOneId: conversation.oneId, localDeviceId: activeDeviceId,
+      remoteDeviceId: peerCredential.device_id, role: "initiator", ...ratchetOptions(peerCredential)
+    });
+    messengerSecrets.ratchet_sessions ||= {};
+    messengerSecrets.peer_device_credentials ||= {};
+    messengerSecrets.conversation_sessions ||= {};
+    messengerSecrets.pending_handshakes ||= {};
+    messengerSecrets.ratchet_sessions[sessionId] = session.exportState();
+    messengerSecrets.peer_device_credentials[sessionId] = peerCredential;
+    messengerSecrets.conversation_sessions[conversation.conversation_id] = sessionId;
+    messengerSecrets.pending_handshakes[sessionId] = {
+      transcript: initiated.transcript, claim_request: claimRequest,
+      sender_device_credential: activeDeviceCredential, recipient_device_credential: peerCredential
+    };
+    await saveMessengerVault();
+    ratchetSessions.set(sessionId, session);
+    const result = await signed("/v1/messaging/handshakes/send", {
+      transcript: initiated.transcript, claim_request: claimRequest,
+      sender_device_credential: activeDeviceCredential, recipient_device_credential: peerCredential
+    });
+    if (!result?.accepted || !result.bft_claim?.claimed) throw new Error("BFT claim или P2P-доставка X3DH не подтверждены.");
+    delete messengerSecrets.pending_handshakes[sessionId];
+    await saveMessengerVault();
+    conversation.sessionId = sessionId;
+    activateConversation(conversation.conversation_id);
+    securityStatus.textContent = "X3DH подтверждён BFT, рукопожатие сохранено в P2P-кворуме. Ratchet-состояние зашифровано локально.";
+  }
+  function appendMessage(conversationId, messageId, messageText, outgoing) {
+    if (renderedMessages.has(messageId)) return;
+    renderedMessages.add(messageId);
+    if (activeConversationId !== conversationId) return;
+    const log = conversationPanel.querySelector(".messenger-message-log");
+    if (!log) return;
+    const item = document.createElement("p");
+    item.className = "messenger-message" + (outgoing ? " outgoing" : "");
+    item.textContent = messageText;
+    log.append(item);
+  }
+  async function sendPendingEnvelope(sessionId, pending) {
+    const result = await signed("/v1/messaging/messages/send", {
+      envelope: pending.envelope, sender_device_credential: pending.sender_device_credential,
+      recipient_device_credential: pending.recipient_device_credential
+    });
+    if (!result?.accepted) throw new Error("P2P-доставка сообщения не подтверждена.");
+    delete messengerSecrets.pending_outbox[sessionId];
+    await saveMessengerVault();
+    return result;
+  }
+  async function sendMessage(messageText) {
+    const conversation = conversations.get(activeConversationId);
+    if (!conversation?.sessionId) throw new Error("Сначала установите защищённую сессию X3DH.");
+    const sessionId = conversation.sessionId;
+    let session = ratchetSessions.get(sessionId);
+    if (!session) throw new Error("Ratchet-сессия не восстановлена; разблокируйте устройство.");
+    messengerSecrets.pending_outbox ||= {};
+    let pending = messengerSecrets.pending_outbox[sessionId];
+    if (!pending) {
+      const peerCredential = messengerSecrets.peer_device_credentials[sessionId];
+      let envelope = null;
+      try {
+        const transition = await window.OCWMessengerCrypto.durableRatchetTransition(
+          session, current => current.encrypt(new TextEncoder().encode(messageText)),
+          async state => {
+            messengerSecrets.ratchet_sessions[sessionId] = state;
+            messengerSecrets.pending_outbox[sessionId] = {
+              envelope, sender_device_credential: activeDeviceCredential,
+              recipient_device_credential: peerCredential
+            };
+            await saveMessengerVault();
+          }, ratchetOptions(peerCredential));
+        envelope = transition.result;
+        pending = messengerSecrets.pending_outbox[sessionId];
+        ratchetSessions.set(sessionId, transition.session);
+      } catch (error) {
+        if (error.restoredSession) ratchetSessions.set(sessionId, error.restoredSession);
+        throw error;
+      }
+    }
+    const delivery = await sendPendingEnvelope(sessionId, pending);
+    appendMessage(conversation.conversation_id, "out:" + sessionId + ":" + pending.envelope.n, messageText, true);
+    return delivery;
+  }
+  async function acknowledgeInbox(stream, message) {
+    return signed("/v1/messaging/messages/ack", {
+      sender_one_id: stream.sender_one_id, session_id: stream.session_id,
+      origin_node_id: stream.origin_node_id, sequence: message.sequence, payload_hash: message.payload_hash
+    });
+  }
+  async function syncConversationMessages(conversation) {
+    if (!activeDeviceId || !messengerSecrets) throw new Error("Сначала разблокируйте локальный сейф устройства.");
+    const inbox = await signed("/v1/messaging/messages/inbox", {});
+    let handled = 0;
+    for (const stream of (inbox.streams || []).filter(item => item.sender_one_id === conversation.oneId)) {
+      const synced = await signed("/v1/messaging/messages/sync", {
+        sender_one_id: stream.sender_one_id, session_id: stream.session_id,
+        origin_node_id: stream.origin_node_id, after_sequence: 0, limit: 100
+      });
+      for (const message of synced.messages || []) {
+        const marker = stream.stream_id + ":" + message.sequence;
+        messengerSecrets.processed_inbox ||= {};
+        if (messengerSecrets.processed_inbox[marker]) {
+          await acknowledgeInbox(stream, message);
+          continue;
+        }
+        const payload = message.payload;
+        if (payload?.kind === "x3dh_handshake") {
+          const claim = payload.bft_prekey_claim;
+          if (!claim || claim.one_id !== window.OCWIdentity.getActiveOneId() ||
+              claim.requester_one_id !== stream.sender_one_id ||
+              claim.key_id !== payload.transcript?.responder_one_time_prekey_id)
+            throw new Error("Входящее X3DH не связано с подтверждённым BFT claim.");
+          if (payload.recipient_device_credential?.device_id !== activeDeviceId)
+            throw new Error("X3DH-рукопожатие адресовано другому устройству.");
+          const localIdentity = window.OCWIdentity.getActiveIdentityDocument();
+          const privateKeys = messengerSecrets.prekey_private_keys;
+          const localOneTimePrekeys = {...(privateKeys.one_time_prekeys || {})};
+          const rootSecret = await window.OCWMessengerCrypto.respondPrekeyHandshake({
+            transcript: payload.transcript, localIdentity,
+            localSignedPrekeyPrivate: window.OCWMessengerCrypto.b64d(privateKeys.signed_prekey_private_key),
+            localIdentityDhPrivate: window.OCWMessengerCrypto.b64d(privateKeys.identity_private_key),
+            localOneTimePrekeys, remoteIdentity: payload.sender_identity,
+            remoteBundle: messengerSecrets.prekey_bundle
+          });
+          const peerCredential = payload.sender_device_credential;
+          const session = await window.OCWMessengerCrypto.DoubleRatchetSession.initialize({
+            sharedSecret: rootSecret, sessionId: stream.session_id,
+            localOneId: localIdentity.one_id, remoteOneId: stream.sender_one_id,
+            localDeviceId: activeDeviceId, remoteDeviceId: peerCredential.device_id,
+            role: "responder", ...ratchetOptions(peerCredential)
+          });
+          messengerSecrets.prekey_private_keys.one_time_prekeys = localOneTimePrekeys;
+          messengerSecrets.ratchet_sessions ||= {};
+          messengerSecrets.peer_device_credentials ||= {};
+          messengerSecrets.conversation_sessions ||= {};
+          messengerSecrets.ratchet_sessions[stream.session_id] = session.exportState();
+          messengerSecrets.peer_device_credentials[stream.session_id] = peerCredential;
+          messengerSecrets.conversation_sessions[conversation.conversation_id] = stream.session_id;
+          messengerSecrets.processed_inbox[marker] = true;
+          await saveMessengerVault();
+          ratchetSessions.set(stream.session_id, session);
+          conversation.sessionId = stream.session_id;
+        } else if (payload?.protocol === "ocw-agent-double-ratchet") {
+          let session = ratchetSessions.get(stream.session_id);
+          if (!session) throw new Error("Нет сохранённой Ratchet-сессии для входящего сообщения.");
+          const peerCredential = messengerSecrets.peer_device_credentials[stream.session_id];
+          try {
+            const transition = await window.OCWMessengerCrypto.durableRatchetTransition(
+              session, current => current.decrypt(payload),
+              async state => {
+                messengerSecrets.ratchet_sessions[stream.session_id] = state;
+                messengerSecrets.processed_inbox[marker] = true;
+                await saveMessengerVault();
+              }, ratchetOptions(peerCredential));
+            session = transition.session;
+            ratchetSessions.set(stream.session_id, session);
+            appendMessage(conversation.conversation_id, "in:" + stream.session_id + ":" + message.sequence,
+              new TextDecoder().decode(transition.result), false);
+          } catch (error) {
+            if (error.restoredSession) ratchetSessions.set(stream.session_id, error.restoredSession);
+            throw error;
+          }
+        } else {
+          throw new Error("Неизвестный тип зашифрованного сообщения.");
+        }
+        await acknowledgeInbox(stream, message);
+        handled++;
+      }
+    }
+    if (handled) securityStatus.textContent = "Получено сообщений: " + handled +
+      ". Ratchet-состояние сохранено до подтверждения доставки.";
+    return handled;
+  }
+
 
   function apiBase() {
     const config = window.OCW_CONFIG || {};
@@ -106,13 +332,33 @@
     deviceState.textContent = "Активных устройств в BFT-реестре: " + conversation.devices.length + ".";
     const cryptoState = document.createElement("p");
     cryptoState.className = "notice-box";
-    cryptoState.textContent = "Защищённая доставка подготовлена на серверной стороне. Браузерный X3DH/Double Ratchet и локальное хранилище ключей ещё не подключены. Отправка остаётся заблокированной.";
-    conversationPanel.append(heading, id, keyState, deviceState, cryptoState);
+    cryptoState.textContent = conversation.sessionId
+      ? "Защищённая X3DH/Double Ratchet-сессия активна. Состояние хранится в зашифрованном локальном сейфе."
+      : "Для начала переписки разблокируйте устройство и выполните X3DH-рукопожатие.";
+    const controls = document.createElement("div");
+    controls.className = "messenger-conversation-controls";
+    controls.append(
+      makeButton("Начать защищённый диалог", "outline-button", async () => {
+        try { await startSecureConversation(conversation); }
+        catch (error) { securityStatus.textContent = "Не удалось установить X3DH: " + error.message; }
+      }),
+      makeButton("Обновить сообщения", "outline-button", async () => {
+        try { await syncConversationMessages(conversation); }
+        catch (error) { securityStatus.textContent = "Не удалось получить сообщения: " + error.message; }
+        activateConversation(conversationId);
+      })
+    );
+    const log = document.createElement("div");
+    log.className = "messenger-message-log";
+    conversationPanel.append(heading, id, keyState, deviceState, cryptoState, controls, log);
     renderConversationList();
-    composerInput.disabled = true;
-    composerButton.disabled = true;
-    composerInput.placeholder = "Ожидается подключение браузерного E2EE";
-    securityStatus.textContent = "ONE ID подтверждён; ключи собеседника и список устройств получены из BFT. Передача сообщений пока выключена до завершения совместимого браузерного E2EE.";
+    const ready = Boolean(conversation.sessionId && ratchetSessions.has(conversation.sessionId));
+    composerInput.disabled = !ready;
+    composerButton.disabled = !ready;
+    composerInput.placeholder = ready ? "Зашифрованное сообщение…" : "Сначала установите защищённую сессию";
+    securityStatus.textContent = ready
+      ? "X3DH/Double Ratchet активен; состояние защищено локальным шифрованным сейфом."
+      : "ONE ID и ключи собеседника проверены через BFT. Отправка откроется после X3DH и сохранения Ratchet.";
   }
 
   async function openConversation(oneId) {
@@ -184,10 +430,15 @@
         (domain, unsigned) => window.OCWIdentity.signProtocol(domain, unsigned),
         1, 20
       );
-      await window.OCWIdentity.saveMessengerSecrets(
-        created.deviceId, devicePassword.value,
-        {prekey_private_keys: generated.privateKeys, prekey_bundle: generated.bundle}
-      );
+      messengerSecrets = {
+        prekey_private_keys: generated.privateKeys, prekey_bundle: generated.bundle,
+        ratchet_sessions: {}, peer_device_credentials: {}, conversation_sessions: {},
+        pending_handshakes: {}, pending_outbox: {}, processed_inbox: {}
+      };
+      activeDeviceId = created.deviceId;
+      activeDeviceCredential = created.credential;
+      messengerVaultPassword = devicePassword.value;
+      await window.OCWIdentity.saveMessengerSecrets(created.deviceId, devicePassword.value, messengerSecrets);
       const publication = await signed("/v1/messaging/keys/publish", {bundle: generated.bundle});
       if (!publication || publication.published !== true) {
         throw new Error("bft_prekey_publication_not_confirmed");
@@ -209,6 +460,49 @@
       deviceStatus.dataset.state = "error";
     } finally {
       submit.disabled = false;
+    }
+  });
+
+
+  const unlockForm = byId("messenger-device-unlock-form");
+  const unlockStatus = byId("messenger-unlock-status");
+  unlockForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const deviceId = byId("messenger-unlock-device-id").value.trim();
+    const password = byId("messenger-unlock-device-password").value;
+    try {
+      await window.OCWIdentity.unlockDevice(deviceId, password);
+      activeDeviceId = deviceId;
+      activeDeviceCredential = await window.OCWIdentity.getEnrolledDeviceCredential(deviceId);
+      messengerSecrets = await window.OCWIdentity.loadMessengerSecrets(deviceId, password);
+      messengerVaultPassword = password;
+      restoreRatchetSessions();
+      byId("messenger-unlock-device-password").value = "";
+      unlockStatus.textContent = "Устройство разблокировано; восстановлено Ratchet-сессий: " +
+        ratchetSessions.size + ". Пароль остаётся только в памяти вкладки.";
+      unlockStatus.dataset.state = "success";
+      if (activeConversationId) activateConversation(activeConversationId);
+    } catch (error) {
+      unlockStatus.textContent = "Не удалось разблокировать устройство: " + error.message;
+      unlockStatus.dataset.state = "error";
+    }
+  });
+
+  const composerForm = byId("messenger-compose-form");
+  composerForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const value = composerInput.value;
+    if (!value.trim()) return;
+    composerButton.disabled = true;
+    try {
+      await sendMessage(value);
+      composerInput.value = "";
+    } catch (error) {
+      securityStatus.textContent = "Сообщение не подтверждено; если оно уже зашифровано, конверт сохранён локально: " + error.message;
+    } finally {
+      const conversation = conversations.get(activeConversationId);
+      const ready = Boolean(conversation?.sessionId && ratchetSessions.has(conversation.sessionId));
+      composerButton.disabled = !ready;
     }
   });
 
@@ -243,6 +537,11 @@
   window.addEventListener("ocw:identity-logout", () => {
     conversations.clear();
     activeConversationId = null;
+    activeDeviceId = null;
+    activeDeviceCredential = null;
+    messengerVaultPassword = null;
+    messengerSecrets = null;
+    ratchetSessions.clear();
     renderConversationList();
     results.replaceChildren();
     conversationPanel.hidden = true;
@@ -252,6 +551,7 @@
     setStatus("Войдите через ONE ID, чтобы пользоваться поиском участников.");
     securityStatus.textContent = "Сеанс завершён. Доступ к личным диалогам закрыт.";
     deviceStatus.textContent = "Сеанс завершён. Войдите через ONE ID для регистрации устройства.";
+    unlockStatus.textContent = "Сеанс завершён. Повторно войдите в ONE ID и разблокируйте устройство.";
   });
 
   renderConversationList();
