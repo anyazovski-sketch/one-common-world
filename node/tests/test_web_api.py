@@ -824,3 +824,33 @@ def test_x3dh_handshake_rejects_claim_for_a_different_one_time_prekey():
     service.claim_key = lambda *args: (_ for _ in ()).throw(AssertionError("claim must not run"))
     with __import__("pytest").raises(PermissionError):
         service.send_handshake(sender["one_id"], transcript, wrong_claim, {}, {})
+
+
+def test_private_inbox_stream_discovery_merges_local_and_trusted_peer_streams():
+    sender, _ = make_identity()
+    recipient, _ = make_identity()
+    stream_local = f"private-chat|{sender['one_id']}|{recipient['one_id']}|session-local|node-local"
+    stream_remote = f"private-chat|{sender['one_id']}|{recipient['one_id']}|session-remote|node-remote"
+    class Registry:
+        def get_current(self, one_id):
+            return {sender["one_id"]: sender, recipient["one_id"]: recipient}.get(one_id)
+    class Delivery:
+        def pending_streams(self, one_id):
+            assert one_id == recipient["one_id"]
+            return [{"stream_id": stream_local, "pending_count": 1, "first_sequence": 1}]
+    class Node:
+        registry = Registry()
+        agent_delivery = Delivery()
+        async def _dispatch(self, *args): return {}
+        def enqueue_agent_message(self, *args): raise AssertionError("not used")
+        async def request(self, peer_id, host, port, message_type, payload):
+            assert message_type == "agent.delivery.streams"
+            assert payload["one_id"] == recipient["one_id"]
+            return {"streams": [{"stream_id": stream_remote, "pending_count": 2, "first_sequence": 3}]}
+    service = BFTPrivateMessagingService(Node(), asyncio.new_event_loop(), lambda: {"fresh": True})
+    service._fresh = lambda: {"fresh": True}
+    service._replication_peers = lambda: {"peer-a": ("127.0.0.1", 9001)}
+    service._run = lambda coroutine, timeout=60: asyncio.run(coroutine)
+    result = service.list_inbox_streams(recipient["one_id"])
+    assert {item["stream_id"] for item in result["streams"]} == {stream_local, stream_remote}
+    assert all(item["recipient_one_id"] == recipient["one_id"] for item in result["streams"])
