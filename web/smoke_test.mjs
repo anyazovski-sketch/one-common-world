@@ -10,6 +10,19 @@ try {
   const response = await page.goto(target, { waitUntil: "networkidle", timeout: 45000 });
   if (!response || !response.ok()) throw new Error("Homepage HTTP status: " + (response?.status() ?? "no response"));
   await page.waitForSelector("#view-home.view.active", { state: "visible", timeout: 10000 });
+  await page.waitForFunction(() => !!window.OCWMessengerCrypto, { timeout: 10000 });
+  const cryptoVector = await page.evaluate(async () => {
+    const crypto = window.OCWMessengerCrypto;
+    await crypto.sodiumReady();
+    const decode = crypto.b64d;
+    return crypto.b64e(await crypto.x25519(
+      decode("AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"),
+      decode("WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns")
+    ));
+  });
+  if (cryptoVector !== "qE3Hw8jwWLGy3EzR6bXcCnmH-ItqlWTN4zkfxCEVnnc") {
+    throw new Error("Published libsodium X25519 runtime vector mismatch: " + cryptoVector);
+  }
   await page.waitForSelector(".welcome-row h1", { state: "visible", timeout: 10000 });
   const title = await page.title();
   if (!title.includes("ONE COMMON WORLD")) throw new Error("Unexpected document title: " + title);
