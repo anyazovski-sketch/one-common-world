@@ -86,6 +86,29 @@ test("browser creates a Python-compatible signed idempotent BFT prekey claim", a
     new TextEncoder().encode("OCW-ONE-MESSENGER-PREKEY-CLAIM-V1\\n"+ocw.canonical(statement))),true);
 });
 
+test("Ratchet transition rolls back to prior state when encrypted vault commit fails", async () => {
+  const alice=await signingIdentity("one:alice");
+  const bob=await signingIdentity("one:bob");
+  const root=decode("8uk3Q_wEpZKVV0eSO0Grf6gdUoHieUOA0FaKRrml3BA");
+  const session=await ocw.DoubleRatchetSession.initialize({
+    sharedSecret:root,sessionId:"durable-rollback-test",
+    localOneId:"one:alice",remoteOneId:"one:bob",
+    localDeviceId:"alice-device",remoteDeviceId:"bob-device",role:"initiator",
+    signLocal:alice.signController,verifyPeer:bob.verifyPeer
+  });
+  const before=session.exportState();
+  await assert.rejects(() => ocw.durableRatchetTransition(
+    session, current=>current.encrypt(new TextEncoder().encode("must not escape")),
+    async()=>{throw new Error("vault_write_failed");},
+    {signLocal:alice.signController,verifyPeer:bob.verifyPeer}
+  ), error => {
+    assert.equal(error.message,"vault_write_failed");
+    assert.ok(error.restoredSession);
+    assert.deepEqual(error.restoredSession.exportState(),before);
+    return true;
+  });
+});
+
 test("browser X3DH bundle and initiator/responder handshake derive the same root", async () => {
   const alice=await signingIdentity("one:alice");
   const bob=await signingIdentity("one:bob");
