@@ -4,13 +4,17 @@ The first interface prototype is a dependency-free, responsive web application.
 
 ## Run locally
 
-From the repository root, serve the `web` directory with any static HTTP server, for example:
+From the repository root, install the pinned browser crypto dependencies and build the local
+libsodium bundle, then serve the `web` directory:
 
 ```bash
+npm install --prefix web
+npm --prefix web run build:messenger-crypto
 python -m http.server 8000 --directory web
 ```
 
-Then open `http://localhost:8000`.
+Then open `http://localhost:8000`. The crypto bundle is built into
+`web/assets/messenger-crypto.bundle.js`; do not commit generated bundles or node_modules.
 
 ## Included in this stage
 
