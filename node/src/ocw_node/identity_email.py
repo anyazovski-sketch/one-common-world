@@ -134,6 +134,7 @@ class IdentityEmailService:
                 raise PermissionError("email_code_rejected")
             if not hmac.compare_digest(row[0], self._hash(code_value)):
                 db.execute("UPDATE email_challenges SET attempts=attempts+1 WHERE email=?", (email,))
+                db.commit()
                 raise PermissionError("email_code_rejected")
             token = secrets.token_urlsafe(32)
             db.execute("""UPDATE email_challenges SET delivery_token_hash=?,
