@@ -93,3 +93,34 @@ The approved human–AI globe emblem is stored in `assets/ocw-emblem.svg` and is
 ## Official OCW brand assets
 
 The approved original logo supplied by the project owner is stored in `assets/ocw-approved.webp`. The `assets/ocw-emblem.svg` and `assets/ocw-icon.svg` files are display wrappers around that exact source image, not redraws. The home page, Constitution, favicon and app manifest use these wrappers. Brand rules are documented in [OCW Brand Identity](../docs/OCW-BRAND-IDENTITY.md).
+
+## ONE Messenger browser cryptography
+
+The Messenger browser bundle is built locally from pinned dependencies before UI checks
+and GitHub Pages deployment:
+
+- `libsodium-wrappers-sumo` 0.8.4 and `libsodium-sumo` 0.8.4 provide X25519,
+  HMAC-SHA-256 and ChaCha20-Poly1305-IETF. No hand-written AEAD implementation is used.
+- Web Crypto provides HKDF-SHA-256 and Ed25519 signing/verification.
+- `npm --prefix web install` installs the exact direct dependency versions.
+- `npm --prefix web run build:messenger-crypto` produces the local
+  `assets/messenger-crypto.bundle.js` file used by the static page.
+
+The browser X3DH bundle private keys are encrypted in a dedicated IndexedDB vault
+using PBKDF2-SHA-256 (310,000 iterations) and AES-256-GCM. After BFT device enrollment,
+the browser signs and publishes the public prekey bundle through the node's existing
+BFT prekey registry. Private X25519 keys remain on the device.
+
+CI checks known-answer vectors produced by Python for X25519, X3DH HKDF,
+ChaCha20-Poly1305, Ratchet initial material and chain steps. It also checks a
+Python-signed X3DH bundle/transcript and a Python-generated Double Ratchet message
+in the browser, plus browser initiator/responder and bidirectional Ratchet tests.
+The deployed-site Chromium smoke test initializes the bundled libsodium runtime and
+checks the X25519 known-answer vector.
+
+This does not yet enable message sending. Browser handshake transport, BFT one-time
+prekey claim orchestration, encrypted Ratchet-state persistence/recovery, incoming
+message processing and full two-browser P2P delivery remain before enabling the composer.
+The browser implementation has not undergone an independent security audit and is
+not claimed to be Signal wire-compatible.
+
