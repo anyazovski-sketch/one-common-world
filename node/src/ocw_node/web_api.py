@@ -1083,7 +1083,8 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
             except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 print(f"web_api_invalid_request: {type(exc).__name__}: {exc}", flush=True)
                 self._send(400, {"error": "invalid_request"})
-            except Exception:
+            except Exception as exc:
+                print(f"web_api_service_unavailable: {type(exc).__name__}: {exc}", flush=True)
                 self._send(503, {"error": "identity_service_unavailable"})
 
         def do_GET(self) -> None:
