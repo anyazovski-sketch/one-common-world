@@ -602,6 +602,112 @@ class BFTPrivateMessagingService:
                 peers[peer_id] = (address[0], address[1])
         return peers
 
+    def send_handshake(self, sender_one_id, transcript, claim_request,
+                       sender_credential, recipient_credential):
+        """BFT-claim a recipient OPK, then queue the signed X3DH transcript over P2P."""
+        import rfc8785
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from .agent_x3dh import HANDSHAKE_DOMAIN
+        from .one_id import verify_one_id
+
+        self._fresh()
+        required = {"protocol", "version", "session_id", "initiator_one_id",
+                    "responder_one_id", "responder_bundle_revision",
+                    "responder_signed_prekey_id", "responder_one_time_prekey_id",
+                    "initiator_ephemeral_key", "initiator_identity_key",
+                    "initiator_signature"}
+        if not isinstance(transcript, Mapping) or set(transcript) != required:
+            raise ValueError("malformed X3DH handshake transcript")
+        if (transcript.get("protocol") != "ocw-one-messenger-x3dh-handshake"
+                or transcript.get("version") != 1
+                or transcript.get("initiator_one_id") != sender_one_id
+                or not isinstance(transcript.get("responder_one_id"), str)
+                or not isinstance(transcript.get("session_id"), str)
+                or not 1 <= len(transcript["session_id"]) <= 32):
+            raise ValueError("X3DH handshake identity or session is invalid")
+        recipient_one_id = transcript["responder_one_id"]
+        sender_identity = self.node.registry.get_current(sender_one_id)
+        recipient_identity = self.node.registry.get_current(recipient_one_id)
+        if (not isinstance(sender_identity, Mapping)
+                or not verify_one_id(sender_identity, expected_one_id=sender_one_id)
+                or not isinstance(recipient_identity, Mapping)
+                or not verify_one_id(recipient_identity, expected_one_id=recipient_one_id)):
+            raise PermissionError("both current ONE ID identities are required")
+        published = self.get_keys(recipient_one_id)
+        if (not isinstance(published, Mapping)
+                or published.get("identity_document") != dict(recipient_identity)):
+            raise LookupError("recipient BFT prekey bundle is unavailable or stale")
+        bundle = published.get("bundle")
+        if (not isinstance(bundle, Mapping)
+                or bundle.get("revision") != transcript.get("responder_bundle_revision")
+                or bundle.get("signed_prekey", {}).get("key_id") != transcript.get("responder_signed_prekey_id")):
+            raise PermissionError("X3DH transcript does not reference the current BFT prekey bundle")
+        opk_id = transcript.get("responder_one_time_prekey_id")
+        if not isinstance(opk_id, str) or not any(
+                item.get("key_id") == opk_id for item in bundle.get("one_time_prekeys", [])
+                if isinstance(item, Mapping)):
+            raise ValueError("X3DH handshake must reference a published one-time prekey")
+        unsigned = {key: value for key, value in transcript.items()
+                    if key != "initiator_signature"}
+        self._decode_b64(transcript["initiator_ephemeral_key"], 32)
+        self._decode_b64(transcript["initiator_identity_key"], 32)
+        signature = self._decode_b64(transcript["initiator_signature"], 64)
+        try:
+            Ed25519PublicKey.from_public_bytes(
+                self._decode_b64(sender_identity["controller"]["public_key"], 32)
+            ).verify(signature, HANDSHAKE_DOMAIN + rfc8785.dumps(unsigned))
+        except Exception as exc:
+            raise PermissionError("X3DH initiator controller signature is invalid") from exc
+
+        if not isinstance(claim_request, Mapping):
+            raise ValueError("signed BFT one-time-prekey claim is required")
+        expected_claim = {
+            "one_id": recipient_one_id,
+            "revision": bundle["revision"],
+            "key_id": opk_id,
+        }
+        if any(claim_request.get(key) != value for key, value in expected_claim.items()):
+            raise PermissionError("BFT prekey claim does not match the X3DH transcript")
+        claim_id = claim_request.get("claim_id")
+        if not isinstance(claim_id, str) or not 16 <= len(claim_id) <= 128:
+            raise ValueError("stable BFT claim ID is required for safe retries")
+        claim_result = self.claim_key(sender_one_id, claim_request)
+        if not isinstance(claim_result, Mapping) or claim_result.get("claimed") is not True:
+            raise RuntimeError("one-time prekey claim has not reached BFT finality")
+
+        sender_identity, sender_credential = self._active_device(sender_one_id, sender_credential)
+        recipient_identity, recipient_credential = self._active_device(
+            recipient_one_id, recipient_credential)
+        session_id = transcript["session_id"]
+        origin_node_id = self.node.node_id
+        stream_id = f"private-chat|{sender_one_id}|{recipient_one_id}|{session_id}|{origin_node_id}"
+        payload = {
+            "kind": "x3dh_handshake",
+            "transcript": dict(transcript),
+            "sender_identity": dict(sender_identity),
+            "sender_device_credential": dict(sender_credential),
+            "recipient_device_credential": dict(recipient_credential),
+            "bft_prekey_claim": {
+                "one_id": recipient_one_id, "revision": bundle["revision"],
+                "key_id": opk_id, "claim_id": claim_id,
+                "requester_one_id": sender_one_id,
+            },
+        }
+        stored = self.node.enqueue_agent_message(
+            recipient_one_id, stream_id,
+            f"{session_id}:x3dh:{sender_credential['device_id']}", payload)
+        peers = self._replication_peers()
+        if len(peers) < 2:
+            raise RuntimeError("two trusted P2P replica peers are required; claimed handshake retained locally")
+        replication = self._run(self.node.replicate_agent_messages_to_peers(
+            peers, recipient_one_id, stream_id, min_replicas=2))
+        return {
+            "accepted": True, "queued": True, "handshake": "x3dh",
+            "sequence": stored["sequence"], "duplicate": stored["duplicate"],
+            "origin_node_id": origin_node_id, "bft_claim": claim_result,
+            "replication": replication,
+        }
+
     def send(self, sender_one_id, envelope, sender_credential, recipient_credential):
         import rfc8785
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -871,6 +977,12 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     elif path == "/v1/messaging/keys/claim":
                         result = messaging.claim_key(one_id, payload)
                         self._send(200, result)
+                    elif path == "/v1/messaging/handshakes/send":
+                        result = messaging.send_handshake(
+                            one_id, payload.get("transcript"), payload.get("claim_request"),
+                            payload.get("sender_device_credential"),
+                            payload.get("recipient_device_credential"))
+                        self._send(202, result)
                     elif path == "/v1/messaging/messages/send":
                         result = messaging.send(
                             one_id, payload.get("envelope"),
