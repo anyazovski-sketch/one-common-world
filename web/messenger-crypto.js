@@ -345,6 +345,26 @@ class DoubleRatchetSession {
       return plaintext;
     } finally { (await sodiumReady()).memzero(messageKey); }
   }
+  static restoreState(state,{signLocal,verifyPeer,maxSkip=256}) {
+    if (!state || state.protocol !== "ocw-browser-ratchet-state" || state.version !== 1 ||
+        !state.session_id || !state.local_one_id || !state.remote_one_id ||
+        !state.local_device_id || !state.remote_device_id ||
+        !Number.isSafeInteger(state.ns) || state.ns < 0 ||
+        !Number.isSafeInteger(state.nr) || state.nr < 0 ||
+        !Number.isSafeInteger(state.pn) || state.pn < 0 ||
+        !state.skipped || typeof state.skipped !== "object" || Array.isArray(state.skipped)) {
+      throw new Error("invalid_browser_ratchet_state");
+    }
+    return new DoubleRatchetSession({
+      sessionId:state.session_id,localOneId:state.local_one_id,remoteOneId:state.remote_one_id,
+      localDeviceId:state.local_device_id,remoteDeviceId:state.remote_device_id,
+      rootKey:b64d(state.root_key),sendChain:b64d(state.send_chain),recvChain:b64d(state.recv_chain),
+      localDhPrivate:b64d(state.local_dh_private),
+      remoteDhPublic:state.remote_dh_public ? b64d(state.remote_dh_public) : null,
+      ns:state.ns,nr:state.nr,pn:state.pn,skipped:state.skipped,
+      signLocal,verifyPeer,maxSkip
+    });
+  }
   exportState() {
     return {protocol:"ocw-browser-ratchet-state",version:1,session_id:this.sessionId,
       local_one_id:this.localOneId,remote_one_id:this.remoteOneId,
