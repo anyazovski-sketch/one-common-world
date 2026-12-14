@@ -42,12 +42,23 @@ Every endpoint below is POST and requires:
 - `/v1/messaging/keys/claim`
   - Claims a one-time prekey through the existing BFT claim protocol, bound to the authenticated
     requester identity and the caller's claim signature.
+- `/v1/messaging/handshakes/send`
+  - Accepts a controller-signed X3DH transcript, a matching signed one-time-prekey claim, and
+    active sender/recipient BFT device credentials.
+  - Verifies the transcript against the current recipient identity and BFT-published bundle,
+    finalizes the OPK claim through the existing BFT prekey operation, then stores the opaque
+    handshake transcript in the existing reliable delivery queue and requires two trusted P2P
+    replica receipts before reporting acceptance.
+  - The same stable `claim_id` makes a retry idempotent if BFT finality succeeded but delivery
+    was interrupted; the endpoint does not claim delivery until the P2P replication threshold is met.
 
 The local `AgentMessagingKeyDirectory` is not used by these browser endpoints. The BFT
 prekey registry is the source of truth.
 
 ### Encrypted messages
 
+- `/v1/messaging/handshakes/send` is the first-message transport; the X3DH transcript is
+  stored as an opaque control payload in the same private-chat P2P stream, not in a separate chat DB.
 - `/v1/messaging/messages/send`
   - Requires an authenticated sender and a complete OCW Double Ratchet envelope.
   - Verifies current sender and recipient ONE IDs, active BFT device credentials and the sender
