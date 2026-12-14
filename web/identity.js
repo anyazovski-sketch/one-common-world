@@ -7,7 +7,9 @@
   "use strict";
 
   const DB_NAME = "ocw-one-id";
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
+  const MESSENGER_STORE = "messengerSecrets";
+  const MESSENGER_VAULT_DOMAIN = "OCW-ONE-MESSENGER-LOCAL-VAULT-V1\\n";
   const DEVICE_STORE = "devices";
   const DEVICE_DOMAIN = "OCW-ONE-ID-DEVICE-CREDENTIAL-V1\n";
   const RATCHET_DOMAIN = "OCW-AGENT-DOUBLE-RATCHET-V1\n";
@@ -89,6 +91,7 @@
         const db = request.result;
         if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, {keyPath: "oneId"});
         if (!db.objectStoreNames.contains(DEVICE_STORE)) db.createObjectStore(DEVICE_STORE, {keyPath: "recordId"});
+        if (!db.objectStoreNames.contains(MESSENGER_STORE)) db.createObjectStore(MESSENGER_STORE, {keyPath: "recordId"});
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error || new Error("indexeddb_open_failed"));
@@ -146,6 +149,96 @@
         request.onerror = () => reject(request.error || new Error("device_vault_read_failed"));
       });
     } finally { db.close(); }
+  }
+
+  async function dbPutMessengerSecret(record) {
+    const db = await openDatabase();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(MESSENGER_STORE, "readwrite");
+        tx.objectStore(MESSENGER_STORE).put(record);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error("messenger_vault_write_failed"));
+        tx.onabort = () => reject(tx.error || new Error("messenger_vault_write_aborted"));
+      });
+    } finally { db.close(); }
+  }
+
+  async function dbGetMessengerSecret(recordId) {
+    const db = await openDatabase();
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction(MESSENGER_STORE, "readonly").objectStore(MESSENGER_STORE).get(recordId);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error || new Error("messenger_vault_read_failed"));
+      });
+    } finally { db.close(); }
+  }
+
+  async function encryptMessengerSecret(value, password, context) {
+    const salt = randomBytes(16);
+    const iv = randomBytes(12);
+    const key = await deriveAesKey(password, salt);
+    const additionalData = encoder.encode(MESSENGER_VAULT_DOMAIN + context);
+    const plaintext = encoder.encode(JSON.stringify(value));
+    const ciphertext = await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData},key,plaintext);
+    plaintext.fill(0);
+    return {protocol:"ocw-encrypted-messenger-vault",version:1,
+      kdf:"PBKDF2-SHA-256",iterations:KDF_ITERATIONS,cipher:"AES-256-GCM",
+      context,salt:b64url(salt),iv:b64url(iv),ciphertext:b64url(new Uint8Array(ciphertext))};
+  }
+
+  async function decryptMessengerSecret(record, password, context) {
+    const encrypted = record?.encrypted;
+    if (!encrypted || encrypted.protocol !== "ocw-encrypted-messenger-vault" ||
+        encrypted.version !== 1 || encrypted.kdf !== "PBKDF2-SHA-256" ||
+        encrypted.iterations !== KDF_ITERATIONS || encrypted.cipher !== "AES-256-GCM" ||
+        encrypted.context !== context) throw new Error("messenger_vault_format_invalid");
+    const key = await deriveAesKey(password,fromB64url(encrypted.salt));
+    const additionalData = encoder.encode(MESSENGER_VAULT_DOMAIN + context);
+    const plaintext = new Uint8Array(await crypto.subtle.decrypt(
+      {name:"AES-GCM",iv:fromB64url(encrypted.iv),additionalData},
+      key,fromB64url(encrypted.ciphertext)));
+    try { return JSON.parse(new TextDecoder().decode(plaintext)); }
+    finally { plaintext.fill(0); }
+  }
+
+  async function saveMessengerSecrets(deviceId, password, secrets) {
+    if (!activeSession) throw new Error("login_required");
+    if (typeof password !== "string" || password.length < 14) throw new Error("device_password_too_short");
+    const recordId = activeSession.oneId + ":" + deviceId;
+    const device = await dbGetDevice(recordId);
+    if (!device || !device.enrolledAtBft) throw new Error("device_not_enrolled");
+    const context = "messenger:" + recordId;
+    const encrypted = await encryptMessengerSecret(secrets,password,context);
+    await dbPutMessengerSecret({recordId,oneId:activeSession.oneId,deviceId,
+      encrypted,updatedAt:Date.now(),vaultVersion:1});
+    return {deviceId,encrypted:true};
+  }
+
+  async function loadMessengerSecrets(deviceId, password) {
+    if (!activeSession) throw new Error("login_required");
+    const recordId = activeSession.oneId + ":" + deviceId;
+    const record = await dbGetMessengerSecret(recordId);
+    if (!record) throw new Error("messenger_keys_not_found");
+    return decryptMessengerSecret(record,password,"messenger:"+recordId);
+  }
+
+  async function signProtocol(domain, value) {
+    if (!activeSession || typeof domain !== "string" || !domain ||
+        !value || typeof value !== "object" || Object.prototype.hasOwnProperty.call(value,"signature") ||
+        Object.prototype.hasOwnProperty.call(value,"bundle_signature") ||
+        Object.prototype.hasOwnProperty.call(value,"initiator_signature")) {
+      throw new Error("protocol_signing_context_invalid");
+    }
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      {name:"Ed25519"},activeSession.controllerKey,
+      encoder.encode(domain+canonical(value))));
+    return b64url(signature);
+  }
+
+  function getActiveIdentityDocument() {
+    return activeSession?.document ? structuredClone(activeSession.document) : null;
   }
 
   async function createDeviceCredential(label, devicePassword) {
@@ -506,6 +599,7 @@
     }
     activeSession = {
       oneId,
+      document: record.document,
       controllerKey,
       accessToken: session.access_token,
       expiresAt: session.expires_at,
@@ -702,6 +796,10 @@
     logout,
     signedFetch,
     createDeviceCredential,
+    saveMessengerSecrets,
+    loadMessengerSecrets,
+    signProtocol,
+    getActiveIdentityDocument,
     unlockDevice,
     signRatchetEnvelope,
     verifyRatchetEnvelope,
