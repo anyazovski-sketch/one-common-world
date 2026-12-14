@@ -727,6 +727,8 @@ def test_x3dh_handshake_requires_matching_bft_opk_claim_and_replicates_over_p2p(
     bundle = create_prekey_bundle(
         recipient, recipient_controller, X25519PrivateKey.generate(),
         one_time_prekeys={opk_id: X25519PrivateKey.generate()}, revision=3)
+    sender_bundle = create_prekey_bundle(
+        sender, sender_controller, X25519PrivateKey.generate(), revision=2)
     transcript = {
         "protocol": "ocw-one-messenger-x3dh-handshake", "version": 1,
         "session_id": "x3dh-test-session",
@@ -735,7 +737,7 @@ def test_x3dh_handshake_requires_matching_bft_opk_claim_and_replicates_over_p2p(
         "responder_signed_prekey_id": bundle["signed_prekey"]["key_id"],
         "responder_one_time_prekey_id": opk_id,
         "initiator_ephemeral_key": base64.urlsafe_b64encode(b"e" * 32).rstrip(b"=").decode(),
-        "initiator_identity_key": base64.urlsafe_b64encode(b"i" * 32).rstrip(b"=").decode(),
+        "initiator_identity_key": sender_bundle["identity_key"],
     }
     transcript["initiator_signature"] = base64.urlsafe_b64encode(
         sender_controller.sign(HANDSHAKE_DOMAIN + rfc8785.dumps(transcript))
@@ -766,9 +768,11 @@ def test_x3dh_handshake_requires_matching_bft_opk_claim_and_replicates_over_p2p(
     node = Node()
     service = BFTPrivateMessagingService(node, asyncio.new_event_loop(), lambda: {"fresh": True})
     service._fresh = lambda: {"fresh": True}
-    service.get_keys = lambda one_id: {
-        "bundle": bundle, "identity_document": recipient,
-        "available_one_time_prekey_ids": [opk_id]}
+    service.get_keys = lambda one_id: (
+        {"bundle": bundle, "identity_document": recipient,
+         "available_one_time_prekey_ids": [opk_id]}
+        if one_id == recipient["one_id"]
+        else {"bundle": sender_bundle, "identity_document": sender})
     claims = []
     service.claim_key = lambda one_id, request: (
         claims.append((one_id, dict(request))) or {"claimed": True, "bft_finalized": True})
@@ -824,7 +828,10 @@ def test_x3dh_handshake_rejects_claim_for_a_different_one_time_prekey():
         def enqueue_agent_message(self, *args): return {}
     service = BFTPrivateMessagingService(MinimalNode(), asyncio.new_event_loop(), lambda: {"fresh": True})
     service._fresh = lambda: {"fresh": True}
-    service.get_keys = lambda one_id: {"bundle": bundle, "identity_document": recipient}
+    service.get_keys = lambda one_id: (
+        {"bundle": bundle, "identity_document": recipient}
+        if one_id == recipient["one_id"]
+        else {"bundle": sender_bundle, "identity_document": sender})
     service.claim_key = lambda *args: (_ for _ in ()).throw(AssertionError("claim must not run"))
     with __import__("pytest").raises(PermissionError):
         service.send_handshake(sender["one_id"], transcript, wrong_claim, {}, {})
