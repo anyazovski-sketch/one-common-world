@@ -668,9 +668,11 @@ class BFTPrivateMessagingService:
             "one_id": recipient_one_id,
             "revision": bundle["revision"],
             "key_id": opk_id,
-            "requester_one_id": sender_one_id,
         }
-        if any(claim_request.get(key) != value for key, value in expected_claim.items()):
+        requester_doc = claim_request.get("requester_identity")
+        if (any(claim_request.get(key) != value for key, value in expected_claim.items())
+                or not isinstance(requester_doc, Mapping)
+                or requester_doc.get("one_id") != sender_one_id):
             raise PermissionError("BFT prekey claim does not match the X3DH transcript")
         claim_id = claim_request.get("claim_id")
         if not isinstance(claim_id, str) or not 16 <= len(claim_id) <= 128:
