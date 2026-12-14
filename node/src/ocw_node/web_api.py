@@ -248,7 +248,7 @@ class IdentityLoginService:
 
         if self.session_store is not None:
             if not self.session_store.consume_nonce(
-                    one_id, nonce, now + 120, now,
+                    one_id, nonce, timestamp + 120, timestamp,
                     request_envelope=signed, signature=signature):
                 raise PermissionError("signed_request_replay")
         else:
