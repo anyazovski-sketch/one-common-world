@@ -129,21 +129,21 @@
             <input id="controller-password" type="password" minlength="14" autocomplete="new-password" required>
             <label for="controller-confirmation">Повторите пароль</label>
             <input id="controller-confirmation" type="password" minlength="14" autocomplete="new-password" required>
-            <details class="guardian-setup" open>
-              <summary>Настройка трёх независимых хранителей восстановления (2 из 3)</summary>
-              <p>Для каждого хранителя задайте отдельный пароль. После создания будут скачаны три зашифрованных файла. Передайте каждый файл и его пароль отдельному доверенному хранителю. Не оставляйте все копии на одном устройстве.</p>
+            <details class="guardian-setup">
+              <summary>Настроить резервные копии сейчас (необязательно)</summary>
+              <p>Это можно пропустить. Три ключа восстановления будут созданы и зашифрованы локально паролем ONE ID. Позже вы сможете подготовить отдельные файлы для трёх доверенных хранителей. Для немедленной настройки задайте три разных пароля.</p>
               <label for="guardian-password-1">Пароль хранителя 1 (не менее 14 символов)</label>
-              <input id="guardian-password-1" type="password" minlength="14" autocomplete="new-password" required>
+              <input id="guardian-password-1" type="password" minlength="14" autocomplete="new-password">
               <label for="guardian-confirm-1">Повторите пароль хранителя 1</label>
-              <input id="guardian-confirm-1" type="password" minlength="14" autocomplete="new-password" required>
+              <input id="guardian-confirm-1" type="password" autocomplete="new-password">
               <label for="guardian-password-2">Пароль хранителя 2</label>
-              <input id="guardian-password-2" type="password" minlength="14" autocomplete="new-password" required>
+              <input id="guardian-password-2" type="password" minlength="14" autocomplete="new-password">
               <label for="guardian-confirm-2">Повторите пароль хранителя 2</label>
-              <input id="guardian-confirm-2" type="password" minlength="14" autocomplete="new-password" required>
+              <input id="guardian-confirm-2" type="password" autocomplete="new-password">
               <label for="guardian-password-3">Пароль хранителя 3</label>
-              <input id="guardian-password-3" type="password" minlength="14" autocomplete="new-password" required>
+              <input id="guardian-password-3" type="password" minlength="14" autocomplete="new-password">
               <label for="guardian-confirm-3">Повторите пароль хранителя 3</label>
-              <input id="guardian-confirm-3" type="password" minlength="14" autocomplete="new-password" required>
+              <input id="guardian-confirm-3" type="password" autocomplete="new-password">
             </details>
             <button class="primary-button" type="submit">Создать локальный ONE ID и зарегистрировать в сети <span>→</span></button>
             <small>Ключ управления будет зашифрован AES-256-GCM и сохранён в IndexedDB. Пароль не отправляется на сервер. Если API недоступен, идентификатор останется локальным до регистрации.</small>
