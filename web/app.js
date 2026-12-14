@@ -124,7 +124,7 @@
     pendingRegistrationButton.hidden = register;
     document.getElementById("identity-action-title")?.remove();
     identityNotice.textContent = register
-      ? "Создайте локальный ключ, сохраните файлы восстановления у независимых хранителей и дождитесь подтверждения BFT-регистрации."
+      ? "Создайте ONE ID за несколько шагов. Резервное восстановление можно настроить отдельно."
       : "Введите ONE ID и пароль локального хранилища. Пароль и закрытый ключ не передаются узлу.";
   }));
 
@@ -134,8 +134,10 @@
       document.getElementById("guardian-password-" + index).value);
     const guardianConfirmations = [1, 2, 3].map(index =>
       document.getElementById("guardian-confirm-" + index).value);
-    if (guardianPasswords.some((password, index) => password !== guardianConfirmations[index])) {
-      identityNotice.textContent = "Пароли хранителей не совпадают со своими подтверждениями.";
+    const recoveryFieldsUsed = guardianPasswords.some(Boolean) || guardianConfirmations.some(Boolean);
+    if (recoveryFieldsUsed && guardianPasswords.some((password, index) =>
+      !password || password !== guardianConfirmations[index])) {
+      identityNotice.textContent = "Заполните все три пароля хранителей и их подтверждения либо оставьте настройку пустой.";
       return;
     }
     const controllerPassword = document.getElementById("controller-password").value;
@@ -145,13 +147,13 @@
       return;
     }
     try {
-      identityNotice.textContent = "Генерируем ключ управления и три ключа восстановления на этом устройстве…";
+      identityNotice.textContent = "Создаём ONE ID и защищаем ключи на этом устройстве…";
       const created = await window.OCWIdentity.createIdentity({
         displayName: document.getElementById("identity-display-name").value,
         participantType: document.getElementById("identity-participant-type").value,
         controllerPassword,
         controllerConfirmation,
-        guardianPasswords
+        ...(recoveryFieldsUsed ? {guardianPasswords} : {})
       });
       const downloadContainer = document.getElementById("guardian-download-links");
       downloadContainer.replaceChildren();
@@ -174,7 +176,7 @@
       document.getElementById("identity-login-one-id").value = pendingIdentityId;
       createForm.reset();
       identityNotice.textContent = "Локальный ONE ID создан: " + pendingIdentityId +
-        ". Скачаны три зашифрованных файла хранителей. Передайте каждый файл и пароль отдельному хранителю. ";
+        ". Ключи восстановления созданы и зашифрованы локально. ";
       let base;
       try {
         base = identityApiBase();
