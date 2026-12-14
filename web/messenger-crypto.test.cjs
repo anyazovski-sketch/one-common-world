@@ -128,10 +128,10 @@ test("two browser ONE IDs complete claimed X3DH, durable Ratchet exchange and re
     {name:"Ed25519"},alicePublic,decode(claim.request_signature),
     new TextEncoder().encode("OCW-ONE-MESSENGER-PREKEY-CLAIM-V1\\n"+ocw.canonical(claimStatement))),true);
 
-  const aliceIk=await ocw.generateX25519KeyPair();
   const sessionId="two-one-id-session";
   const initiated=await ocw.initiatePrekeyHandshake({
-    localIdentity:alice.identity,localIdentityDhPrivate:aliceIk.privateKey,
+    localIdentity:alice.identity,
+    localIdentityDhPrivate:decode(aliceBundle.privateKeys.identity_private_key),
     remoteIdentity:bob.identity,remoteBundle:bobBundle.bundle,
     sessionId,signController:alice.signController,oneTimePrekeyId:opkId
   });
