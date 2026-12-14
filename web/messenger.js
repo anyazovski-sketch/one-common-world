@@ -399,7 +399,10 @@
       try { await startSecureConversation(conversation); }
       catch (error) { securityStatus.textContent = "Не удалось установить X3DH: " + error.message; }
     });
-    startButton.disabled = !activeDeviceId || Boolean(conversation.sessionId && ratchetSessions.has(conversation.sessionId));
+    const pendingHandshake = Object.values(messengerSecrets?.pending_handshakes || {})
+      .some(item => item.conversation_id === conversationId);
+    startButton.disabled = !activeDeviceId ||
+      Boolean(conversation.sessionId && ratchetSessions.has(conversation.sessionId) && !pendingHandshake);
     const refreshButton = makeButton("Обновить сообщения", "outline-button", async () => {
       try { await syncConversationMessages(conversation); }
       catch (error) { securityStatus.textContent = "Не удалось получить сообщения: " + error.message; }
@@ -418,7 +421,9 @@
     log.className = "messenger-message-log";
     conversationPanel.append(heading, id, keyState, deviceState, cryptoState, controls, log);
     renderConversationList();
-    const ready = Boolean(conversation.sessionId && ratchetSessions.has(conversation.sessionId));
+    const hasPendingHandshake = Object.values(messengerSecrets?.pending_handshakes || {})
+      .some(item => item.conversation_id === conversationId);
+    const ready = Boolean(conversation.sessionId && ratchetSessions.has(conversation.sessionId) && !hasPendingHandshake);
     composerInput.disabled = !ready;
     composerButton.disabled = !ready;
     composerInput.placeholder = ready ? "Зашифрованное сообщение…" : "Сначала установите защищённую сессию";
