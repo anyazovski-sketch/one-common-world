@@ -757,9 +757,18 @@ class BFTPrivateMessagingService:
             raise ValueError("ciphertext is missing or too large")
         if not isinstance(envelope.get("dh"), str) or not isinstance(envelope.get("nonce"), str):
             raise ValueError("ratchet public key and nonce are required")
-        self._decode_b64(envelope["dh"], 32)
-        self._decode_b64(envelope["nonce"], 12)
-        ciphertext = self._decode_b64(envelope["ciphertext"])
+        try:
+            self._decode_b64(envelope["dh"], 32)
+        except ValueError as exc:
+            raise ValueError("invalid envelope dh encoding") from exc
+        try:
+            self._decode_b64(envelope["nonce"], 12)
+        except ValueError as exc:
+            raise ValueError("invalid envelope nonce encoding") from exc
+        try:
+            ciphertext = self._decode_b64(envelope["ciphertext"])
+        except ValueError as exc:
+            raise ValueError("invalid envelope ciphertext encoding") from exc
         if not 16 <= len(ciphertext) <= 131072:
             raise ValueError("ciphertext length is outside the permitted range")
         signature = self._decode_b64(envelope.get("signature"), 64)
