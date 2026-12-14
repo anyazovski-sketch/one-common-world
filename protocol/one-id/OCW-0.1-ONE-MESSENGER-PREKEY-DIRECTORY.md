@@ -23,10 +23,13 @@ public bundle JSON and one-time-prekey claim state only.
 
 ## P2P operations
 
-- `agent.prekey.publish`: publishes a bundle only after fresh BFT quorum
-  verification and exact equality with the current ONE ID registry document.
-- `agent.prekey.get`: returns the signed bundle only after the same freshness
-  and identity-revision checks.
+- `agent.prekey.publish`: submits the controller-signed public bundle as a
+  BFT application command after fresh quorum verification and exact equality
+  with the current ONE ID registry document. The finalized command commits the
+  bundle, identity document and canonical bundle hash into replicated state.
+- `agent.prekey.get`: reads the BFT-replayed bundle projection and subtracts
+  the BFT claim journal from its one-time-prekey inventory. A validator that
+  has not replayed the finalized publication cannot advertise the bundle.
 - `agent.prekey.claim`: submits a deterministic BFT application command.
   The command carries the signed public bundle, current target and requester
   ONE ID documents, the requested key coordinates, unique claim ID and the
@@ -38,14 +41,17 @@ public bundle JSON and one-time-prekey claim state only.
   journal records the claim coordinates and public key, not private key
   material. Replaying the same claim ID is idempotent; a different claim ID
   for an already consumed (ONE ID, revision, key ID) is rejected.
-- Prekey lookup subtracts the BFT-replicated claimed-ID set from the locally
-  stored signed bundle inventory. Validator replicas apply the same command
-  at the same epoch/height and reject a conflicting value at an occupied slot.
+- Prekey lookup subtracts the BFT-replicated claimed-ID set from the
+  BFT-published signed bundle inventory. Validator replicas apply publication
+  and claim commands at the same epoch/height and reject conflicting values.
 
-The local SQLite database is now only a replica projection/cache. It is not
-the authority for consumption. A node must have a fresh BFT quorum and a
-matching finalized certificate before accepting a new claim. Historical
-certificate replay rebuilds the claim projection after restart or failover.
+The BFT SQLite projection contains both published public bundles and claim
+state. It is rebuilt by replaying finalized certificates; the older
+`AgentPrekeyDirectory` local store is retained only for legacy compatibility
+and is not consulted by the P2P publication, lookup or claim handlers. The
+projection is not itself the authority: the BFT certificates are. A node must
+have a fresh BFT quorum and matching finalized certificate before accepting
+a new publication or claim.
 
 ## Initial handshake and Double Ratchet
 
@@ -89,9 +95,9 @@ component-level qualification, not yet a live multi-host network test.
 The BFT claim command is validated at proposal time and again during
 certificate replay/application. The command ID is bound to its digest and
 BFT position; the claim key is uniquely constrained by recipient ONE ID,
-bundle revision and one-time-prekey ID. The first finalized claim also
-anchors the canonical signed bundle hash for that (ONE ID, revision); later
-claims cannot substitute a different bundle under the same revision.
+bundle revision and one-time-prekey ID. A finalized publication anchors the canonical signed bundle hash for that
+(ONE ID, revision); claims cannot substitute a different bundle under the
+same revision.
 Distinct validators maintain separate SQLite projections, while consensus
 finality determines the single accepted claim. The automated replica test
 applies one identical command to two independent databases and checks that a
