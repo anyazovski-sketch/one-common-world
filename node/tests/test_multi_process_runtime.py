@@ -6,6 +6,8 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -18,7 +20,7 @@ def _free_base_port():
     for base in range(21000, 50000, 7):
         sockets = []
         try:
-            for port in range(base, base + 4):
+            for port in range(base, base + 5):
                 sock = socket.socket()
                 sock.bind(("127.0.0.1", port))
                 sockets.append(sock)
@@ -58,11 +60,22 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
     env["PYTHONPATH"] = source_root + os.pathsep + env.get("PYTHONPATH", "")
     processes = []
     try:
-        for node in document["nodes"]:
+        api_port = document["nodes"][0]["p2p_port"] + 4
+        api_origin = "http://127.0.0.1:8000"
+        for index, node in enumerate(document["nodes"]):
+            command = [
+                sys.executable, "-m", "ocw_node.multi_process_runtime",
+                "run-validator", "--manifest", str(manifest),
+                "--validator-id", node["validator_id"],
+            ]
+            if index == 0:
+                command.extend([
+                    "--api-port", str(api_port),
+                    "--allow-origin", api_origin,
+                    "--api-refresh-interval", "1",
+                ])
             process = subprocess.Popen(
-                [sys.executable, "-m", "ocw_node.multi_process_runtime",
-                 "run-validator", "--manifest", str(manifest),
-                 "--validator-id", node["validator_id"]],
+                command,
                 cwd=str(Path(__file__).resolve().parents[2]),
                 env=env,
                 stdout=subprocess.DEVNULL,
@@ -86,8 +99,45 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
             else:
                 pytest.fail("validator did not open P2P listener: " + str(address))
 
+        # The elected API validator exposes the same live node/BFT/P2P services
+        # on loopback; CORS is restricted to the explicitly configured browser origin.
+        health_deadline = time.monotonic() + 10
+        health_headers = None
+        while time.monotonic() < health_deadline:
+            try:
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{api_port}/health",
+                    headers={"Origin": api_origin},
+                )
+                with urllib.request.urlopen(request, timeout=1) as response:
+                    health_headers = dict(response.headers)
+                    health = json.loads(response.read())
+                if health.get("ok") is True:
+                    break
+            except (OSError, urllib.error.URLError):
+                time.sleep(0.1)
+        assert health_headers is not None, "browser API did not start on the elected local validator"
+        assert health_headers.get("Access-Control-Allow-Origin") == api_origin
+
         result = asyncio.run(propose_demo(manifest, timeout=20))
         one_id = result["one_id"]
+
+        # Wait for the browser status monitor to observe a fresh 3-of-4 BFT/P2P quorum.
+        status_deadline = time.monotonic() + 15
+        status = {}
+        while time.monotonic() < status_deadline:
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{api_port}/v1/network/status",
+                headers={"Origin": api_origin},
+            )
+            with urllib.request.urlopen(request, timeout=2) as response:
+                status = json.loads(response.read())
+            if status.get("state") == "quorum_verified":
+                break
+            time.sleep(0.2)
+        assert status.get("state") == "quorum_verified", status
+        assert status.get("quorum") == 3
+        assert len(status.get("matching_validators", [])) >= 3
         assert result["genesis_height"] == 0
         assert len(result["genesis_finalized_by"]) == 4
         genesis_hashes = set()
