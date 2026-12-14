@@ -30,6 +30,8 @@ ocw-agent-runtime = "ocw_node.agent_runtime_cli:main"
 ocw-network-bootstrap = "ocw_node.public_network_bootstrap:main"
 ocw-operator-check = "ocw_node.operator_control:main"
 
+nocw-public-node = "ocw_node.public_runtime:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
