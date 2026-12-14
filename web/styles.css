@@ -97,3 +97,12 @@
 .messenger-active-conversation p{font-size:12px;line-height:1.6;color:#68756b}
 .messenger-active-conversation .notice-box{margin-top:18px}
 @media(max-width:760px){.messenger-search-row{flex-direction:column}.messenger-result-card .outline-button{margin-left:0;width:100%}}
+
+.messenger-device-enroll{display:grid;gap:8px;padding:18px;border:1px solid var(--line);border-radius:10px;background:#fbfcfa;margin:0 0 18px}
+.messenger-device-enroll strong{font:700 13px 'Manrope',sans-serif}
+.messenger-device-enroll p{margin:6px 0 8px;font-size:11px;line-height:1.6;color:#6d796f}
+.messenger-device-enroll label{font-size:11px;font-weight:600;color:var(--ink)}
+.messenger-device-enroll input{width:100%;border:1px solid var(--line);border-radius:8px;padding:11px;font:13px 'DM Sans',sans-serif}
+.messenger-device-enroll button{justify-self:start}
+.messenger-device-enroll .messenger-search-status[data-state="error"]{color:#a13d36}
+.messenger-device-enroll .messenger-search-status[data-state="success"]{color:#286b49}
