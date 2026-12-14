@@ -128,6 +128,60 @@
       : "Введите ONE ID и пароль локального хранилища. Пароль и закрытый ключ не передаются узлу.";
   }));
 
+
+  const emailFields = document.getElementById("identity-email-fields");
+  const emailInput = document.getElementById("identity-email");
+  const emailCodeFields = document.getElementById("identity-email-code-fields");
+  const emailCodeInput = document.getElementById("identity-email-code");
+  const emailStatus = document.getElementById("identity-email-status");
+  let verifiedEmailToken = null;
+  let verifiedEmailAddress = null;
+  document.getElementById("identity-participant-type").addEventListener("change", event => {
+    const human = event.target.value === "human";
+    emailFields.hidden = !human;
+    emailInput.required = human;
+    verifiedEmailToken = null;
+    verifiedEmailAddress = null;
+    emailCodeFields.hidden = true;
+  });
+  document.getElementById("identity-email-send-code").addEventListener("click", async () => {
+    try {
+      const base = identityApiBase();
+      const email = emailInput.value.trim().toLowerCase();
+      emailStatus.textContent = "Отправляем код подтверждения…";
+      const response = await fetch(base + "/v1/identity/email/request-code", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({email}), cache: "no-store", credentials: "omit"
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "email_delivery_failed");
+      verifiedEmailToken = null;
+      verifiedEmailAddress = null;
+      emailCodeFields.hidden = false;
+      emailStatus.textContent = "Код отправлен. Он действует 10 минут.";
+    } catch (error) { emailStatus.textContent = identityMessage(error); }
+  });
+  document.getElementById("identity-email-verify-code").addEventListener("click", async () => {
+    try {
+      const base = identityApiBase();
+      const email = emailInput.value.trim().toLowerCase();
+      const response = await fetch(base + "/v1/identity/email/verify-code", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({email, code: emailCodeInput.value.trim()}),
+        cache: "no-store", credentials: "omit"
+      });
+      const result = await response.json();
+      if (!response.ok || !result.verified) throw new Error(result.error || "email_code_rejected");
+      verifiedEmailToken = result.delivery_token;
+      verifiedEmailAddress = email;
+      emailStatus.textContent = "Почта подтверждена. Теперь можно создать ONE ID.";
+    } catch (error) {
+      verifiedEmailToken = null;
+      verifiedEmailAddress = null;
+      emailStatus.textContent = identityMessage(error);
+    }
+  });
+
   createForm.addEventListener("submit", async event => {
     event.preventDefault();
     const guardianPasswords = [1, 2, 3].map(index =>
@@ -139,6 +193,10 @@
       !password || password !== guardianConfirmations[index])) {
       identityNotice.textContent = "Заполните все три пароля хранителей и их подтверждения либо оставьте настройку пустой.";
       return;
+    }
+    const isHuman = document.getElementById("identity-participant-type").value === "human";
+    if (isHuman && (!verifiedEmailToken || verifiedEmailAddress !== emailInput.value.trim().toLowerCase())) {
+      identityNotice.textContent = "Сначала подтвердите электронную почту."; return;
     }
     const controllerPassword = document.getElementById("controller-password").value;
     const controllerConfirmation = document.getElementById("controller-confirmation").value;
@@ -189,8 +247,32 @@
       const result = await window.OCWIdentity.registerIdentity(base, created.document);
       pendingRegistrationButton.hidden = true;
       identityNotice.textContent = "ONE ID зарегистрирован и подтверждён BFT-реестром: " +
-        result.one_id + (Number.isInteger(result.height) ? " · высота " + result.height : "") +
-        ". Теперь выполните вход с заданным паролем.";
+        result.one_id + (Number.isInteger(result.height) ? " · высота " + result.height : "") + ".";
+      if (isHuman && verifiedEmailToken) {
+        const files = await window.OCWIdentity.exportRecoveryGuardianFilesForEmail(
+          created.document.one_id, controllerPassword);
+        const encodedFiles = [];
+        for (const file of files) {
+          const blob = await fetch(file.url).then(response => response.blob());
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          let binary = "";
+          for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+          }
+          encodedFiles.push({filename: file.filename, content_base64: btoa(binary)});
+        }
+        const delivery = await fetch(base + "/v1/identity/email/send-recovery", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({email: verifiedEmailAddress, delivery_token: verifiedEmailToken,
+            one_id: created.document.one_id, files: encodedFiles}),
+          cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(20000)
+        });
+        const deliveryResult = await delivery.json();
+        if (!delivery.ok || !deliveryResult.sent) throw new Error(deliveryResult.error || "recovery_email_failed");
+        verifiedEmailToken = null;
+        identityNotice.textContent += " Три зашифрованных файла отправлены на подтверждённую почту. Пароль к файлам не отправлялся.";
+      }
+      identityNotice.textContent += " Теперь выполните вход с заданным паролем.";
       notify("ONE ID зарегистрирован в BFT-реестре.");
       createForm.hidden = true;
       loginForm.hidden = false;
