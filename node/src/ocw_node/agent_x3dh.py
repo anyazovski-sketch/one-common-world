@@ -86,6 +86,7 @@ def create_prekey_bundle(identity: Mapping[str, Any],
         controller_key.sign(SPK_DOMAIN + rfc8785.dumps(unsigned_spk)))}
     unsigned = {
         "protocol": "ocw-one-messenger-prekey-bundle", "version": 1,
+        "claim_protocol": "ocw-bft-prekey-claims-v1",
         "one_id": identity["one_id"], "revision": revision,
         "identity_key": _b64e(_pub(identity_dh_key)),
         "signed_prekey": spk_record,
@@ -100,7 +101,10 @@ def verify_prekey_bundle(bundle: Mapping[str, Any],
                          identity: Mapping[str, Any]) -> bool:
     required = {"protocol", "version", "one_id", "revision", "identity_key",
                 "signed_prekey", "one_time_prekeys", "bundle_signature"}
-    if not isinstance(bundle, Mapping) or set(bundle) != required:
+    allowed = required | {"claim_protocol"}
+    if not isinstance(bundle, Mapping) or not required.issubset(bundle) or not set(bundle).issubset(allowed):
+        return False
+    if "claim_protocol" in bundle and bundle["claim_protocol"] != "ocw-bft-prekey-claims-v1":
         return False
     if not verify_one_id(identity) or bundle.get("one_id") != identity.get("one_id"):
         return False
