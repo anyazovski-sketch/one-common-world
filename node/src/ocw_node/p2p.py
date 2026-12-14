@@ -1288,9 +1288,21 @@ class P2PNode:
             return self.agent_device_registry.status(one_id, device_id)
         if message_type == "agent.messaging-key.publish":
             self._require_bootstrap_ready()
+            bundle = payload.get("bundle")
+            identity_document = payload.get("identity_document")
             try:
-                return self.agent_messaging_keys.publish(
-                    payload.get("bundle"), payload.get("identity_document"))
+                # A valid controller signature alone is not enough: the key
+                # must be attached to the current BFT-finalized ONE ID record.
+                await self.require_fresh_bft_state()
+                one_id = bundle.get("one_id") if isinstance(bundle, Mapping) else None
+                current = self.registry.get_current(one_id) if isinstance(one_id, str) else None
+                if (not isinstance(identity_document, Mapping)
+                        or not isinstance(current, Mapping)
+                        or dict(current) != dict(identity_document)):
+                    raise P2PError("messaging key publication requires the current BFT-registered ONE ID")
+                return self.agent_messaging_keys.publish(bundle, identity_document)
+            except P2PError:
+                raise
             except Exception as exc:
                 raise P2PError("messaging key publication rejected: " + str(exc)) from exc
         if message_type == "agent.messaging-key.get":
@@ -1299,8 +1311,16 @@ class P2PNode:
             if not isinstance(one_id, str) or not one_id:
                 raise P2PError("messaging key lookup requires ONE ID")
             try:
+                await self.require_fresh_bft_state()
+                current = self.registry.get_current(one_id)
                 result = self.agent_messaging_keys.get(one_id)
+                if result is not None and (
+                        not isinstance(current, Mapping)
+                        or dict(current) != result.get("identity_document")):
+                    raise P2PError("messaging key is not anchored to the current BFT identity revision")
                 return {"result": result}
+            except P2PError:
+                raise
             except Exception as exc:
                 raise P2PError("messaging key lookup failed: " + str(exc)) from exc
         if message_type == "agent.delivery.export":
