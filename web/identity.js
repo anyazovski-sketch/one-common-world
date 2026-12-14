@@ -7,7 +7,9 @@
   "use strict";
 
   const DB_NAME = "ocw-one-id";
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
+  const DEVICE_STORE = "devices";
+  const DEVICE_DOMAIN = "OCW-ONE-ID-DEVICE-CREDENTIAL-V1\\n";
   const STORE = "identities";
   const KDF_ITERATIONS = 310000;
   const DOC_DOMAIN = "OCW-ONE-ID-DOC-V1\n";
@@ -85,6 +87,7 @@
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, {keyPath: "oneId"});
+        if (!db.objectStoreNames.contains(DEVICE_STORE)) db.createObjectStore(DEVICE_STORE, {keyPath: "recordId"});
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error || new Error("indexeddb_open_failed"));
@@ -118,6 +121,95 @@
     } finally {
       db.close();
     }
+  }
+
+  async function dbPutDevice(record) {
+    const db = await openDatabase();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(DEVICE_STORE, "readwrite");
+        tx.objectStore(DEVICE_STORE).put(record);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error("device_vault_write_failed"));
+        tx.onabort = () => reject(tx.error || new Error("device_vault_write_aborted"));
+      });
+    } finally { db.close(); }
+  }
+
+  async function dbGetDevice(recordId) {
+    const db = await openDatabase();
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction(DEVICE_STORE, "readonly").objectStore(DEVICE_STORE).get(recordId);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error || new Error("device_vault_read_failed"));
+      });
+    } finally { db.close(); }
+  }
+
+  async function createDeviceCredential(label, devicePassword) {
+    requireCrypto();
+    if (!activeSession) throw new Error("login_required");
+    if (typeof label !== "string" || !label.trim() || label.trim().length > 128) {
+      throw new Error("invalid_device_label");
+    }
+    if (typeof devicePassword !== "string" || devicePassword.length < 14) {
+      throw new Error("device_password_too_short");
+    }
+    const oneId = activeSession.oneId;
+    const pair = await crypto.subtle.generateKey({name: "Ed25519"}, true, ["sign", "verify"]);
+    const publicText = await publicKeyText(pair.publicKey);
+    const deviceId = "device-" + base32(randomBytes(16));
+    const unsigned = {
+      protocol: "ocw-one-id-device",
+      version: 1,
+      one_id: oneId,
+      device_id: deviceId,
+      label: label.trim(),
+      device_signing_public_key: publicText,
+      created_at: Math.floor(Date.now() / 1000)
+    };
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      {name: "Ed25519"}, activeSession.controllerKey,
+      encoder.encode(DEVICE_DOMAIN + canonical(unsigned))));
+    const credential = {...unsigned, controller_signature: b64url(signature)};
+    const privatePkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+    let encryptedPrivateKey;
+    try {
+      encryptedPrivateKey = await encryptPkcs8(
+        privatePkcs8, devicePassword, "device:" + oneId + ":" + deviceId);
+    } finally {
+      privatePkcs8.fill(0);
+    }
+    await dbPutDevice({
+      recordId: oneId + ":" + deviceId,
+      oneId,
+      deviceId,
+      credential,
+      encryptedPrivateKey,
+      enrolledAtBft: null,
+      vaultVersion: 1
+    });
+    return {credential, deviceId, storedLocally: true, enrolled: false};
+  }
+
+  async function markDeviceEnrolled(deviceId, bftResult) {
+    if (!activeSession) throw new Error("login_required");
+    if (!bftResult || !["finalized", "already_finalized"].includes(bftResult.status)) {
+      throw new Error("device_enrollment_not_finalized");
+    }
+    const recordId = activeSession.oneId + ":" + deviceId;
+    const record = await dbGetDevice(recordId);
+    if (!record) throw new Error("device_vault_record_missing");
+    await dbPutDevice({...record, enrolledAtBft: Date.now(), bftResult});
+    return {deviceId, enrolled: true};
+  }
+
+  async function getEnrolledDeviceCredential(deviceId) {
+    if (!activeSession) throw new Error("login_required");
+    const record = await dbGetDevice(activeSession.oneId + ":" + deviceId);
+    if (!record || !record.enrolledAtBft) throw new Error("device_not_enrolled");
+    return record.credential;
   }
 
   async function deriveAesKey(password, salt) {
@@ -551,6 +643,9 @@
     recoverIdentity,
     logout,
     signedFetch,
+    createDeviceCredential,
+    markDeviceEnrolled,
+    getEnrolledDeviceCredential,
     getActiveOneId: () => activeSession ? activeSession.oneId : null
   });
 })();
