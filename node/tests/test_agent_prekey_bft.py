@@ -43,13 +43,14 @@ def build_command(alice, alice_key, bob, bob_key, claim_id, command_id, bundle=N
     }
 
 
-def publish_bundle(registry, identity, bundle, epoch=3, height=43):
-    command = {
-        "operation": "agent.prekey.publish",
-        "command_id": "publish-" + secrets.token_urlsafe(24),
-        "bundle": bundle,
-        "identity_document": identity,
-    }
+def publish_bundle(registry, identity, bundle, epoch=3, height=43, command=None):
+    if command is None:
+        command = {
+            "operation": "agent.prekey.publish",
+            "command_id": "publish-" + secrets.token_urlsafe(24),
+            "bundle": bundle,
+            "identity_document": identity,
+        }
     digest = value_digest(command)
     assert registry.validate_consensus_command(epoch, height, command, digest)
     assert registry.apply_consensus_command(epoch, height, command, digest)
@@ -65,8 +66,8 @@ def test_bft_prekey_claim_is_replicated_and_rejects_conflicting_claims(tmp_path)
     replica_b = BFTAgentPrekeyClaimRegistry(tmp_path / "validator-b.sqlite3", identity_registry)
     command = build_command(alice, alice_key, bob, bob_key,
                             "claim-idempotent-000001", "command-idempotent-000001")
-    publish_bundle(replica_a, bob, command["bundle"], height=43)
-    publish_bundle(replica_b, bob, command["bundle"], height=43)
+    publication = publish_bundle(replica_a, bob, command["bundle"], height=43)
+    publish_bundle(replica_b, bob, command["bundle"], height=43, command=publication)
     assert replica_a.get_published_bundle(bob["one_id"]) == replica_b.get_published_bundle(bob["one_id"])
     digest = value_digest(command)
 
@@ -78,6 +79,13 @@ def test_bft_prekey_claim_is_replicated_and_rejects_conflicting_claims(tmp_path)
         bob["one_id"], 1, "opk-shared")
     assert replica_a.claimed_ids(bob["one_id"], 1) == {"opk-shared"}
     assert replica_b.claimed_ids(bob["one_id"], 1) == {"opk-shared"}
+
+    restarted = BFTAgentPrekeyClaimRegistry(tmp_path / "validator-restarted.sqlite3",
+                                             identity_registry)
+    assert restarted.apply_consensus_command(3, 43, publication, value_digest(publication))
+    assert restarted.apply_consensus_command(3, 44, command, digest)
+    assert restarted.get_published_bundle(bob["one_id"]) == replica_a.get_published_bundle(bob["one_id"])
+    assert restarted.claimed_ids(bob["one_id"], 1) == {"opk-shared"}
 
     conflicting = build_command(alice, alice_key, bob, bob_key,
                                  "claim-conflict-000002", "command-conflict-000002",
