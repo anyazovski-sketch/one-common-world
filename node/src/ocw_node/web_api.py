@@ -544,6 +544,12 @@ class BFTPrivateMessagingService:
             raise ValueError("ciphertext is missing or too large")
         if not isinstance(envelope.get("dh"), str) or not isinstance(envelope.get("nonce"), str):
             raise ValueError("ratchet public key and nonce are required")
+        self._decode_b64(envelope["dh"], 32)
+        self._decode_b64(envelope["nonce"], 12)
+        ciphertext = self._decode_b64(envelope["ciphertext"])
+        if not 16 <= len(ciphertext) <= 131072:
+            raise ValueError("ciphertext length is outside the permitted range")
+        signature = self._decode_b64(envelope.get("signature"), 64)
 
         sender_identity, sender_credential = self._active_device(sender_one_id, sender_credential)
         recipient_identity, recipient_credential = self._active_device(recipient_one_id, recipient_credential)
@@ -554,7 +560,7 @@ class BFTPrivateMessagingService:
         public_key = Ed25519PublicKey.from_public_bytes(
             self._decode_b64(sender_credential["device_signing_public_key"], 32))
         try:
-            public_key.verify(self._decode_b64(envelope["signature"], 64),
+            public_key.verify(signature,
                               RATCHET_DOMAIN + rfc8785.dumps(unsigned))
         except Exception as exc:
             raise PermissionError("Double Ratchet sender signature is invalid") from exc
