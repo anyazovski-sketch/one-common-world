@@ -110,10 +110,14 @@ test("browser Double Ratchet exchanges messages in both directions and rotates D
   });
   const first=await a.encrypt(new TextEncoder().encode("hello Bob"));
   assert.equal(new TextDecoder().decode(await b.decrypt(first)),"hello Bob");
+  const backup=a.exportState();
+  const restored=ocw.DoubleRatchetSession.restoreState(backup,{
+    signLocal:alice.signController,verifyPeer:bob.verifyPeer
+  });
   const reply=await b.encrypt(new TextEncoder().encode("hello Alice"));
-  assert.equal(new TextDecoder().decode(await a.decrypt(reply)),"hello Alice");
-  await a.rotateSendingKey();
-  const rotated=await a.encrypt(new TextEncoder().encode("rotated Alice key"));
+  assert.equal(new TextDecoder().decode(await restored.decrypt(reply)),"hello Alice");
+  await restored.rotateSendingKey();
+  const rotated=await restored.encrypt(new TextEncoder().encode("rotated Alice key"));
   assert.equal(new TextDecoder().decode(await b.decrypt(rotated)),"rotated Alice key");
 });
 
