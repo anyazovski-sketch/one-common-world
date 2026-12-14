@@ -41,7 +41,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.device.status", "network.discovery.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.prekey.publish", "agent.prekey.get", "agent.prekey.claim", "agent.device.status", "network.discovery.get"}
 
 
 class P2PError(ValueError):
@@ -609,8 +609,10 @@ class P2PNode:
         self.state_db = str(state_db)
         from .agent_reliable_delivery import AgentReliableMessageStore
         from .agent_e2ee import AgentMessagingKeyDirectory
+        from .agent_prekey_store import AgentPrekeyDirectory
         self.agent_delivery = AgentReliableMessageStore(self.state_db + ".agent-delivery.sqlite3")
         self.agent_messaging_keys = AgentMessagingKeyDirectory(self.state_db + ".agent-messaging-keys.sqlite3")
+        self.agent_prekeys = AgentPrekeyDirectory(self.state_db + ".agent-prekeys.sqlite3")
         self.configure_validator_attestation_service()
         self.server = None
         self._web_api_task = None
@@ -1323,6 +1325,69 @@ class P2PNode:
                 raise
             except Exception as exc:
                 raise P2PError("messaging key lookup failed: " + str(exc)) from exc
+        if message_type == "agent.prekey.publish":
+            self._require_bootstrap_ready()
+            bundle, identity = payload.get("bundle"), payload.get("identity_document")
+            try:
+                await self.require_fresh_bft_state()
+                one_id = bundle.get("one_id") if isinstance(bundle, Mapping) else None
+                current = self.registry.get_current(one_id) if isinstance(one_id, str) else None
+                if not isinstance(identity, Mapping) or not isinstance(current, Mapping) or dict(current) != dict(identity):
+                    raise P2PError("prekey publication requires the current BFT-finalized ONE ID")
+                return self.agent_prekeys.publish(bundle, identity)
+            except P2PError:
+                raise
+            except Exception as exc:
+                raise P2PError("prekey publication rejected: " + str(exc)) from exc
+        if message_type == "agent.prekey.get":
+            self._require_bootstrap_ready()
+            one_id = payload.get("one_id")
+            if not isinstance(one_id, str) or not one_id:
+                raise P2PError("prekey lookup requires ONE ID")
+            try:
+                await self.require_fresh_bft_state()
+                current = self.registry.get_current(one_id)
+                result = self.agent_prekeys.get(one_id)
+                if result is not None and (not isinstance(current, Mapping)
+                        or dict(current) != result.get("identity_document")):
+                    raise P2PError("prekey bundle is not anchored to the current BFT identity revision")
+                return {"result": result}
+            except P2PError:
+                raise
+            except Exception as exc:
+                raise P2PError("prekey lookup rejected: " + str(exc)) from exc
+        if message_type == "agent.prekey.claim":
+            self._require_bootstrap_ready()
+            try:
+                await self.require_fresh_bft_state()
+                one_id, revision = payload.get("one_id"), payload.get("revision")
+                requester = payload.get("requester_identity")
+                claim_id, key_id = payload.get("claim_id"), payload.get("key_id")
+                signature = payload.get("request_signature")
+                target = self.agent_prekeys.get(one_id) if isinstance(one_id, str) else None
+                current_target = self.registry.get_current(one_id) if isinstance(one_id, str) else None
+                if (target is None or not isinstance(current_target, Mapping)
+                        or dict(current_target) != target["identity_document"]):
+                    raise P2PError("target prekey bundle is not current in BFT registry")
+                if not isinstance(requester, Mapping) or not isinstance(requester.get("one_id"), str):
+                    raise P2PError("prekey claim requires a signed requester ONE ID")
+                current_requester = self.registry.get_current(requester["one_id"])
+                if not isinstance(current_requester, Mapping) or dict(current_requester) != dict(requester):
+                    raise P2PError("requester identity is not current in BFT registry")
+                from .one_id import verify_one_id, _public_key_from_text
+                import base64
+                statement = {"one_id": one_id, "revision": revision, "key_id": key_id,
+                             "claim_id": claim_id, "requester_one_id": requester["one_id"]}
+                if not verify_one_id(requester):
+                    raise P2PError("requester ONE ID signature is invalid")
+                raw_sig = base64.urlsafe_b64decode(signature + "=" * ((4 - len(signature) % 4) % 4))
+                _public_key_from_text(requester["controller"]["public_key"]).verify(
+                    raw_sig, b"OCW-ONE-MESSENGER-PREKEY-CLAIM-V1\\n" + rfc8785.dumps(statement))
+                return self.agent_prekeys.claim(one_id, revision, key_id, claim_id)
+            except P2PError:
+                raise
+            except Exception as exc:
+                raise P2PError("prekey claim rejected: " + str(exc)) from exc
         if message_type == "agent.delivery.export":
             self._require_bootstrap_ready()
             one_id, stream_id = payload.get("one_id"), payload.get("stream_id")
