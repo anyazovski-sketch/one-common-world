@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 import base64
+import secrets
 
 import pytest
 import rfc8785
@@ -45,7 +46,7 @@ def build_command(alice, alice_key, bob, bob_key, claim_id, command_id, bundle=N
 def publish_bundle(registry, identity, bundle, epoch=3, height=43):
     command = {
         "operation": "agent.prekey.publish",
-        "command_id": f"publish-{identity['one_id']}-{height}",
+        "command_id": "publish-" + secrets.token_urlsafe(24),
         "bundle": bundle,
         "identity_document": identity,
     }
