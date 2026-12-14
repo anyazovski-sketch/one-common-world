@@ -140,6 +140,10 @@ def test_alice_bob_ciphertext_survives_live_tcp_node_failure_and_auto_failover(t
 
             # Hard-stop the active server. ping_or_recover must establish a new
             # cryptographically signed TCP session to node B without caller help.
+            # Close the established TCP stream as well as the listener: closing
+            # an asyncio server stops new accepts but does not kill existing sockets.
+            first_session.writer.close()
+            await first_session.writer.wait_closed()
             await nodes[0].close()
             second_session = await failover.ping_or_recover()
             assert second_session is not first_session
@@ -188,4 +192,4 @@ def test_alice_bob_ciphertext_survives_live_tcp_node_failure_and_auto_failover(t
                 except Exception:
                     pass
 
-    asyncio.run(scenario())
+    asyncio.run(asyncio.wait_for(scenario(), timeout=60))
