@@ -146,6 +146,13 @@
     await commitMessengerVault(completed);
     return result;
   }
+  async function retryPendingEnvelope(conversation) {
+    const sessionId = conversation?.sessionId;
+    const pending = sessionId && messengerSecrets?.pending_outbox?.[sessionId];
+    if (!pending) throw new Error("Нет сохранённого конверта для повтора.");
+    await sendPendingEnvelope(sessionId, pending);
+    securityStatus.textContent = "Ранее сохранённый зашифрованный конверт передан в P2P-очередь.";
+  }
   async function sendMessage(messageText) {
     const conversation = conversations.get(activeConversationId);
     if (!conversation?.sessionId) throw new Error("Сначала установите защищённую сессию X3DH.");
@@ -154,6 +161,7 @@
     if (!session) throw new Error("Ratchet-сессия не восстановлена; разблокируйте устройство.");
     messengerSecrets.pending_outbox ||= {};
     let pending = messengerSecrets.pending_outbox[sessionId];
+    if (pending) throw new Error("Есть сохранённый недоставленный конверт. Используйте «Повторить отправку».");
     if (!pending) {
       const peerCredential = messengerSecrets.peer_device_credentials[sessionId];
       let envelope = null;
@@ -396,6 +404,10 @@
         try { await syncConversationMessages(conversation); }
         catch (error) { securityStatus.textContent = "Не удалось получить сообщения: " + error.message; }
         activateConversation(conversationId);
+      }),
+      makeButton("Повторить сохранённую отправку", "outline-button", async () => {
+        try { await retryPendingEnvelope(conversation); }
+        catch (error) { securityStatus.textContent = "Повтор не выполнен: " + error.message; }
       })
     );
     const log = document.createElement("div");
