@@ -49,8 +49,11 @@ def test_two_independent_nodes_x3dh_ratchet_delivery_ack_and_restart(tmp_path):
     alice_pass = "alice device vault passphrase"
     bob_pass = "bob device vault passphrase"
 
-    envelope = alice_vault.send_and_persist(
-        alice_ratchet, alice_pass, b"hello from Alice")["envelope"]
+    sent = alice_vault.send_and_persist(
+        alice_ratchet, alice_pass, b"hello from Alice")
+    envelope = sent["envelope"]
+    local_outbox = alice_vault.pending_outbox("alice-bob-session-1")
+    assert local_outbox[0]["message_id"] == sent["message_id"]
     queued = alice_outbox.enqueue(
         bob["one_id"], "direct:alice-bob-session-1", "msg-0001", envelope)
     delivery = {
@@ -66,20 +69,30 @@ def test_two_independent_nodes_x3dh_ratchet_delivery_ack_and_restart(tmp_path):
         receipt["ack"]["payload_hash"]) is True
     assert bob_vault.receive_and_persist(
         bob_ratchet, bob_pass, envelope) == b"hello from Alice"
+    # Simulate crash after ratchet commit but before the inbox processed marker.
+    assert bob_vault.receive_and_persist(
+        bob_ratchet, bob_pass, envelope) is None
     processed = bob_inbox.process_message_once(
         bob["one_id"], delivery["stream_id"], delivery["sequence"],
         lambda db, context: {"decrypted": True})
     assert processed["duplicate"] is False
+    assert alice_vault.acknowledge_outbox(
+        "alice-bob-session-1", sent["message_id"],
+        local_outbox[0]["envelope_hash"]) is True
+    assert alice_vault.pending_outbox("alice-bob-session-1") == []
 
     # Simulate both processes restarting: only encrypted vault backups survive.
     alice_restored = alice_vault.restore(
         "alice-bob-session-1", alice_pass, alice_sign, bob_sign.public_key())
     bob_restored = bob_vault.restore(
         "alice-bob-session-1", bob_pass, bob_sign, alice_sign.public_key())
-    reply = bob_vault.send_and_persist(
-        bob_restored, bob_pass, b"hello back from Bob")["envelope"]
+    reply_result = bob_vault.send_and_persist(
+        bob_restored, bob_pass, b"hello back from Bob")
+    reply = reply_result["envelope"]
     assert alice_vault.receive_and_persist(
         alice_restored, alice_pass, reply) == b"hello back from Bob"
+    assert alice_vault.receive_and_persist(
+        alice_restored, alice_pass, reply) is None
     assert alice_outbox.pending(
         bob["one_id"], "direct:alice-bob-session-1") == []
     assert bob_inbox.inbox(
