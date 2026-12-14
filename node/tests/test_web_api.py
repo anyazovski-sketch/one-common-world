@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import rfc8785
 from ocw_node.one_id import create_one_id
-from ocw_node.web_api import IdentityLoginService, IdentityRegistrationService, NetworkStatusMonitor, create_server
+from ocw_node.web_api import (IdentityLoginService, IdentityRegistrationService, NetworkStatusMonitor,\n                              ParticipantSearchService, create_server)
 
 
 class FakeNode:
@@ -378,3 +378,34 @@ def test_one_id_existing_session_is_rejected_when_bft_view_is_stale():
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
     service._sessions[digest] = (document["one_id"], int(time.time()) + 300)
     assert service.authenticate(token) is None
+
+
+def test_participant_search_requires_fresh_bft_and_returns_only_current_signed_identity():
+    document, _ = make_identity()
+    service = ParticipantSearchService(
+        FakeIdentityRegistry(document), lambda: {"fresh": True, "height": 9})
+    result = service.search(document["one_id"])
+    assert result == {"participant": document, "identity_source": "bft_registry"}
+
+
+def test_participant_search_fails_closed_without_fresh_bft():
+    document, _ = make_identity()
+    service = ParticipantSearchService(
+        FakeIdentityRegistry(document), lambda: {"fresh": False})
+    try:
+        service.search(document["one_id"])
+        assert False, "stale BFT state must reject participant search"
+    except RuntimeError:
+        pass
+
+
+def test_participant_search_does_not_enumerate_or_accept_partial_names():
+    document, _ = make_identity()
+    service = ParticipantSearchService(
+        FakeIdentityRegistry(document), lambda: {"fresh": True})
+    for query in ("Test participant", document["one_id"][:8], "", None):
+        try:
+            service.search(query)
+            assert False, "only exact ONE ID lookup is supported"
+        except (ValueError, LookupError):
+            pass
