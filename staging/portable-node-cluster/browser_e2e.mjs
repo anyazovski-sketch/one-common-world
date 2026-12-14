@@ -52,6 +52,9 @@ async function json(url) {
   return response.json();
 }
 async function createAndLogin(page, displayName) {
+  page.on("console", message => { if (message.type() === "error") console.error("BROWSER_CONSOLE", message.text()); });
+  page.on("pageerror", error => console.error("BROWSER_PAGE_ERROR", error.message));
+  page.on("response", response => { if (response.url().startsWith(API)) console.log("API_RESPONSE", response.status(), response.url()); });
   await page.goto(ORIGIN);
   await page.locator('[data-view="identity"]').click();
   await page.locator('[data-identity-action="register"]').last().click();
@@ -70,9 +73,15 @@ async function createAndLogin(page, displayName) {
     await page.locator(`#guardian-confirm-${i}`).fill(guardianPasswords[i - 1]);
   }
   await page.locator("#identity-create-form button[type=submit]").click();
-  await page.waitForFunction(() =>
-    document.querySelector("#identity-notice")?.textContent.includes("зарегистрирован и подтверждён BFT-реестром"),
-    null, { timeout: 90000 });
+  await page.waitForFunction(() => {
+    const text = document.querySelector("#identity-notice")?.textContent || "";
+    return text.includes("зарегистрирован и подтверждён BFT-реестром") ||
+      text.includes("Не удалось") || text.includes("Операция не выполнена") ||
+      text.includes("registration_not_finalized");
+  }, null, { timeout: 90000 });
+  const registrationNotice = await page.locator("#identity-notice").textContent();
+  if (!registrationNotice.includes("зарегистрирован и подтверждён BFT-реестром"))
+    throw new Error("ONE ID registration failed: " + registrationNotice);
   const oneId = await page.locator("#identity-login-one-id").inputValue();
   await page.locator("#identity-login-password").fill(password);
   await page.locator("#identity-login-form button[type=submit]").click();
