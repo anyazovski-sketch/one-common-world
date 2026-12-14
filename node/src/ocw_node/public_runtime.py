@@ -256,6 +256,13 @@ def prepare_public_node(document: Mapping[str, Any], config: Mapping[str, Any]):
         guardian=GuardianNode(config["validator_id"], private_key, state_dir / "guardian.sqlite3"),
         genesis_finalization_store=genesis_store, require_bootstrap=True,
     )
+    # Permit BFT traffic only for the pinned height-zero Genesis ceremony.
+    # Immediately after Genesis finalizes, the normal Unified Bootstrap gate
+    # becomes mandatory for every subsequent consensus operation.
+    def genesis_or_unified_bootstrap_gate():
+        if genesis_store.is_finalized:
+            node._require_bootstrap_ready()
+    bft.admission_gate = genesis_or_unified_bootstrap_gate
     return node, {"node_id": node_id, "genesis_hash": verified_trust.genesis_hash,
                   "trust_manifest_digest": verified_trust.manifest_digest,
                   "ceremony_digest": verified_ceremony["proposal_digest"],
