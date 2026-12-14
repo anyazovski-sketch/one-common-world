@@ -487,6 +487,53 @@ def test_private_messaging_key_publish_uses_existing_p2p_bft_dispatch():
         loop.close()
 
 
+def test_browser_device_enrollment_requires_controller_signature_and_bft_finality():
+    import threading
+    identity, controller = make_identity()
+    device_key = Ed25519PrivateKey.generate()
+    credential = create_device_credential(
+        identity, controller, device_key.public_key(), "browser-test-device", "Browser test")
+    class IdentityRegistry:
+        def get_current(self, one_id):
+            return identity if one_id == identity["one_id"] else None
+    class DeviceRegistry:
+        def __init__(self): self.state = {"status": "not_registered"}
+        def status(self, one_id, device_id): return dict(self.state)
+    class Node:
+        registry = IdentityRegistry()
+        agent_device_registry = DeviceRegistry()
+        consensus_engine = object()
+        async def require_fresh_bft_state(self):
+            return {"fresh": True, "height": 8}
+        async def submit_agent_device_enrollment(self, submitted, document, height):
+            assert height == 9
+            assert submitted == credential
+            assert document == identity
+            self.agent_device_registry.state = {
+                "status": "active", "credential": dict(credential)}
+            return {"submitted": True}
+    node = Node()
+    loop = asyncio.new_event_loop()
+    worker = threading.Thread(target=loop.run_forever, daemon=True)
+    worker.start()
+    try:
+        service = BFTPrivateMessagingService(node, loop, lambda: {"fresh": True})
+        result = service.enroll_device(identity["one_id"], credential)
+        assert result["status"] == "finalized"
+        assert result["device"]["credential"] == credential
+        forged = dict(credential)
+        forged["label"] = "forged"
+        try:
+            service.enroll_device(identity["one_id"], forged)
+            assert False, "forged controller signature must be rejected"
+        except PermissionError:
+            pass
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        worker.join(timeout=2)
+        loop.close()
+
+
 def test_private_message_send_verifies_bft_devices_and_ratchet_signature_before_replication():
     import base64
     from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
