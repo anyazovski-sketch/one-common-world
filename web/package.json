@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "ONE COMMON WORLD browser client",
   "scripts": {
-    "build:messenger-crypto": "esbuild messenger-crypto.js --bundle --platform=browser --format=iife --global-name=OCWMessengerCrypto --outfile=assets/messenger-crypto.bundle.js",
+    "build:messenger-crypto": "esbuild messenger-crypto.js --bundle --platform=browser --format=iife --global-name=OCWMessengerCrypto --outfile=assets/messenger-crypto.bundle.js --external:node:fs",
     "test:messenger-crypto": "node --test messenger-crypto.test.cjs"
   },
   "dependencies": {
