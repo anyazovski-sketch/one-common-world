@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
 import base64
 
 import pytest
@@ -106,3 +107,27 @@ def test_legacy_bundle_without_bft_cutover_marker_is_rejected(tmp_path):
         SimpleNamespace(get_current=lambda one_id: identities.get(one_id)))
     with pytest.raises(BFTPrekeyClaimError, match="predates the BFT claim cutover"):
         registry.validate_consensus_command(1, 5, command, value_digest(command))
+
+def test_bft_claim_projection_rejects_racing_conflicting_claims(tmp_path):
+    alice, alice_key = participant("alice-race")
+    bob, bob_key = participant("bob-race")
+    first = build_command(alice, alice_key, bob, bob_key,
+                          "claim-race-00000001", "command-race-00000001")
+    second = build_command(alice, alice_key, bob, bob_key,
+                           "claim-race-00000002", "command-race-00000002",
+                           bundle=first["bundle"])
+    identities = {alice["one_id"]: alice, bob["one_id"]: bob}
+    registry = BFTAgentPrekeyClaimRegistry(
+        tmp_path / "racing.sqlite3",
+        SimpleNamespace(get_current=lambda one_id: identities.get(one_id)))
+
+    def apply(item, height):
+        try:
+            return registry.apply_consensus_command(2, height, item, value_digest(item))
+        except BFTPrekeyClaimError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda pair: apply(*pair), [(first, 20), (second, 21)]))
+    assert sum(results) == 1
+    assert registry.claimed_ids(bob["one_id"], 1) == {"opk-shared"}
