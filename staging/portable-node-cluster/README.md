@@ -59,6 +59,57 @@ python -c 'import json, pathlib; d=json.loads(pathlib.Path.home().joinpath("ocw-
 
 Stop a validator with Ctrl+C. The P2P listener is bound only to 127.0.0.1.
 
+## Connect the browser Messenger to the local BFT/P2P cluster
+
+The four-process runner can optionally expose the real node browser API from one validator.
+The API is bound to loopback only; it uses that validator's BFT identity/session registries,
+BFT prekey/device registries, and the existing P2P reliable-delivery store. It does not start
+a separate chat database or create a public endpoint.
+
+Start validators 1, 2 and 3 as shown above. Start validator 0 with the browser API enabled:
+
+```bash
+ocw-cluster run-validator --manifest "$HOME/ocw-local-cluster/cluster.json" \
+  --validator-id NODE_ID_0 --api-host 127.0.0.1 --api-port 18769 \
+  --allow-origin http://127.0.0.1:8000 --api-refresh-interval 2
+```
+
+Use the actual first node ID from `cluster.json`. The API is plain HTTP only on loopback
+for this local qualification profile; it is not suitable for internet exposure. CORS permits
+only the exact local browser origin above.
+
+In a fifth terminal, submit the local Genesis and demo identity transaction:
+
+```bash
+ocw-cluster propose-demo --manifest "$HOME/ocw-local-cluster/cluster.json"
+```
+
+Wait until `http://127.0.0.1:18769/v1/network/status` reports
+`"state": "quorum_verified"` and at least three matching validators.
+
+Build the browser cryptography bundle and configure the local API address:
+
+```bash
+npm install --prefix web
+npm --prefix web run build:messenger-crypto
+cp web/config.local.example.js web/config.js
+python -m http.server 8000 --directory web
+```
+
+Open `http://127.0.0.1:8000` on the same computer. Use two separate browser profiles
+(or one regular and one private window) to create two independent test ONE IDs, enroll one
+device for each, and test a private conversation. Keep the four validator terminals running.
+The local test identities and keys are disposable; do not use real funds or production secrets.
+After testing, stop the processes and restore the public-safe browser config with:
+
+```bash
+git checkout -- web/config.js
+```
+
+The browser can only connect while the local API, all required validators, and the local
+static web server are running. The local cluster remains four processes on one computer, not
+four independent operators or production infrastructure.
+
 ## Submit a real BFT demo transaction
 
 With all four processes running, open a fifth terminal:
@@ -106,8 +157,9 @@ The multi-process integration test launches four actual subprocesses, submits a 
 
 ## Current status
 
-- Four-process P2P/BFT runtime: implemented in the repository; CI verification pending.
-- Four separate keys and independent SQLite databases: implemented.
-- End-to-end BFT demo transaction and registry convergence test: implemented; CI verification pending.
-- Physical laptop run: pending access to the computer.
+- Four-process P2P/BFT runtime: implemented and exercised by CI.
+- Optional loopback browser API: implemented; CI verifies CORS and fresh 3-of-4 BFT status.
+- Four separate keys and independent SQLite databases: implemented and exercised by CI.
+- End-to-end BFT demo transaction and registry convergence: exercised by CI.
+- Physical laptop run and live two-browser ONE ID conversation: pending access to the computer.
 - Multi-host validator independence and production deployment: not performed.
