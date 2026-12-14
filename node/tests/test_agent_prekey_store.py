@@ -91,10 +91,14 @@ def test_bft_checked_p2p_prekey_publish_get_and_signed_claim(tmp_path):
         tmp_path / "p2p-prekey-claims.sqlite3", node.registry)
     node._require_bootstrap_ready = lambda: None
 
+    next_height = 0
+
     async def submit_claim(command):
+        nonlocal next_height
+        next_height += 1
         digest = value_digest(dict(command))
-        node.agent_prekey_claims.apply_consensus_command(1, 1, command, digest)
-        return {"status": "finalized", "epoch": 1, "height": 1, "value_hash": digest}
+        node.agent_prekey_claims.apply_consensus_command(1, next_height, command, digest)
+        return {"status": "finalized", "epoch": 1, "height": next_height, "value_hash": digest}
 
     node.submit_agent_prekey_claim = submit_claim
 
