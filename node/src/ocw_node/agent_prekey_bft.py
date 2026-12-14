@@ -142,10 +142,12 @@ class BFTAgentPrekeyClaimRegistry:
                     or prior_command["height"] != height):
                 raise BFTPrekeyClaimError("prekey command ID collision")
             prior = db.execute(
-                "SELECT claim_id FROM agent_prekey_claims WHERE one_id=? AND revision=? AND key_id=?",
+                "SELECT claim_id,requester_one_id FROM agent_prekey_claims WHERE one_id=? AND revision=? AND key_id=?",
                 (one_id, revision, key_id)).fetchone()
             if prior is not None and prior["claim_id"] != claim_id:
                 raise BFTPrekeyClaimError("one-time prekey was already consumed by another claim")
+            if prior is not None and prior["requester_one_id"] != requester["one_id"]:
+                raise BFTPrekeyClaimError("prekey claim ID was reused by another requester")
         return True
 
     def apply_consensus_command(self, epoch: int, height: int,
@@ -187,11 +189,14 @@ class BFTAgentPrekeyClaimRegistry:
                 db.execute("INSERT INTO agent_prekey_bundle_anchors(one_id,revision,bundle_hash) VALUES(?,?,?)",
                            (one_id, revision, bundle_hash))
             prior = db.execute(
-                "SELECT claim_id FROM agent_prekey_claims WHERE one_id=? AND revision=? AND key_id=?",
+                "SELECT claim_id,requester_one_id FROM agent_prekey_claims WHERE one_id=? AND revision=? AND key_id=?",
                 (one_id, revision, key_id)).fetchone()
             if prior is not None and prior["claim_id"] != claim_id:
                 db.rollback()
                 raise BFTPrekeyClaimError("one-time prekey was already consumed by another claim")
+            if prior is not None and prior["requester_one_id"] != command["requester_identity"]["one_id"]:
+                db.rollback()
+                raise BFTPrekeyClaimError("prekey claim ID was reused by another requester")
             result = "duplicate" if prior is not None else "applied"
             if prior is None:
                 db.execute("""INSERT INTO agent_prekey_claims
