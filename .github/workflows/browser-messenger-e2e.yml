@@ -1,0 +1,48 @@
+name: OCW Two-Browser Messenger E2E
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "node/**"
+      - "staging/portable-node-cluster/**"
+      - ".github/workflows/browser-messenger-e2e.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - "node/**"
+      - "staging/portable-node-cluster/**"
+      - ".github/workflows/browser-messenger-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  two-browser-messenger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install OCW node and test dependencies
+        run: python -m pip install -e "./node[test]"
+      - name: Install browser crypto and Playwright
+        run: |
+          npm install --prefix web --no-audit --no-fund
+          npm install --prefix web --no-save --no-audit --no-fund playwright@1.56.1
+          npm --prefix web run build:messenger-crypto
+          ./web/node_modules/.bin/playwright install --with-deps chromium
+      - name: Configure loopback-only local test API
+        run: cp web/config.local.example.js web/config.js
+      - name: Run Alice and Bob browser conversation against four local BFT/P2P processes
+        run: node staging/portable-node-cluster/browser_e2e.mjs
