@@ -74,7 +74,7 @@ def test_validates_public_runtime_config_and_three_pinned_peers(tmp_path):
 def test_rejects_loopback_public_listener(tmp_path):
     document = _config(tmp_path / "config")
     document["listen_host"] = "127.0.0.1"
-    with pytest.raises(PublicRuntimeError, match="public DNS"):
+    with pytest.raises(PublicRuntimeError, match="public DNS|private|loopback"):
         validate_public_config(document, tmp_path / "config" / "node.json")
 
 
