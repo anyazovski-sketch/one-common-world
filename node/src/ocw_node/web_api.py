@@ -388,7 +388,33 @@ class IdentityTransitionService:
         return result
 
 
-def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None, identity_transition: IdentityTransitionService | None = None):
+
+class ParticipantSearchService:
+    """Exact ONE ID lookup over the BFT identity registry; deliberately no enumeration."""
+
+    def __init__(self, registry, freshness_provider):
+        if registry is None or not callable(getattr(registry, "get_current", None)):
+            raise ValueError("identity registry must expose get_current(one_id)")
+        if not callable(freshness_provider):
+            raise ValueError("fresh BFT quorum provider is required")
+        self.registry = registry
+        self.freshness_provider = freshness_provider
+
+    def search(self, query: str) -> dict[str, Any]:
+        from .one_id import verify_one_id
+        if not isinstance(query, str) or not 4 <= len(query) <= 128:
+            raise ValueError("participant query must be an exact ONE ID")
+        freshness = self.freshness_provider()
+        if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+            raise RuntimeError("fresh BFT quorum is required for participant search")
+        document = self.registry.get_current(query)
+        if (not isinstance(document, dict)
+                or not verify_one_id(document, expected_one_id=query)):
+            raise LookupError("participant_not_found")
+        # Return the signed public identity document; never return local key-vault data.
+        return {"participant": document, "identity_source": "bft_registry"}
+
+def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None, identity_transition: IdentityTransitionService | None = None, participant_search: ParticipantSearchService | None = None):
     provider = status_provider or (lambda: dict(UNAVAILABLE))
 
     class Handler(BaseHTTPRequestHandler):
@@ -495,6 +521,24 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                         self.headers.get("X-OCW-Request-Signature", ""),
                     )
                     self._send(200, {"accepted": True, **proof})
+                elif path == "/v1/messaging/participants/search":
+                    if identity_auth is None or participant_search is None:
+                        self._send(503, {"error": "participant_search_unavailable"})
+                        return
+                    auth_header = self.headers.get("Authorization", "")
+                    token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
+                    one_id = identity_auth.authenticate(token)
+                    if one_id is None:
+                        self._send(401, {"error": "authentication_required"})
+                        return
+                    identity_auth.verify_signed_request(
+                        one_id, "POST", path, payload,
+                        int(self.headers.get("X-OCW-Request-Timestamp", "0")),
+                        self.headers.get("X-OCW-Request-Nonce", ""),
+                        self.headers.get("X-OCW-Request-Signature", ""),
+                    )
+                    result = participant_search.search(payload.get("query"))
+                    self._send(200, result)
                 else:
                     self._send(404, {"error": "not_found"})
             except LookupError:
@@ -541,10 +585,12 @@ def create_server(host: str = "127.0.0.1", port: int = 8765,
                   status_provider: Callable[[], dict[str, Any]] | None = None,
                   identity_auth: IdentityLoginService | None = None,
                   identity_registration: IdentityRegistrationService | None = None,
-                  identity_transition: IdentityTransitionService | None = None) -> ThreadingHTTPServer:
+                  identity_transition: IdentityTransitionService | None = None,
+                  participant_search: ParticipantSearchService | None = None) -> ThreadingHTTPServer:
     origins = allowed_origins or set()
     return ThreadingHTTPServer((host, port), make_handler(
-        origins, status_provider, identity_auth, identity_registration, identity_transition))
+        origins, status_provider, identity_auth, identity_registration, identity_transition,
+        participant_search))
 
 
 async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
@@ -554,6 +600,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
     monitor = NetworkStatusMonitor(node, refresh_interval)
     loop = asyncio.get_running_loop()
     identity_auth = None
+    participant_search = None
     session_store = None
     if getattr(node, "registry", None) is not None:
         session_store = getattr(node, "identity_session_registry", None)
@@ -571,6 +618,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
         identity_auth = IdentityLoginService(
             node.registry, freshness_provider=identity_freshness,
             session_store=session_store)
+        participant_search = ParticipantSearchService(node.registry, identity_freshness)
     submit_one_id = getattr(node, "submit_one_id_genesis", None)
     identity_registration = None
     if callable(submit_one_id):
@@ -587,7 +635,8 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
             return future.result(timeout=40)
         identity_transition = IdentityTransitionService(transition_submitter)
     server = create_server(host, port, allowed_origins, monitor.snapshot,
-                           identity_auth, identity_registration, identity_transition)
+                           identity_auth, identity_registration, identity_transition,
+                           participant_search)
     thread = threading.Thread(target=server.serve_forever, name="ocw-web-api", daemon=True)
     monitor_task = asyncio.create_task(monitor.run_forever(), name="ocw-web-status-monitor")
     thread.start()
