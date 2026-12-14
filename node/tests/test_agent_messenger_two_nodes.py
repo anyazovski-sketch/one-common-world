@@ -143,3 +143,56 @@ def test_p2p_delivery_handler_between_two_independent_node_instances(tmp_path):
         assert received[0]["payload"] == envelope
 
     asyncio.run(scenario())
+
+
+def test_two_independent_p2p_nodes_exchange_ciphertext_over_tcp(tmp_path):
+    import asyncio
+    from ocw_node.crypto import generate_keypair
+    from ocw_node.distributed_one_id import SQLiteRegistry
+    from ocw_node.p2p import P2PNode, node_id_for_key
+
+    async def scenario():
+        alice_node_key, _ = generate_keypair()
+        bob_node_key, _ = generate_keypair()
+        alice_node_id = node_id_for_key(alice_node_key.public_key())
+        bob_node_id = node_id_for_key(bob_node_key.public_key())
+        alice_identity, _, _ = participant("tcp-alice")
+        bob_identity, _, _ = participant("tcp-bob")
+        alice_registry = SQLiteRegistry(tmp_path / "tcp-alice-registry.sqlite3")
+        bob_registry = SQLiteRegistry(tmp_path / "tcp-bob-registry.sqlite3")
+        bob_registry.register_genesis(bob_identity)
+        alice_node = P2PNode(
+            alice_node_key, {bob_node_id: bob_node_key.public_key()},
+            alice_registry, tmp_path / "tcp-alice-node.sqlite3")
+        bob_node = P2PNode(
+            bob_node_key, {alice_node_id: alice_node_key.public_key()},
+            bob_registry, tmp_path / "tcp-bob-node.sqlite3")
+
+        async def fresh():
+            return {"fresh": True}
+
+        bob_node.require_fresh_bft_state = fresh
+        host, port = await bob_node.start("127.0.0.1", 0)
+        try:
+            envelope = {
+                "protocol": "ocw-agent-double-ratchet",
+                "recipient_one_id": bob_identity["one_id"],
+                "sender_one_id": alice_identity["one_id"],
+                "session_id": "tcp-session", "n": 0,
+                "ciphertext": "only-ciphertext",
+            }
+            queued = alice_node.agent_delivery.enqueue(
+                bob_identity["one_id"], "direct:tcp-session", "tcp-message-1", envelope)
+            receipt = await alice_node.deliver_agent_messages_to_peer(
+                bob_node_id, host, port, bob_identity["one_id"], "direct:tcp-session")
+            assert receipt["delivered"] == 1
+            assert alice_node.agent_delivery.pending(
+                bob_identity["one_id"], "direct:tcp-session") == []
+            inbox = bob_node.agent_delivery.inbox(
+                bob_identity["one_id"], "direct:tcp-session")
+            assert inbox[0]["sequence"] == queued["sequence"]
+            assert inbox[0]["payload"] == envelope
+        finally:
+            await bob_node.close()
+
+    asyncio.run(scenario())
