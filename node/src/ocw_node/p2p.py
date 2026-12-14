@@ -3516,9 +3516,21 @@ class P2PNode:
         if any(not isinstance(item, Mapping) or item.get("one_id") != one_id
                for item in messages):
             raise P2PError("replication batch contains another ONE ID")
-        peers = dict(self.consensus_peers or {})
-        peers = {peer_id: address for peer_id, address in peers.items()
-                 if peer_id in self.trusted_peers and peer_id != self.node_id}
+        # consensus_peers is keyed by validator ID, while P2P.request and
+        # trusted_peers are keyed by cryptographic node ID. Resolve the validator
+        # key before selecting peers; comparing these two namespaces directly
+        # silently drops every legitimate validator peer.
+        members = getattr(self.consensus_engine, "members", None)
+        validators = getattr(members, "validators", {}) if members is not None else {}
+        peers = {}
+        for validator_id, address in (self.consensus_peers or {}).items():
+            public_key = validators.get(validator_id)
+            if public_key is None or not isinstance(address, (tuple, list)) or len(address) != 2:
+                continue
+            peer_id = node_id_for_key(public_key)
+            if peer_id == self.node_id or peer_id not in self.trusted_peers:
+                continue
+            peers[peer_id] = (address[0], address[1])
         if isinstance(min_replicas, bool) or not isinstance(min_replicas, int) or min_replicas < 2:
             raise P2PError("at least two independent replica acknowledgements are required")
         if len(peers) < min_replicas:
