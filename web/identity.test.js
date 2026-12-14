@@ -6,6 +6,7 @@ globalThis.crypto = webcrypto;
 globalThis.window = {isSecureContext: true, crypto: webcrypto};
 
 const identities = new Map();
+const deviceRecords = new Map();
 let objectUrlCounter = 0;
 globalThis.URL.createObjectURL = () => "blob:ocw-test/" + (++objectUrlCounter);
 globalThis.URL.revokeObjectURL = () => {};
@@ -18,16 +19,18 @@ globalThis.indexedDB = {
         objectStoreNames: {contains: () => true},
         transaction() {
           const tx = {
-            objectStore() {
+            objectStore(name) {
+              const store = name === "devices" ? deviceRecords : identities;
+              const keyFor = record => name === "devices" ? record.recordId : record.oneId;
               return {
                 put(record) {
-                  identities.set(record.oneId, structuredClone(record));
+                  store.set(keyFor(record), structuredClone(record));
                   queueMicrotask(() => tx.oncomplete?.());
                 },
-                get(oneId) {
+                get(key) {
                   const result = {};
                   queueMicrotask(() => {
-                    result.result = identities.get(oneId) || null;
+                    result.result = store.get(key) || null;
                     result.onsuccess?.();
                   });
                   return result;
@@ -173,6 +176,22 @@ test("browser login signs challenge and a body-bound request without exporting t
       "https://node.example", "/v1/identity/request/verify",
       {method: "POST", body: {operation: "profile.read"}});
     assert.equal(proof.accepted, true);
+    const device = await window.OCWIdentity.createDeviceCredential(
+      "Test browser", "device-local-password-long");
+    assert.equal(device.enrolled, false);
+    assert.equal(device.credential.one_id, doc.one_id);
+    assert.equal(device.credential.protocol, "ocw-one-id-device");
+    const unsignedDevice = {...device.credential};
+    delete unsignedDevice.controller_signature;
+    assert.equal(await webcrypto.subtle.verify(
+      {name: "Ed25519"}, publicKey, decode(device.credential.controller_signature),
+      new TextEncoder().encode("OCW-ONE-ID-DEVICE-CREDENTIAL-V1\n" + canonical(unsignedDevice))), true);
+    const storedDevice = deviceRecords.get(doc.one_id + ":" + device.deviceId);
+    assert.ok(storedDevice.encryptedPrivateKey.ciphertext);
+    assert.equal(storedDevice.enrolledAtBft, null);
+    await window.OCWIdentity.markDeviceEnrolled(device.deviceId, {status: "finalized"});
+    assert.equal((await window.OCWIdentity.getEnrolledDeviceCredential(device.deviceId)).device_id,
+      device.deviceId);
     window.OCWIdentity.logout();
     assert.equal(window.OCWIdentity.getActiveOneId(), null);
   } finally {
