@@ -1172,7 +1172,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
     print(json.dumps({
         "event": "web_api_listening",
         "address": [server.server_address[0], server.server_address[1]],
-        "allowed_origins": sorted(origins),
+        "allowed_origins": sorted(allowed_origins or set()),
         "transport": "plain-http-loopback-only" if host in {"127.0.0.1", "::1"} else "plain-http",
     }), flush=True)
     try:
