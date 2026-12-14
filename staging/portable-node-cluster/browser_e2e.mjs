@@ -161,9 +161,11 @@ async function main() {
   const alice = await aliceContext.newPage();
   const bob = await bobContext.newPage();
   const apiPayloads = [];
-  alice.on("request", request => {
+  const captureCiphertextRequest = request => {
     if (request.url().includes("/v1/messaging/messages/send")) apiPayloads.push(request.postData() || "");
-  });
+  };
+  alice.on("request", captureCiphertextRequest);
+  bob.on("request", captureCiphertextRequest);
 
   const aliceIdentity = await createAndLogin(alice, "Alice E2E");
   const aliceDevice = await enrollDevice(alice, "Alice browser");
