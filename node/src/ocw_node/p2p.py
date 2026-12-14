@@ -3372,6 +3372,35 @@ class P2PNode:
         imported = self.agent_delivery.import_batch(result.get("messages"))
         return {"peer_id": peer_id, **imported, "device_id": device_id}
 
+    async def publish_agent_prekeys_to_peer(
+            self, peer_id: str, host: str, port: int,
+            bundle: Mapping[str, Any], identity_document: Mapping[str, Any]) -> dict[str, Any]:
+        """Publish a signed public prekey bundle to a trusted BFT-current peer directory."""
+        self._require_bootstrap_ready()
+        if peer_id not in self.trusted_peers:
+            raise P2PError("prekey publication requires an explicitly trusted peer")
+        return await self.request(peer_id, host, port, "agent.prekey.publish", {
+            "bundle": dict(bundle), "identity_document": dict(identity_document)})
+
+    async def get_agent_prekeys_from_peer(
+            self, peer_id: str, host: str, port: int, one_id: str) -> dict[str, Any] | None:
+        """Fetch a recipient's signed prekey bundle from a trusted fresh-BFT peer."""
+        self._require_bootstrap_ready()
+        if peer_id not in self.trusted_peers:
+            raise P2PError("prekey lookup requires an explicitly trusted peer")
+        result = await self.request(peer_id, host, port, "agent.prekey.get", {"one_id": one_id})
+        return result.get("result")
+
+    async def claim_agent_prekey_from_peer(
+            self, peer_id: str, host: str, port: int,
+            claim_request: Mapping[str, Any]) -> dict[str, Any]:
+        """Atomically claim a recipient one-time prekey at its authoritative directory peer."""
+        self._require_bootstrap_ready()
+        if peer_id not in self.trusted_peers:
+            raise P2PError("prekey claim requires an explicitly trusted peer")
+        return await self.request(peer_id, host, port, "agent.prekey.claim",
+                                   dict(claim_request))
+
     def enqueue_agent_message(self, one_id: str, stream_id: str, idempotency_key: str,
                               payload: Mapping[str, Any]) -> dict[str, Any]:
         """Persist a message before attempting network delivery."""
