@@ -802,6 +802,8 @@ def test_x3dh_handshake_rejects_claim_for_a_different_one_time_prekey():
     bundle = create_prekey_bundle(
         recipient, recipient_controller, X25519PrivateKey.generate(),
         one_time_prekeys={opk_id: X25519PrivateKey.generate()}, revision=3)
+    sender_bundle = create_prekey_bundle(
+        sender, sender_controller, X25519PrivateKey.generate(), revision=2)
     transcript = {
         "protocol": "ocw-one-messenger-x3dh-handshake", "version": 1,
         "session_id": "x3dh-test-session",
@@ -810,7 +812,7 @@ def test_x3dh_handshake_rejects_claim_for_a_different_one_time_prekey():
         "responder_signed_prekey_id": bundle["signed_prekey"]["key_id"],
         "responder_one_time_prekey_id": opk_id,
         "initiator_ephemeral_key": base64.urlsafe_b64encode(b"e" * 32).rstrip(b"=").decode(),
-        "initiator_identity_key": base64.urlsafe_b64encode(b"i" * 32).rstrip(b"=").decode(),
+        "initiator_identity_key": sender_bundle["identity_key"],
     }
     transcript["initiator_signature"] = base64.urlsafe_b64encode(
         sender_controller.sign(HANDSHAKE_DOMAIN + rfc8785.dumps(transcript))
