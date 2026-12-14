@@ -115,8 +115,17 @@ def test_four_process_bft_p2p_commits_same_identity_to_all_independent_registrie
                 if health.get("ok") is True:
                     break
             except (OSError, urllib.error.URLError):
+                exited = [process for process in processes if process.poll() is not None]
+                if exited:
+                    details = []
+                    for process in exited:
+                        try:
+                            details.append(process.stderr.read())
+                        except Exception:
+                            details.append("unable to read validator stderr")
+                    pytest.fail("validator exited before browser API health check: " + "\\n".join(details))
                 time.sleep(0.1)
-        assert health_headers is not None, "browser API did not start on the elected local validator"
+        assert health_headers is not None, "browser API did not start on the elected local validator; validator processes remained alive"
         assert health_headers.get("Access-Control-Allow-Origin") == api_origin
 
         result = asyncio.run(propose_demo(manifest, timeout=20))
