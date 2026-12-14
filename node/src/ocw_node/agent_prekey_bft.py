@@ -189,7 +189,10 @@ class BFTAgentPrekeyClaimRegistry:
             prior = db.execute(
                 "SELECT claim_id FROM agent_prekey_claims WHERE one_id=? AND revision=? AND key_id=?",
                 (one_id, revision, key_id)).fetchone()
-            result = "duplicate" if prior and prior["claim_id"] == claim_id else "applied"
+            if prior is not None and prior["claim_id"] != claim_id:
+                db.rollback()
+                raise BFTPrekeyClaimError("one-time prekey was already consumed by another claim")
+            result = "duplicate" if prior is not None else "applied"
             if prior is None:
                 db.execute("""INSERT INTO agent_prekey_claims
                     (one_id,revision,key_id,claim_id,requester_one_id,public_key,epoch,height,value_hash)
