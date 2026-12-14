@@ -394,9 +394,25 @@ class DoubleRatchetSession {
   }
 }
 
+async function durableRatchetTransition(session, operation, persist, restoreOptions) {
+  if (!(session instanceof DoubleRatchetSession) || typeof operation !== "function" ||
+      typeof persist !== "function") throw new TypeError("invalid_durable_ratchet_transition");
+  const before = session.exportState();
+  try {
+    const result = await operation(session);
+    const state = session.exportState();
+    await persist(state);
+    return {session, result, state};
+  } catch (error) {
+    try { error.restoredSession = DoubleRatchetSession.restoreState(before, restoreOptions); }
+    catch (_) { /* Preserve the original persistence/crypto failure. */ }
+    throw error;
+  }
+}
+
 module.exports = {
   sodiumReady,canonical,b64e,b64d,concat,hkdfSha256,generateX25519KeyPair,x25519,
   deriveX3dhRoot,verifyPrekeyBundle,createPrekeyBundle,createPrekeyClaimRequest,initiatePrekeyHandshake,
   respondPrekeyHandshake,initialRatchetMaterial,chainStep,rootStep,aeadEncrypt,aeadDecrypt,
-  DoubleRatchetSession,RATCHET_DOMAIN
+  DoubleRatchetSession,durableRatchetTransition,RATCHET_DOMAIN
 };
