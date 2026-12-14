@@ -414,7 +414,196 @@ class ParticipantSearchService:
         # Return the signed public identity document; never return local key-vault data.
         return {"participant": document, "identity_source": "bft_registry"}
 
-def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None, identity_transition: IdentityTransitionService | None = None, participant_search: ParticipantSearchService | None = None):
+
+class BFTPrivateMessagingService:
+    """Browser API adapter over the node's BFT prekey registry and P2P delivery queue.
+
+    It stores only signed public prekeys and opaque ratchet ciphertext. The
+    identity registry, device registry, and reliable message store remain the
+    existing node-owned BFT/P2P components.
+    """
+
+    def __init__(self, node, loop, freshness_provider):
+        if not callable(getattr(node, "_dispatch", None)):
+            raise ValueError("P2P node dispatch is required")
+        if not callable(getattr(node, "enqueue_agent_message", None)):
+            raise ValueError("P2P reliable message queue is required")
+        if getattr(node, "agent_delivery", None) is None:
+            raise ValueError("P2P reliable message store is required")
+        self.node = node
+        self.loop = loop
+        self.freshness_provider = freshness_provider
+
+    def _fresh(self):
+        freshness = self.freshness_provider()
+        if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
+            raise RuntimeError("fresh BFT quorum is required for private messaging")
+        return freshness
+
+    def _run(self, coroutine, timeout=60):
+        future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+        return future.result(timeout=timeout)
+
+    def publish_keys(self, authenticated_one_id, bundle):
+        if not isinstance(bundle, Mapping) or bundle.get("one_id") != authenticated_one_id:
+            raise PermissionError("messaging key bundle must belong to the authenticated ONE ID")
+        identity = self.node.registry.get_current(authenticated_one_id)
+        if not isinstance(identity, Mapping):
+            raise LookupError("current ONE ID is unavailable")
+        return self._run(self.node._dispatch("agent.prekey.publish", {
+            "bundle": dict(bundle), "identity_document": dict(identity)}))
+
+    def get_keys(self, one_id):
+        if not isinstance(one_id, str) or not 4 <= len(one_id) <= 128:
+            raise ValueError("exact target ONE ID is required")
+        self._fresh()
+        result = self._run(self.node._dispatch("agent.prekey.get", {"one_id": one_id}))
+        return result.get("result")
+
+    def claim_key(self, authenticated_one_id, payload):
+        if not isinstance(payload, Mapping):
+            raise ValueError("prekey claim object is required")
+        requester = self.node.registry.get_current(authenticated_one_id)
+        if not isinstance(requester, Mapping):
+            raise LookupError("current requester ONE ID is unavailable")
+        claim = dict(payload)
+        claim["requester_identity"] = dict(requester)
+        return self._run(self.node._dispatch("agent.prekey.claim", claim))
+
+    @staticmethod
+    def _decode_b64(value, expected_length=None):
+        import base64
+        if not isinstance(value, str) or not value or "=" in value:
+            raise ValueError("invalid base64url value")
+        try:
+            raw = base64.urlsafe_b64decode(value + "=" * ((4 - len(value) % 4) % 4))
+        except Exception as exc:
+            raise ValueError("invalid base64url value") from exc
+        if base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") != value:
+            raise ValueError("non-canonical base64url value")
+        if expected_length is not None and len(raw) != expected_length:
+            raise ValueError("invalid binary field length")
+        return raw
+
+    def _active_device(self, one_id, credential):
+        from .agent_double_ratchet import verify_device_credential
+        identity = self.node.registry.get_current(one_id)
+        registry = getattr(self.node, "agent_device_registry", None)
+        if not isinstance(identity, Mapping) or registry is None:
+            raise PermissionError("BFT identity and device registries are required")
+        if (not isinstance(credential, Mapping)
+                or not verify_device_credential(credential, identity)
+                or credential.get("one_id") != one_id):
+            raise PermissionError("device credential is invalid for the current ONE ID")
+        state = registry.require_active(one_id, credential["device_id"])
+        if state.get("credential") != dict(credential):
+            raise PermissionError("device credential is not the active BFT registry version")
+        return identity, credential
+
+    def _replication_peers(self):
+        from .p2p import node_id_for_key
+        engine = getattr(self.node, "consensus_engine", None)
+        members = getattr(engine, "members", None) if engine is not None else None
+        validators = getattr(members, "validators", {}) if members is not None else {}
+        peers = {}
+        for validator_id, address in (getattr(self.node, "consensus_peers", None) or {}).items():
+            public_key = validators.get(validator_id)
+            if public_key is None or not isinstance(address, (tuple, list)) or len(address) != 2:
+                continue
+            peer_id = node_id_for_key(public_key)
+            if peer_id == getattr(self.node, "node_id", None):
+                continue
+            if peer_id in getattr(self.node, "trusted_peers", {}):
+                peers[peer_id] = (address[0], address[1])
+        return peers
+
+    def send(self, sender_one_id, envelope, sender_credential, recipient_credential):
+        import rfc8785
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from .agent_double_ratchet import RATCHET_DOMAIN
+
+        self._fresh()
+        required = {"protocol", "version", "session_id", "sender_one_id", "recipient_one_id",
+                    "sender_device_id", "recipient_device_id", "dh", "pn", "n",
+                    "nonce", "ciphertext", "signature"}
+        if not isinstance(envelope, Mapping) or set(envelope) != required:
+            raise ValueError("malformed Double Ratchet envelope")
+        recipient_one_id = envelope.get("recipient_one_id")
+        if envelope.get("sender_one_id") != sender_one_id:
+            raise PermissionError("message sender does not match authenticated ONE ID")
+        if envelope.get("protocol") != "ocw-agent-double-ratchet" or envelope.get("version") != 1:
+            raise ValueError("unsupported encrypted message protocol")
+        session_id = envelope.get("session_id")
+        if not isinstance(session_id, str) or not 1 <= len(session_id) <= 256:
+            raise ValueError("invalid ratchet session ID")
+        for counter in ("pn", "n"):
+            value = envelope.get(counter)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("invalid ratchet message counter")
+        if not isinstance(envelope.get("ciphertext"), str) or len(envelope["ciphertext"]) > 180000:
+            raise ValueError("ciphertext is missing or too large")
+        if not isinstance(envelope.get("dh"), str) or not isinstance(envelope.get("nonce"), str):
+            raise ValueError("ratchet public key and nonce are required")
+
+        sender_identity, sender_credential = self._active_device(sender_one_id, sender_credential)
+        recipient_identity, recipient_credential = self._active_device(recipient_one_id, recipient_credential)
+        if (envelope.get("sender_device_id") != sender_credential["device_id"]
+                or envelope.get("recipient_device_id") != recipient_credential["device_id"]):
+            raise PermissionError("ratchet envelope device identifiers do not match BFT credentials")
+        unsigned = {key: value for key, value in envelope.items() if key != "signature"}
+        public_key = Ed25519PublicKey.from_public_bytes(
+            self._decode_b64(sender_credential["device_signing_public_key"], 32))
+        try:
+            public_key.verify(self._decode_b64(envelope["signature"], 64),
+                              RATCHET_DOMAIN + rfc8785.dumps(unsigned))
+        except Exception as exc:
+            raise PermissionError("Double Ratchet sender signature is invalid") from exc
+
+        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}"
+        idempotency_key = f"{session_id}:{sender_credential['device_id']}:{envelope['n']}"
+        stored = self.node.enqueue_agent_message(
+            recipient_one_id, stream_id, idempotency_key, dict(envelope))
+        peers = self._replication_peers()
+        if len(peers) < 2:
+            raise RuntimeError("two trusted P2P replica peers are required; ciphertext retained locally")
+        replication = self._run(self.node.replicate_agent_messages_to_peers(
+            peers, recipient_one_id, stream_id, min_replicas=2))
+        return {"accepted": True, "queued": True, "sequence": stored["sequence"],
+                "duplicate": stored["duplicate"], "replication": replication,
+                "encryption": "double_ratchet_e2ee"}
+
+    def sync(self, recipient_one_id, sender_one_id, session_id, after_sequence=0, limit=100):
+        self._fresh()
+        if not isinstance(sender_one_id, str) or not isinstance(session_id, str):
+            raise ValueError("sender ONE ID and session ID are required")
+        if isinstance(after_sequence, bool) or not isinstance(after_sequence, int) or after_sequence < 0:
+            raise ValueError("after_sequence must be non-negative")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        sender_identity = self.node.registry.get_current(sender_one_id)
+        if not isinstance(sender_identity, Mapping):
+            raise LookupError("sender ONE ID is not current in BFT registry")
+        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}"
+        messages = self.node.agent_delivery.inbox(
+            recipient_one_id, stream_id, after_sequence, limit)
+        return {"messages": messages, "stream_id": stream_id,
+                "next_after_sequence": messages[-1]["sequence"] if messages else after_sequence}
+
+    def acknowledge(self, recipient_one_id, sender_one_id, session_id, sequence, payload_hash):
+        self._fresh()
+        if (isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1
+                or not isinstance(payload_hash, str) or len(payload_hash) != 64):
+            raise ValueError("invalid message acknowledgement")
+        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}"
+        rows = self.node.agent_delivery.inbox(recipient_one_id, stream_id, sequence - 1, 1)
+        if not rows or rows[0]["sequence"] != sequence or rows[0]["payload_hash"] != payload_hash:
+            raise LookupError("message acknowledgement does not match durable inbox record")
+        def mark_processed(db, context):
+            return {"acknowledged": True, "sequence": sequence, "payload_hash": payload_hash}
+        return self.node.agent_delivery.process_message_once(
+            recipient_one_id, stream_id, sequence, mark_processed)
+
+def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None, identity_transition: IdentityTransitionService | None = None, participant_search: ParticipantSearchService | None = None, messaging: BFTPrivateMessagingService | None = None):
     provider = status_provider or (lambda: dict(UNAVAILABLE))
 
     class Handler(BaseHTTPRequestHandler):
@@ -452,7 +641,7 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                 length = int(length_text)
             except ValueError:
                 raise ValueError("invalid_content_length")
-            if length < 1 or length > 16384:
+            if length < 1 or length > 262144:
                 raise ValueError("request_body_size_invalid")
             raw = self.rfile.read(length)
             payload = json.loads(raw.decode("utf-8"))
@@ -539,6 +728,49 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     )
                     result = participant_search.search(payload.get("query"))
                     self._send(200, result)
+                elif path.startswith("/v1/messaging/"):
+                    if identity_auth is None or messaging is None:
+                        self._send(503, {"error": "private_messaging_unavailable"})
+                        return
+                    auth_header = self.headers.get("Authorization", "")
+                    token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
+                    one_id = identity_auth.authenticate(token)
+                    if one_id is None:
+                        self._send(401, {"error": "authentication_required"})
+                        return
+                    identity_auth.verify_signed_request(
+                        one_id, "POST", path, payload,
+                        int(self.headers.get("X-OCW-Request-Timestamp", "0")),
+                        self.headers.get("X-OCW-Request-Nonce", ""),
+                        self.headers.get("X-OCW-Request-Signature", ""),
+                    )
+                    if path == "/v1/messaging/keys/publish":
+                        result = messaging.publish_keys(one_id, payload.get("bundle"))
+                        self._send(200, result)
+                    elif path == "/v1/messaging/keys/get":
+                        result = messaging.get_keys(payload.get("one_id"))
+                        self._send(200, {"result": result})
+                    elif path == "/v1/messaging/keys/claim":
+                        result = messaging.claim_key(one_id, payload)
+                        self._send(200, result)
+                    elif path == "/v1/messaging/messages/send":
+                        result = messaging.send(
+                            one_id, payload.get("envelope"),
+                            payload.get("sender_device_credential"),
+                            payload.get("recipient_device_credential"))
+                        self._send(202, result)
+                    elif path == "/v1/messaging/messages/sync":
+                        result = messaging.sync(
+                            one_id, payload.get("sender_one_id"), payload.get("session_id"),
+                            payload.get("after_sequence", 0), payload.get("limit", 100))
+                        self._send(200, result)
+                    elif path == "/v1/messaging/messages/ack":
+                        result = messaging.acknowledge(
+                            one_id, payload.get("sender_one_id"), payload.get("session_id"),
+                            payload.get("sequence"), payload.get("payload_hash"))
+                        self._send(200, result)
+                    else:
+                        self._send(404, {"error": "not_found"})
                 else:
                     self._send(404, {"error": "not_found"})
             except LookupError:
@@ -586,11 +818,12 @@ def create_server(host: str = "127.0.0.1", port: int = 8765,
                   identity_auth: IdentityLoginService | None = None,
                   identity_registration: IdentityRegistrationService | None = None,
                   identity_transition: IdentityTransitionService | None = None,
-                  participant_search: ParticipantSearchService | None = None) -> ThreadingHTTPServer:
+                  participant_search: ParticipantSearchService | None = None,
+                  messaging: BFTPrivateMessagingService | None = None) -> ThreadingHTTPServer:
     origins = allowed_origins or set()
     return ThreadingHTTPServer((host, port), make_handler(
         origins, status_provider, identity_auth, identity_registration, identity_transition,
-        participant_search))
+        participant_search, messaging))
 
 
 async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
@@ -601,6 +834,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
     loop = asyncio.get_running_loop()
     identity_auth = None
     participant_search = None
+    messaging = None
     session_store = None
     if getattr(node, "registry", None) is not None:
         session_store = getattr(node, "identity_session_registry", None)
@@ -619,6 +853,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
             node.registry, freshness_provider=identity_freshness,
             session_store=session_store)
         participant_search = ParticipantSearchService(node.registry, identity_freshness)
+        messaging = BFTPrivateMessagingService(node, loop, identity_freshness)
     submit_one_id = getattr(node, "submit_one_id_genesis", None)
     identity_registration = None
     if callable(submit_one_id):
@@ -636,7 +871,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
         identity_transition = IdentityTransitionService(transition_submitter)
     server = create_server(host, port, allowed_origins, monitor.snapshot,
                            identity_auth, identity_registration, identity_transition,
-                           participant_search)
+                           participant_search, messaging)
     thread = threading.Thread(target=server.serve_forever, name="ocw-web-api", daemon=True)
     monitor_task = asyncio.create_task(monitor.run_forever(), name="ocw-web-status-monitor")
     thread.start()
