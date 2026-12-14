@@ -1,0 +1,43 @@
+{
+  "protocol": "ocw-public-validator-runtime",
+  "protocol_version": "0.1.0",
+  "operator_id": "REPLACE_WITH_UNIQUE_OPERATOR_ID",
+  "network_id": "REPLACE_WITH_GENESIS_NETWORK_ID",
+  "validator_id": "REPLACE_WITH_GENESIS_VALIDATOR_ID",
+  "node_id": "ocw-node:REPLACE_WITH_DERIVED_NODE_ID",
+  "validator_public_key": "REPLACE_WITH_CANONICAL_BASE64URL_ED25519_PUBLIC_KEY",
+  "listen_host": "validator.example.net",
+  "listen_port": 18765,
+  "private_key_file": "/etc/ocw/keys/validator.pem",
+  "tls_certificate_file": "/etc/ocw/tls/validator.crt",
+  "tls_private_key_file": "/etc/ocw/tls/validator.key",
+  "tls_ca_file": "/etc/ocw/tls/ocw-validator-ca.crt",
+  "genesis_trust_file": "/etc/ocw/genesis/genesis-trust.json",
+  "genesis_trust_authority_public_key": "REPLACE_WITH_OUT_OF_BAND_PINNED_BASE64URL_PUBLIC_KEY",
+  "genesis_ceremony_file": "/etc/ocw/genesis/genesis-ceremony.json",
+  "expected_ceremony_digest": "REPLACE_WITH_64_CHARACTER_LOWERCASE_SHA256_DIGEST",
+  "state_dir": "/var/lib/ocw/validator-state",
+  "peers": [
+    {
+      "operator_id": "INDEPENDENT_OPERATOR_2",
+      "validator_id": "GENESIS_VALIDATOR_2",
+      "host": "validator-2.example.net",
+      "port": 18765,
+      "public_key": "GENESIS_PINNED_BASE64URL_ED25519_PUBLIC_KEY_2"
+    },
+    {
+      "operator_id": "INDEPENDENT_OPERATOR_3",
+      "validator_id": "GENESIS_VALIDATOR_3",
+      "host": "validator-3.example.net",
+      "port": 18765,
+      "public_key": "GENESIS_PINNED_BASE64URL_ED25519_PUBLIC_KEY_3"
+    },
+    {
+      "operator_id": "INDEPENDENT_OPERATOR_4",
+      "validator_id": "GENESIS_VALIDATOR_4",
+      "host": "validator-4.example.net",
+      "port": 18765,
+      "public_key": "GENESIS_PINNED_BASE64URL_ED25519_PUBLIC_KEY_4"
+    }
+  ]
+}
