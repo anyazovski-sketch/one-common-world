@@ -68,6 +68,7 @@ def _absolute_file(base: Path, value: Any, label: str, *, private: bool = False)
 def validate_public_config(document: Any, config_path: str | Path) -> dict[str, Any]:
     required = {
         "protocol", "protocol_version", "operator_id", "network_id", "validator_id",
+        "node_id", "validator_public_key",
         "listen_host", "listen_port", "private_key_file", "tls_certificate_file",
         "tls_private_key_file", "tls_ca_file", "genesis_trust_file",
         "genesis_trust_authority_public_key", "genesis_ceremony_file",
