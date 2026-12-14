@@ -3520,14 +3520,22 @@ class P2PNode:
         # trusted_peers are keyed by cryptographic node ID. Resolve the validator
         # key before selecting peers; comparing these two namespaces directly
         # silently drops every legitimate validator peer.
-        members = getattr(self.consensus_engine, "members", None)
+        engine = getattr(self, "consensus_engine", None)
+        members = getattr(engine, "members", None) if engine is not None else None
         validators = getattr(members, "validators", {}) if members is not None else {}
         peers = {}
-        for validator_id, address in (self.consensus_peers or {}).items():
-            public_key = validators.get(validator_id)
-            if public_key is None or not isinstance(address, (tuple, list)) or len(address) != 2:
+        for peer_ref, address in (self.consensus_peers or {}).items():
+            if not isinstance(address, (tuple, list)) or len(address) != 2:
                 continue
-            peer_id = node_id_for_key(public_key)
+            if members is None:
+                # Compatibility for isolated test harnesses and non-validator
+                # relay nodes whose peer map is already keyed by pinned node ID.
+                peer_id = peer_ref
+            else:
+                public_key = validators.get(peer_ref)
+                if public_key is None:
+                    continue
+                peer_id = node_id_for_key(public_key)
             if peer_id == self.node_id or peer_id not in self.trusted_peers:
                 continue
             peers[peer_id] = (address[0], address[1])
