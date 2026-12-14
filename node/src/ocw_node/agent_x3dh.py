@@ -241,3 +241,19 @@ def respond_prekey_handshake(transcript: Mapping[str, Any],
     return _derive(parts, transcript["session_id"], remote_identity["one_id"], local_identity["one_id"])
 
 
+
+
+def initialize_double_ratchet(shared_secret: bytes, session_id: str,
+                              local_one_id: str, remote_one_id: str, role: str,
+                              signing_key: Ed25519PrivateKey,
+                              peer_signing_key: Ed25519PublicKey):
+    """Turn a verified X3DH result into the existing pairwise Double Ratchet."""
+    from .agent_double_ratchet import DoubleRatchetSession
+    if not isinstance(shared_secret, bytes) or len(shared_secret) != 32:
+        raise PrekeyError("verified X3DH root secret must be exactly 32 bytes")
+    try:
+        return DoubleRatchetSession.initialize(
+            shared_secret, session_id, local_one_id, remote_one_id, role,
+            signing_key, peer_signing_key)
+    except Exception as exc:
+        raise PrekeyError("cannot initialize Double Ratchet from X3DH result") from exc
