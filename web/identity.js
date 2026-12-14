@@ -540,6 +540,33 @@
     return files;
   }
 
+
+  async function exportRecoveryGuardianFilesForEmail(oneId, controllerPassword) {
+    requireCrypto();
+    const record = await dbGet(oneId);
+    if (!record || !Array.isArray(record.encryptedGuardianKeys) || record.encryptedGuardianKeys.length !== 3) {
+      throw new Error("recovery_material_not_found");
+    }
+    const files = [];
+    for (const item of record.encryptedGuardianKeys) {
+      const pkcs8 = await decryptPkcs8(item.encrypted_private_key, controllerPassword,
+        "guardian-vault:" + oneId + ":" + item.guardian_id);
+      try {
+        const encrypted = await encryptPkcs8(pkcs8, controllerPassword,
+          "guardian-email:" + oneId + ":" + item.guardian_id);
+        const guardian = record.document.recovery.guardians.find(entry => entry.guardian_id === item.guardian_id);
+        if (!guardian) throw new Error("recovery_policy_invalid");
+        files.push(makeDownload("one-id-" + item.guardian_id + ".guardian.json", {
+          format: "ocw-one-id-guardian-custody", version: 1, one_id: oneId,
+          guardian_id: item.guardian_id, public_key: guardian.public_key,
+          encrypted_private_key: encrypted,
+          notice: "Encrypted in browser with the ONE ID local-vault password. Keep this passphrase separately and distribute the three files to independent recovery guardians."
+        }));
+      } finally { pkcs8.fill(0); }
+    }
+    return files;
+  }
+
   async function getLocalIdentity(oneId) {
     const record = await dbGet(oneId);
     return record ? record.document : null;
@@ -832,6 +859,7 @@
   window.OCWIdentity = Object.freeze({
     createIdentity,
     exportRecoveryGuardianFiles,
+    exportRecoveryGuardianFilesForEmail,
     registerIdentity,
     getLocalIdentity,
     login,
