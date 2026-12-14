@@ -22,9 +22,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install pinned browser cryptography dependencies
+        run: npm install --prefix web --no-audit --no-fund
+      - name: Build locally bundled libsodium browser module
+        run: npm --prefix web run build:messenger-crypto
       - name: Check JavaScript syntax
-        run: node --check web/identity.js && node --check web/messenger.js && node --check web/app.js && node --check web/identity.test.js
+        run: node --check web/identity.js && node --check web/messenger.js && node --check web/messenger-crypto.js && node --check web/messenger-crypto.test.cjs && node --check web/app.js && node --check web/identity.test.js
       - name: Test browser ONE ID cryptography and request signing
-        run: node --test web/identity.test.js
+        run: node --test web/identity.test.js web/messenger-crypto.test.cjs
       - name: Check HTML structure and local assets
         run: python web/check_ui.py
