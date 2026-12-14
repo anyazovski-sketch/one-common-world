@@ -395,16 +395,20 @@
       : "Для начала переписки разблокируйте устройство и выполните X3DH-рукопожатие.";
     const controls = document.createElement("div");
     controls.className = "messenger-conversation-controls";
+    const startButton = makeButton("Начать защищённый диалог", "outline-button", async () => {
+      try { await startSecureConversation(conversation); }
+      catch (error) { securityStatus.textContent = "Не удалось установить X3DH: " + error.message; }
+    });
+    startButton.disabled = !activeDeviceId || Boolean(conversation.sessionId && ratchetSessions.has(conversation.sessionId));
+    const refreshButton = makeButton("Обновить сообщения", "outline-button", async () => {
+      try { await syncConversationMessages(conversation); }
+      catch (error) { securityStatus.textContent = "Не удалось получить сообщения: " + error.message; }
+      activateConversation(conversationId);
+    });
+    refreshButton.disabled = !activeDeviceId;
     controls.append(
-      makeButton("Начать защищённый диалог", "outline-button", async () => {
-        try { await startSecureConversation(conversation); }
-        catch (error) { securityStatus.textContent = "Не удалось установить X3DH: " + error.message; }
-      }),
-      makeButton("Обновить сообщения", "outline-button", async () => {
-        try { await syncConversationMessages(conversation); }
-        catch (error) { securityStatus.textContent = "Не удалось получить сообщения: " + error.message; }
-        activateConversation(conversationId);
-      }),
+      startButton,
+      refreshButton,
       makeButton("Повторить сохранённую отправку", "outline-button", async () => {
         try { await retryPendingEnvelope(conversation); }
         catch (error) { securityStatus.textContent = "Повтор не выполнен: " + error.message; }
