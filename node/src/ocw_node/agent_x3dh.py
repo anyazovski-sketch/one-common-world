@@ -257,3 +257,18 @@ def initialize_double_ratchet(shared_secret: bytes, session_id: str,
             signing_key, peer_signing_key)
     except Exception as exc:
         raise PrekeyError("cannot initialize Double Ratchet from X3DH result") from exc
+
+
+def encrypt_and_enqueue(ratchet, delivery_node, stream_id: str,
+                        plaintext: bytes) -> dict:
+    """Encrypt first, then durably enqueue only the ratchet envelope for P2P delivery."""
+    if not isinstance(stream_id, str) or not stream_id or len(stream_id) > 256:
+        raise PrekeyError("invalid delivery stream ID")
+    envelope = ratchet.encrypt(plaintext)
+    message_id = f"{envelope['session_id']}:{envelope['sender_one_id']}:{envelope['n']}"
+    try:
+        stored = delivery_node.enqueue_agent_message(
+            envelope["sender_one_id"], stream_id, message_id, envelope)
+    except Exception as exc:
+        raise PrekeyError("encrypted message could not be durably queued") from exc
+    return {"envelope": envelope, "delivery": stored, "queued": True}
