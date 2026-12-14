@@ -659,12 +659,16 @@ class BFTPrivateMessagingService:
         except Exception as exc:
             raise PermissionError("X3DH initiator controller signature is invalid") from exc
 
+        sender_identity, sender_credential = self._active_device(sender_one_id, sender_credential)
+        recipient_identity, recipient_credential = self._active_device(
+            recipient_one_id, recipient_credential)
         if not isinstance(claim_request, Mapping):
             raise ValueError("signed BFT one-time-prekey claim is required")
         expected_claim = {
             "one_id": recipient_one_id,
             "revision": bundle["revision"],
             "key_id": opk_id,
+            "requester_one_id": sender_one_id,
         }
         if any(claim_request.get(key) != value for key, value in expected_claim.items()):
             raise PermissionError("BFT prekey claim does not match the X3DH transcript")
@@ -674,10 +678,6 @@ class BFTPrivateMessagingService:
         claim_result = self.claim_key(sender_one_id, claim_request)
         if not isinstance(claim_result, Mapping) or claim_result.get("claimed") is not True:
             raise RuntimeError("one-time prekey claim has not reached BFT finality")
-
-        sender_identity, sender_credential = self._active_device(sender_one_id, sender_credential)
-        recipient_identity, recipient_credential = self._active_device(
-            recipient_one_id, recipient_credential)
         session_id = transcript["session_id"]
         origin_node_id = self.node.node_id
         stream_id = f"private-chat|{sender_one_id}|{recipient_one_id}|{session_id}|{origin_node_id}"
