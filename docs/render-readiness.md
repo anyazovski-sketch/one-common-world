@@ -16,7 +16,7 @@ or a single non-production validator.
   `OCW_WEB_API_ALLOWED_ORIGINS`, and
   `OCW_WEB_API_REFRESH_SECONDS`.
 - For a Render web service, the HTTP listener must bind to `0.0.0.0` and use
-  Render's injected `PORT`. When the API is started by a configured P2PNode,
+  Render's injected `PORT` (default `10000`; do not hardcode it). When the API is started by a configured P2PNode,
   map `PORT` to `OCW_WEB_API_PORT` and set `OCW_WEB_API_HOST=0.0.0.0`.
 - CORS is an exact-origin allowlist. Set
   `OCW_WEB_API_ALLOWED_ORIGINS=https://anyazovski-sketch.github.io`
@@ -42,10 +42,11 @@ or a single non-production validator.
    challenge SQLite state and validator databases must live on storage with an
    explicit backup/restore and restart policy. Ephemeral container storage is not
    acceptable for permanent ONE ID or validator state.
-5. **Email delivery is SMTP-only today.** Render compatibility of outbound SMTP
-   has not been verified for this project. A transactional email HTTPS provider
-   adapter and its secret configuration are still required before public email
-   registration can be enabled.
+5. **Email delivery is SMTP-only today.** Render Free web services block outbound
+   SMTP ports 25, 465 and 587. Since the project must avoid paid services, the
+   current SMTP adapter cannot deliver mail from a Free Render web service. A
+   transactional email HTTPS provider adapter and its secret configuration are
+   required before public email registration can be enabled.
 6. **Public edge controls are incomplete.** Rate limiting, request-size/connection
    controls, trusted proxy policy, operational alerting and an independent
    security review remain required before production exposure.
@@ -60,6 +61,12 @@ or a single non-production validator.
 | `OCW_WEB_API_REFRESH_SECONDS` | `15` or higher during initial staging |
 | `OCW_IDENTITY_EMAIL_DB` | Path on explicitly mounted persistent storage |
 | Email provider credentials | Secret environment variables only; never commit them |
+
+Render documents that Free web services spin down after 15 minutes without
+inbound traffic and lose local filesystem changes on restart, redeploy or
+spin-down; Free services cannot attach persistent disks. Free Postgres, if used,
+expires after 30 days. These limits make Free Render suitable only for disposable
+staging checks, not permanent ONE ID or validator state.
 
 The table is a configuration target, not a claim that the current service can
 safely boot from these values. The P2P node must first have a supported public
