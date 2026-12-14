@@ -205,7 +205,7 @@
         <div class="messenger-status" role="status">
           <span class="status-dot"></span>
           <div><strong>Поиск по ONE ID с проверкой BFT</strong>
-            <p>Можно найти участника по точному ONE ID и проверить его публичные ключи и устройства через действующий API узла. Отправка сообщений останется выключенной до подключения совместимого браузерного E2EE.</p>
+            <p>Поиск и ключи проверяются через BFT. После разблокировки локального устройства можно установить X3DH-сессию и обмениваться зашифрованными сообщениями через P2P.</p>
           </div>
         </div>
         <form class="messenger-device-enroll" id="messenger-device-enroll-form">
@@ -253,7 +253,7 @@
             </form>
           </section>
         </div>
-        <div class="notice-box messenger-security-note" id="messenger-security-status"><strong>Принцип безопасности:</strong> узлы-посредники получают только зашифрованные конверты. Браузерная реализация X3DH/Double Ratchet ещё не подключена, поэтому поле отправки заблокировано.</div>
+        <div class="notice-box messenger-security-note" id="messenger-security-status"><strong>Принцип безопасности:</strong> узлы-посредники получают только зашифрованные конверты. X3DH и Double Ratchet работают в браузере на libsodium; приватные ключи и состояние Ratchet хранятся в зашифрованном локальном сейфе. Для работы нужен доступный API узла.</div>
       </section>
 
       <section class="view" id="view-wallet"><div class="page-intro"><div class="eyebrow">ЭКОНОМИКА СЕТИ</div><h1>Кошелёк <em>ONE.</em></h1><p>Цифровой кошелёк, связанный с ONE ID участника.</p></div><div class="demo-banner"><span class="status-dot"></span><div><strong>Кошелёк пока не подключён</strong><p>Баланс, переводы и история появятся после интеграции с подтверждённым сетевым реестром.</p></div></div><article class="wallet-preview"><span>ONE COMMON WORLD · WALLET</span><div class="wallet-balance">— <small>ONE</small></div><p>Баланс будет доступен после подключения кошелька к ONE ID.</p><div class="wallet-bottom"><span>Эмиссия остановлена</span><span>Комиссия не нулевая</span></div></article></section>
