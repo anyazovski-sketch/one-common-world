@@ -168,7 +168,7 @@ def test_agent_ingress_requires_real_bft_admission_and_tcp_fresh_quorum(tmp_path
             assert result["one_id"] == identity["one_id"]
             assert result["admission"]["status"] == "active"
             assert result["network_state"]["fresh"] is True
-            assert len(result["network_state"]["matching_validators"]) == members.quorum_size
+            assert len(result["network_state"]["matching_validators"]) == len(members.validators)
             assert result["network_state"]["height"] == 2
 
             # A node with one missing trusted validator response cannot claim a
