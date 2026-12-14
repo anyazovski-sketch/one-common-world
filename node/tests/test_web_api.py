@@ -779,7 +779,7 @@ def test_x3dh_handshake_requires_matching_bft_opk_claim_and_replicates_over_p2p(
     service._active_device = lambda one_id, credential: (
         sender if one_id == sender["one_id"] else recipient, credential)
     service.list_devices = lambda one_id: {
-        "devices": [sender_credential if one_id == sender["one_id"] else recipient_credential]}
+        "devices": [{"credential": sender_credential if one_id == sender["one_id"] else recipient_credential}]}
     service._replication_peers = lambda: {
         "peer-a": ("127.0.0.1", 9001), "peer-b": ("127.0.0.1", 9002)}
     service._run = lambda coroutine, timeout=60: asyncio.run(coroutine)
