@@ -66,6 +66,10 @@ def test_two_independent_nodes_x3dh_ratchet_delivery_ack_and_restart(tmp_path):
         receipt["ack"]["payload_hash"]) is True
     assert bob_vault.receive_and_persist(
         bob_ratchet, bob_pass, envelope) == b"hello from Alice"
+    processed = bob_inbox.process_message_once(
+        bob["one_id"], delivery["stream_id"], delivery["sequence"],
+        lambda db, context: {"decrypted": True})
+    assert processed["duplicate"] is False
 
     # Simulate both processes restarting: only encrypted vault backups survive.
     alice_restored = alice_vault.restore(
@@ -79,4 +83,4 @@ def test_two_independent_nodes_x3dh_ratchet_delivery_ack_and_restart(tmp_path):
     assert alice_outbox.pending(
         bob["one_id"], "direct:alice-bob-session-1") == []
     assert bob_inbox.inbox(
-        bob["one_id"], "direct:alice-bob-session-1")[0]["processed"] is False
+        bob["one_id"], "direct:alice-bob-session-1")[0]["processed"] is True
