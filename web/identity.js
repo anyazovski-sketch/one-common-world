@@ -10,6 +10,7 @@
   const DB_VERSION = 2;
   const DEVICE_STORE = "devices";
   const DEVICE_DOMAIN = "OCW-ONE-ID-DEVICE-CREDENTIAL-V1\n";
+  const RATCHET_DOMAIN = "OCW-AGENT-DOUBLE-RATCHET-V1\n";
   const STORE = "identities";
   const KDF_ITERATIONS = 310000;
   const DOC_DOMAIN = "OCW-ONE-ID-DOC-V1\n";
@@ -191,6 +192,62 @@
       vaultVersion: 1
     });
     return {credential, deviceId, storedLocally: true, enrolled: false};
+  }
+
+  async function unlockDevice(deviceId, devicePassword) {
+    requireCrypto();
+    if (!activeSession) throw new Error("login_required");
+    if (typeof devicePassword !== "string" || !devicePassword) {
+      throw new Error("device_password_required");
+    }
+    const record = await dbGetDevice(activeSession.oneId + ":" + deviceId);
+    if (!record || !record.enrolledAtBft) throw new Error("device_not_enrolled");
+    const pkcs8 = await decryptPkcs8(
+      record.encryptedPrivateKey, devicePassword,
+      "device:" + activeSession.oneId + ":" + deviceId);
+    try {
+      const signingKey = await crypto.subtle.importKey(
+        "pkcs8", pkcs8, {name: "Ed25519"}, false, ["sign"]);
+      activeSession.deviceSigningKeys.set(deviceId, signingKey);
+    } finally { pkcs8.fill(0); }
+    return {deviceId, oneId: activeSession.oneId, unlocked: true,
+      credential: record.credential};
+  }
+
+  async function signRatchetEnvelope(deviceId, unsignedEnvelope) {
+    if (!activeSession || !activeSession.deviceSigningKeys) throw new Error("login_required");
+    const key = activeSession.deviceSigningKeys.get(deviceId);
+    if (!key) throw new Error("device_key_locked");
+    if (!unsignedEnvelope || typeof unsignedEnvelope !== "object" ||
+        unsignedEnvelope.protocol !== "ocw-agent-double-ratchet" ||
+        unsignedEnvelope.sender_one_id !== activeSession.oneId ||
+        unsignedEnvelope.sender_device_id !== deviceId ||
+        Object.prototype.hasOwnProperty.call(unsignedEnvelope, "signature")) {
+      throw new Error("ratchet_envelope_identity_invalid");
+    }
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      {name: "Ed25519"}, key,
+      encoder.encode(RATCHET_DOMAIN + canonical(unsignedEnvelope))));
+    return {...unsignedEnvelope, signature: b64url(signature)};
+  }
+
+  async function verifyRatchetEnvelope(envelope, deviceCredential) {
+    if (!envelope || !deviceCredential ||
+        envelope.protocol !== "ocw-agent-double-ratchet" ||
+        envelope.sender_one_id !== deviceCredential.one_id ||
+        envelope.sender_device_id !== deviceCredential.device_id) return false;
+    try {
+      const publicKey = await crypto.subtle.importKey(
+        "raw", fromB64url(deviceCredential.device_signing_public_key),
+        {name: "Ed25519"}, false, ["verify"]);
+      const unsigned = {};
+      for (const [key, value] of Object.entries(envelope)) {
+        if (key !== "signature") unsigned[key] = value;
+      }
+      return crypto.subtle.verify(
+        {name: "Ed25519"}, publicKey, fromB64url(envelope.signature),
+        encoder.encode(RATCHET_DOMAIN + canonical(unsigned)));
+    } catch (_) { return false; }
   }
 
   async function markDeviceEnrolled(deviceId, bftResult) {
@@ -451,7 +508,8 @@
       oneId,
       controllerKey,
       accessToken: session.access_token,
-      expiresAt: session.expires_at
+      expiresAt: session.expires_at,
+      deviceSigningKeys: new Map()
     };
     try {
       const proof = await signedFetch(apiBase, "/v1/identity/request/verify", {
@@ -644,6 +702,9 @@
     logout,
     signedFetch,
     createDeviceCredential,
+    unlockDevice,
+    signRatchetEnvelope,
+    verifyRatchetEnvelope,
     markDeviceEnrolled,
     getEnrolledDeviceCredential,
     getActiveOneId: () => activeSession ? activeSession.oneId : null
