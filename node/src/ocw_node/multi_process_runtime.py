@@ -32,6 +32,7 @@ from .p2p import P2PNode, create_envelope, node_id_for_key, verify_envelope
 from .genesis_ceremony import build_genesis_proposal, sign_genesis_proposal, finalize_genesis_ceremony, build_network_genesis_command
 from .genesis_finalization import GenesisFinalizationStore
 from .runtime_config import RuntimeConfigError, validate_cluster_config
+from .web_api import serve_node_api
 
 
 class MultiProcessRuntimeError(RuntimeError):
@@ -171,8 +172,30 @@ def _cluster_objects(document: dict[str, Any], root: Path):
     return members, normalized
 
 
-async def run_validator(manifest: str | Path, validator_id: str) -> None:
+async def run_validator(
+    manifest: str | Path,
+    validator_id: str,
+    api_host: str | None = None,
+    api_port: int | None = None,
+    allowed_origins: set[str] | None = None,
+    api_refresh_interval: float = 2.0,
+) -> None:
     document, summary, root = _load_manifest(manifest)
+    if api_port is not None:
+        if api_host not in {"127.0.0.1", "::1"}:
+            raise MultiProcessRuntimeError("local qualification API must bind to loopback")
+        if isinstance(api_port, bool) or not isinstance(api_port, int) or not 1 <= api_port <= 65535:
+            raise MultiProcessRuntimeError("API port must be between 1 and 65535")
+        if (isinstance(api_refresh_interval, bool)
+                or not isinstance(api_refresh_interval, (int, float))
+                or api_refresh_interval < 1):
+            raise MultiProcessRuntimeError("API refresh interval must be at least one second")
+        if allowed_origins is not None and any(
+                not isinstance(origin, str) or not origin.startswith(("http://", "https://"))
+                or len(origin) > 512 for origin in allowed_origins):
+            raise MultiProcessRuntimeError("browser origins must be explicit HTTP(S) origins")
+    elif allowed_origins:
+        raise MultiProcessRuntimeError("allowed origins require --api-port")
     members, normalized = _cluster_objects(document, root)
     selected = next((item for item, _ in normalized if item["validator_id"] == validator_id), None)
     if selected is None:
@@ -243,6 +266,27 @@ async def run_validator(manifest: str | Path, validator_id: str) -> None:
         "runtime": "local-qualification-only",
     }), flush=True)
 
+    api_task = None
+    if api_port is not None:
+        api_task = asyncio.create_task(
+            serve_node_api(
+                node, api_host, api_port, allowed_origins,
+                refresh_interval=api_refresh_interval,
+            ),
+            name="ocw-local-browser-api",
+        )
+        await asyncio.sleep(0)
+        if api_task.done():
+            await api_task
+        print(json.dumps({
+            "event": "browser_api_started",
+            "validator_id": validator_id,
+            "address": [api_host, api_port],
+            "allowed_origins": sorted(allowed_origins or set()),
+            "tls": False,
+            "scope": "loopback-local-qualification-only",
+        }), flush=True)
+
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -253,6 +297,12 @@ async def run_validator(manifest: str | Path, validator_id: str) -> None:
     try:
         await stop.wait()
     finally:
+        if api_task is not None:
+            api_task.cancel()
+            try:
+                await api_task
+            except asyncio.CancelledError:
+                pass
         await node.close()
 
 
@@ -427,6 +477,10 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run-validator", help="run one independent P2P/BFT validator process")
     run.add_argument("--manifest", required=True)
     run.add_argument("--validator-id", required=True)
+    run.add_argument("--api-host", default="127.0.0.1")
+    run.add_argument("--api-port", type=int)
+    run.add_argument("--allow-origin", action="append", default=[])
+    run.add_argument("--api-refresh-interval", type=float, default=2.0)
     demo = sub.add_parser("propose-demo", help="submit a signed test ONE ID genesis through BFT")
     demo.add_argument("--manifest", required=True)
     demo.add_argument("--timeout", type=float, default=15)
@@ -436,7 +490,13 @@ def main(argv: list[str] | None = None) -> int:
             path = init_cluster(args.directory, args.base_port)
             print(json.dumps({"created": True, "manifest": str(path), "keys": 4, "validators": 4}))
         elif args.command == "run-validator":
-            asyncio.run(run_validator(args.manifest, args.validator_id))
+            asyncio.run(run_validator(
+                args.manifest, args.validator_id,
+                api_host=args.api_host if args.api_port is not None else None,
+                api_port=args.api_port,
+                allowed_origins=set(args.allow_origin),
+                api_refresh_interval=args.api_refresh_interval,
+            ))
         elif args.command == "propose-demo":
             print(json.dumps(asyncio.run(propose_demo(args.manifest, args.timeout)), indent=2))
         return 0
