@@ -104,3 +104,26 @@ def test_requires_persistent_state_outside_source_config_tree(tmp_path):
     document["state_dir"] = str(tmp_path / "config" / "data")
     with pytest.raises(PublicRuntimeError, match="outside the source tree"):
         validate_public_config(document, tmp_path / "config" / "node.json")
+
+
+
+def test_rejects_node_id_not_derived_from_pinned_validator_key(tmp_path):
+    document = _config(tmp_path / "config")
+    document["node_id"] = "ocw-node:forged"
+    with pytest.raises(PublicRuntimeError, match="does not match"):
+        validate_public_config(document, tmp_path / "config" / "node.json")
+
+
+@pytest.mark.parametrize("host", ["10.0.0.8", "192.168.1.10", "169.254.1.2", "::1", "localhost"])
+def test_rejects_non_public_peer_endpoints(tmp_path, host):
+    document = _config(tmp_path / "config")
+    document["peers"][0]["host"] = host
+    with pytest.raises(PublicRuntimeError, match="public DNS|private|loopback|reserved"):
+        validate_public_config(document, tmp_path / "config" / "node.json")
+
+
+def test_rejects_malformed_dns_peer_endpoint(tmp_path):
+    document = _config(tmp_path / "config")
+    document["peers"][0]["host"] = "not a valid host"
+    with pytest.raises(PublicRuntimeError, match="public DNS"):
+        validate_public_config(document, tmp_path / "config" / "node.json")
