@@ -69,3 +69,44 @@ def test_prekey_bundle_revision_and_claim_authorization(tmp_path):
     conflicting["revision"] = 0
     with pytest.raises(PrekeyStoreError):
         store.publish(conflicting, bob)
+
+
+def test_bft_checked_p2p_prekey_publish_get_and_signed_claim(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from ocw_node.p2p import P2PError, P2PNode
+
+    alice, alice_controller, _ = participant("alice-p2p")
+    bob, bob_controller, bob_ik = participant("bob-p2p")
+    opk = X25519PrivateKey.generate()
+    bundle = create_prekey_bundle(
+        bob, bob_controller, bob_ik, one_time_prekeys={"p2p-opk": opk})
+    node = object.__new__(P2PNode)
+    node.agent_prekeys = AgentPrekeyDirectory(tmp_path / "p2p-prekeys.sqlite3")
+    identities = {alice["one_id"]: alice, bob["one_id"]: bob}
+    node.registry = SimpleNamespace(get_current=lambda one_id: identities.get(one_id))
+    node._require_bootstrap_ready = lambda: None
+
+    async def fresh():
+        return {"fresh": True}
+
+    node.require_fresh_bft_state = fresh
+
+    async def scenario():
+        published = await node._dispatch("agent.prekey.publish", {
+            "bundle": bundle, "identity_document": bob})
+        assert published["published"] is True
+        lookup = await node._dispatch("agent.prekey.get", {"one_id": bob["one_id"]})
+        assert lookup["result"]["bundle"] == bundle
+        request = create_prekey_claim_request(
+            alice, alice_controller, bob["one_id"], 1,
+            "p2p-opk", "p2p-claim-request-0001")
+        claimed = await node._dispatch("agent.prekey.claim", request)
+        assert claimed["claimed"] is True
+        with pytest.raises(P2PError):
+            retry = create_prekey_claim_request(
+                alice, alice_controller, bob["one_id"], 1,
+                "p2p-opk", "p2p-claim-request-0002")
+            await node._dispatch("agent.prekey.claim", retry)
+
+    asyncio.run(scenario())
