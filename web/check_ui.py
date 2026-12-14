@@ -7,6 +7,7 @@ HTML = ROOT / "index.html"
 CSS = ROOT / "styles.css"
 JS = ROOT / "app.js"
 IDENTITY_JS = ROOT / "identity.js"
+MESSENGER_JS = ROOT / "messenger.js"
 
 
 class InterfaceParser(HTMLParser):
@@ -33,7 +34,7 @@ class InterfaceParser(HTMLParser):
 
 
 def main():
-    for path in (HTML, CSS, JS, IDENTITY_JS):
+    for path in (HTML, CSS, JS, IDENTITY_JS, MESSENGER_JS):
         if not path.is_file() or path.stat().st_size == 0:
             raise SystemExit(f"Missing or empty UI asset: {path.name}")
 
@@ -56,10 +57,26 @@ def main():
 
     js = JS.read_text(encoding="utf-8")
     identity_js = IDENTITY_JS.read_text(encoding="utf-8")
+    messenger_js = MESSENGER_JS.read_text(encoding="utf-8")
     required_hooks = ("post-form", "feed-post-form", "proposal-button", "participant-card", "identity-create-form", "identity-login-form", "identity-register-pending")
     for hook in required_hooks:
         if hook not in (js + identity_js) or hook not in HTML.read_text(encoding="utf-8"):
             raise SystemExit(f"Expected UI interaction hook is missing: {hook}")
+
+    messenger_hooks = ("messenger-search-form", "messenger-search-one-id",
+                       "messenger-search-results", "messenger-active-conversation",
+                       "/v1/messaging/participants/search",
+                       "/v1/messaging/conversations/open", "getActiveOneId",
+                       "ocw:identity-session", "ocw:identity-logout")
+    for hook in messenger_hooks:
+        if hook not in (messenger_js + JS.read_text(encoding="utf-8")):
+            raise SystemExit(f"ONE Messenger integration hook is missing: {hook}")
+    if "messenger-message-input" not in HTML.read_text(encoding="utf-8"):
+        raise SystemExit("ONE Messenger composer is missing")
+    if "messenger.js" not in HTML.read_text(encoding="utf-8"):
+        raise SystemExit("ONE Messenger client script is not loaded")
+    if "composerInput.disabled = true" not in messenger_js or "composerButton.disabled = true" not in messenger_js:
+        raise SystemExit("ONE Messenger must fail closed until browser E2EE is ready")
 
     if ("PBKDF2-SHA-256" not in identity_js or "AES-256-GCM" not in identity_js
             or "REQUEST_DOMAIN" not in identity_js or "crypto.subtle.sign" not in identity_js):
