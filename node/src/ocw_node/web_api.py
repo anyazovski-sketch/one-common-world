@@ -613,7 +613,7 @@ class BFTPrivateMessagingService:
             raise PermissionError("Double Ratchet sender signature is invalid") from exc
 
         origin_node_id = self.node.node_id
-        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}:{origin_node_id}"
+        stream_id = f"private-chat|{sender_one_id}|{recipient_one_id}|{session_id}|{origin_node_id}"
         idempotency_key = f"{session_id}:{sender_credential['device_id']}:{envelope['n']}"
         stored = self.node.enqueue_agent_message(
             recipient_one_id, stream_id, idempotency_key, dict(envelope))
@@ -629,8 +629,8 @@ class BFTPrivateMessagingService:
     def sync(self, recipient_one_id, sender_one_id, session_id, origin_node_id,
              after_sequence=0, limit=100):
         self._fresh()
-        if not isinstance(sender_one_id, str) or not isinstance(session_id, str):
-            raise ValueError("sender ONE ID and session ID are required")
+        if not isinstance(sender_one_id, str) or not isinstance(session_id, str) or not 1 <= len(session_id) <= 32:
+            raise ValueError("sender ONE ID and bounded session ID are required")
         if isinstance(after_sequence, bool) or not isinstance(after_sequence, int) or after_sequence < 0:
             raise ValueError("after_sequence must be non-negative")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
@@ -640,7 +640,18 @@ class BFTPrivateMessagingService:
             raise LookupError("sender ONE ID is not current in BFT registry")
         if not isinstance(origin_node_id, str) or not origin_node_id:
             raise ValueError("origin node ID is required")
-        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}:{origin_node_id}"
+        stream_id = f"private-chat|{sender_one_id}|{recipient_one_id}|{session_id}|{origin_node_id}"
+        peers = self._replication_peers()
+        if peers:
+            async def recover_from_replicas():
+                calls = [
+                    self.node.recover_agent_messages_from_peer(
+                        peer_id, address[0], address[1], recipient_one_id, stream_id,
+                        after_sequence=after_sequence, limit=limit)
+                    for peer_id, address in peers.items()
+                ]
+                return await asyncio.gather(*calls, return_exceptions=True)
+            self._run(recover_from_replicas())
         messages = self.node.agent_delivery.inbox(
             recipient_one_id, stream_id, after_sequence, limit)
         return {"messages": messages, "stream_id": stream_id,
@@ -654,7 +665,7 @@ class BFTPrivateMessagingService:
             raise ValueError("invalid message acknowledgement")
         if not isinstance(origin_node_id, str) or not origin_node_id:
             raise ValueError("origin node ID is required")
-        stream_id = f"private-chat:{sender_one_id}:{recipient_one_id}:{session_id}:{origin_node_id}"
+        stream_id = f"private-chat|{sender_one_id}|{recipient_one_id}|{session_id}|{origin_node_id}"
         rows = self.node.agent_delivery.inbox(recipient_one_id, stream_id, sequence - 1, 1)
         if not rows or rows[0]["sequence"] != sequence or rows[0]["payload_hash"] != payload_hash:
             raise LookupError("message acknowledgement does not match durable inbox record")
