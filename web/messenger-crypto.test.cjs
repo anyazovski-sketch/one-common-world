@@ -135,6 +135,11 @@ test("two browser ONE IDs complete claimed X3DH, durable Ratchet exchange and re
     remoteIdentity:bob.identity,remoteBundle:bobBundle.bundle,
     sessionId,signController:alice.signController,oneTimePrekeyId:opkId
   });
+  assert.equal(initiated.transcript.initiator_one_id,alice.identity.one_id);
+  assert.equal(initiated.transcript.responder_one_id,bob.identity.one_id);
+  assert.equal(initiated.transcript.responder_bundle_revision,bobBundle.bundle.revision);
+  assert.equal(initiated.transcript.responder_signed_prekey_id,bobBundle.bundle.signed_prekey.key_id);
+  assert.equal(await ocw.verifyPrekeyBundle(bobBundle.bundle,bob.identity),true);
   const bobOpks={...bobBundle.privateKeys.one_time_prekeys};
   const bobRoot=await ocw.respondPrekeyHandshake({
     transcript:initiated.transcript,localIdentity:bob.identity,
