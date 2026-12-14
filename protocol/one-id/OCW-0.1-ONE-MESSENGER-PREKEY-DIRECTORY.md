@@ -86,10 +86,20 @@ component-level qualification, not yet a live multi-host network test.
 The BFT claim command is validated at proposal time and again during
 certificate replay/application. The command ID is bound to its digest and
 BFT position; the claim key is uniquely constrained by recipient ONE ID,
-bundle revision and one-time-prekey ID. Distinct validators maintain separate
-SQLite projections, while consensus finality determines the single accepted
-claim. The automated replica test applies one identical command to two
-independent databases and checks that a competing claim is rejected.
+bundle revision and one-time-prekey ID. The first finalized claim also
+anchors the canonical signed bundle hash for that (ONE ID, revision); later
+claims cannot substitute a different bundle under the same revision.
+Distinct validators maintain separate SQLite projections, while consensus
+finality determines the single accepted claim. The automated replica test
+applies one identical command to two independent databases and checks that a
+competing claim is rejected.
+
+The cutover does not automatically import old node-local claim rows: those
+histories may differ and have no common BFT proof. A locally marked legacy
+prekey is quarantined at its serving node. Participants should publish a fresh
+bundle revision containing fresh one-time keys before using BFT claims across
+failover. Legacy bundle revisions must not be treated as globally
+failover-safe.
 
 This is component-level validation. It does not by itself prove a live
 four-validator deployment, validator independence, crash-safe production
