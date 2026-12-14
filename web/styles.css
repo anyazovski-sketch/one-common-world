@@ -74,3 +74,26 @@
 .messenger-composer button:disabled,.messenger-composer input:disabled{opacity:.65;cursor:not-allowed}
 .messenger-security-note{margin-top:16px;font-size:11px;line-height:1.7}
 @media(max-width:760px){.messenger-layout{grid-template-columns:1fr;min-height:0}.messenger-sidebar{border-right:0;border-bottom:1px solid var(--line)}.messenger-sidebar .messenger-empty{min-height:140px;padding:18px}.messenger-welcome{min-height:250px}.messenger-composer{padding:10px}.messenger-composer .small-primary{white-space:nowrap}}
+
+/* ONE Messenger participant discovery and conversation metadata */
+.messenger-search{padding:18px;border:1px solid var(--line);border-radius:10px;background:#fff;margin:0 0 18px}
+.messenger-search>label{display:block;font:700 12px 'Manrope',sans-serif;margin-bottom:9px;color:var(--ink)}
+.messenger-search-row{display:flex;gap:9px}
+.messenger-search-row input{flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:12px;font:13px 'DM Sans',sans-serif}
+.messenger-search-status{margin:9px 0 0;color:#6d796f;font-size:11px;line-height:1.6}
+.messenger-search-status[data-state="error"]{color:#a13d36}
+.messenger-search-status[data-state="success"]{color:#286b49}
+.messenger-search-results{margin-top:12px}
+.messenger-result-card{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:13px;border:1px solid var(--line);border-radius:8px;background:#fbfcfa}
+.messenger-result-card code,.messenger-active-conversation code{font-size:10px;overflow-wrap:anywhere;color:#69756d}
+.messenger-result-card .outline-button{margin-left:auto}
+.messenger-conversation-list{padding:10px}
+.messenger-list-empty{padding:22px 12px;color:#7a867d;font-size:11px;text-align:center}
+.messenger-conversation-item{display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:12px;border:0;border-radius:8px;background:transparent;text-align:left;color:var(--ink);font:600 12px 'DM Sans',sans-serif;cursor:pointer}
+.messenger-conversation-item.active,.messenger-conversation-item:hover{background:#edf4e9}
+.messenger-conversation-item small{margin-top:5px;font-size:9px;color:#7a867d;overflow-wrap:anywhere}
+.messenger-active-conversation{padding:22px;min-height:250px}
+.messenger-active-conversation h2{margin:0 0 7px;font:700 18px 'Manrope',sans-serif}
+.messenger-active-conversation p{font-size:12px;line-height:1.6;color:#68756b}
+.messenger-active-conversation .notice-box{margin-top:18px}
+@media(max-width:760px){.messenger-search-row{flex-direction:column}.messenger-result-card .outline-button{margin-left:0;width:100%}}
