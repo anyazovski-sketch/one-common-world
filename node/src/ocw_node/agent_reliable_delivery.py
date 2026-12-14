@@ -235,6 +235,51 @@ class AgentReliableMessageStore:
                  "payload": json.loads(row["payload_json"]), "payload_hash": row["payload_hash"],
                  "processed": row["processed_at"] is not None} for row in rows]
 
+    def promote_replica_to_outbox(self, one_id: str, stream_id: str) -> dict:
+        """Promote a replicated inbox stream to an active sender outbox after failover.
+
+        Sequence numbers, idempotency keys and payload hashes are preserved. The
+        receiving peer may see a replay if the former primary delivered just before
+        failing; its durable inbox deduplicates that replay.
+        """
+        self._validate_scope(one_id, stream_id, "promotion")
+        promoted = 0
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("""SELECT sequence,idempotency_key,payload_json,payload_hash,received_at
+                FROM agent_delivery_inbox WHERE one_id=? AND stream_id=? ORDER BY sequence""",
+                (one_id, stream_id)).fetchall()
+            for row in rows:
+                by_sequence = db.execute("""SELECT idempotency_key,payload_hash FROM agent_delivery_outbox
+                    WHERE one_id=? AND stream_id=? AND sequence=?""",
+                    (one_id, stream_id, row["sequence"])).fetchone()
+                by_key = db.execute("""SELECT sequence,payload_hash FROM agent_delivery_outbox
+                    WHERE one_id=? AND stream_id=? AND idempotency_key=?""",
+                    (one_id, stream_id, row["idempotency_key"])).fetchone()
+                if by_sequence is not None or by_key is not None:
+                    if (by_sequence is None or by_key is None
+                            or by_sequence["idempotency_key"] != row["idempotency_key"]
+                            or by_key["sequence"] != row["sequence"]
+                            or by_sequence["payload_hash"] != row["payload_hash"]
+                            or by_key["payload_hash"] != row["payload_hash"]):
+                        db.rollback()
+                        raise AgentDeliveryError("replica promotion conflicts with existing outbox state")
+                    continue
+                db.execute("""INSERT INTO agent_delivery_outbox
+                    VALUES(?,?,?,?,?,?,?,NULL)""",
+                    (one_id, stream_id, row["sequence"], row["idempotency_key"],
+                     row["payload_json"], row["payload_hash"], row["received_at"]))
+                promoted += 1
+            next_sequence = db.execute("""SELECT COALESCE(MAX(sequence),0)+1
+                FROM agent_delivery_outbox WHERE one_id=? AND stream_id=?""",
+                (one_id, stream_id)).fetchone()[0]
+            db.execute("""INSERT INTO agent_delivery_streams(one_id,stream_id,next_sequence)
+                VALUES(?,?,?) ON CONFLICT(one_id,stream_id) DO UPDATE SET
+                next_sequence=MAX(agent_delivery_streams.next_sequence,excluded.next_sequence)""",
+                (one_id, stream_id, next_sequence))
+            db.commit()
+        return {"promoted": promoted, "next_sequence": next_sequence}
+
     def export_after(self, one_id: str, stream_id: str, after_sequence: int = 0,
                      limit: int = 100) -> list[dict]:
         self._validate_scope(one_id, stream_id, "query")
