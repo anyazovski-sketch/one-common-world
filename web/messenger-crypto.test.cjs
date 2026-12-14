@@ -109,6 +109,99 @@ test("Ratchet transition rolls back to prior state when encrypted vault commit f
   });
 });
 
+test("two browser ONE IDs complete claimed X3DH, durable Ratchet exchange and restart recovery", async () => {
+  const alice=await signingIdentity("one:alice");
+  const bob=await signingIdentity("one:bob");
+  const aliceBundle=await ocw.createPrekeyBundle(alice.identity,alice.signController,1,1);
+  const bobBundle=await ocw.createPrekeyBundle(bob.identity,bob.signController,1,1);
+  const opkId=bobBundle.bundle.one_time_prekeys[0].key_id;
+  const claim=await ocw.createPrekeyClaimRequest({
+    requesterIdentity:alice.identity,targetOneId:bob.identity.one_id,
+    revision:bobBundle.bundle.revision,keyId:opkId,claimId:"stable-two-id-claim-000001",
+    signController:alice.signController
+  });
+  const claimStatement={one_id:claim.one_id,revision:claim.revision,key_id:claim.key_id,
+    claim_id:claim.claim_id,requester_one_id:alice.identity.one_id};
+  const alicePublic=await crypto.webcrypto.subtle.importKey(
+    "raw",decode(alice.identity.controller.public_key),{name:"Ed25519"},false,["verify"]);
+  assert.equal(await crypto.webcrypto.subtle.verify(
+    {name:"Ed25519"},alicePublic,decode(claim.request_signature),
+    new TextEncoder().encode("OCW-ONE-MESSENGER-PREKEY-CLAIM-V1\\n"+ocw.canonical(claimStatement))),true);
+
+  const aliceIk=await ocw.generateX25519KeyPair();
+  const sessionId="two-one-id-session";
+  const initiated=await ocw.initiatePrekeyHandshake({
+    localIdentity:alice.identity,localIdentityDhPrivate:aliceIk.privateKey,
+    remoteIdentity:bob.identity,remoteBundle:bobBundle.bundle,
+    sessionId,signController:alice.signController,oneTimePrekeyId:opkId
+  });
+  const bobOpks={...bobBundle.privateKeys.one_time_prekeys};
+  const bobRoot=await ocw.respondPrekeyHandshake({
+    transcript:initiated.transcript,localIdentity:bob.identity,
+    localSignedPrekeyPrivate:decode(bobBundle.privateKeys.signed_prekey_private_key),
+    localIdentityDhPrivate:decode(bobBundle.privateKeys.identity_private_key),
+    localOneTimePrekeys:bobOpks,remoteIdentity:alice.identity,remoteBundle:aliceBundle.bundle
+  });
+  assert.deepEqual(bobRoot,initiated.rootSecret);
+  assert.equal(Object.hasOwn(bobOpks,opkId),false);
+
+  const aliceOptions={signLocal:alice.signController,verifyPeer:bob.verifyPeer};
+  const bobOptions={signLocal:bob.signController,verifyPeer:alice.verifyPeer};
+  let aliceSession=await ocw.DoubleRatchetSession.initialize({
+    sharedSecret:initiated.rootSecret,sessionId,localOneId:alice.identity.one_id,
+    remoteOneId:bob.identity.one_id,localDeviceId:"alice-device",remoteDeviceId:"bob-device",
+    role:"initiator",...aliceOptions
+  });
+  let bobSession=await ocw.DoubleRatchetSession.initialize({
+    sharedSecret:bobRoot,sessionId,localOneId:bob.identity.one_id,
+    remoteOneId:alice.identity.one_id,localDeviceId:"bob-device",remoteDeviceId:"alice-device",
+    role:"responder",...bobOptions
+  });
+  initiated.rootSecret.fill(0); bobRoot.fill(0);
+
+  const aliceVault={}; const bobVault={}; const p2pQueue=[];
+  let firstEnvelope;
+  const sent=await ocw.durableRatchetTransition(
+    aliceSession,
+    async current=>{firstEnvelope=await current.encrypt(new TextEncoder().encode("Hello Bob"));return firstEnvelope;},
+    async state=>{aliceVault.ratchet=state;aliceVault.pending=firstEnvelope;},
+    aliceOptions
+  );
+  aliceSession=sent.session;
+  assert.ok(aliceVault.ratchet && aliceVault.pending);
+  p2pQueue.push(structuredClone(aliceVault.pending));
+  let receivedText;
+  const received=await ocw.durableRatchetTransition(
+    bobSession,current=>current.decrypt(p2pQueue[0]),
+    async state=>{bobVault.ratchet=state;bobVault.processed=["stream:1"];},
+    bobOptions
+  );
+  bobSession=received.session;
+  receivedText=new TextDecoder().decode(received.result);
+  assert.equal(receivedText,"Hello Bob");
+  assert.deepEqual(bobVault.processed,["stream:1"]);
+
+  aliceSession=ocw.DoubleRatchetSession.restoreState(aliceVault.ratchet,aliceOptions);
+  bobSession=ocw.DoubleRatchetSession.restoreState(bobVault.ratchet,bobOptions);
+  let replyEnvelope;
+  const reply=await ocw.durableRatchetTransition(
+    bobSession,
+    async current=>{replyEnvelope=await current.encrypt(new TextEncoder().encode("Hello Alice"));return replyEnvelope;},
+    async state=>{bobVault.ratchet=state;bobVault.pending=replyEnvelope;},
+    bobOptions
+  );
+  bobSession=reply.session;
+  const restoredAlice=await ocw.durableRatchetTransition(
+    aliceSession,current=>current.decrypt(replyEnvelope),
+    async state=>{aliceVault.ratchet=state;},
+    aliceOptions
+  );
+  aliceSession=restoredAlice.session;
+  assert.equal(new TextDecoder().decode(restoredAlice.result),"Hello Alice");
+  assert.equal(aliceVault.pending.signature,undefined);
+  assert.ok(bobVault.pending.signature);
+});
+
 test("browser X3DH bundle and initiator/responder handshake derive the same root", async () => {
   const alice=await signingIdentity("one:alice");
   const bob=await signingIdentity("one:bob");
