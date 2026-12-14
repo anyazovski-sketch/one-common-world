@@ -473,6 +473,44 @@ class BFTPrivateMessagingService:
         return {"one_id": one_id, "devices": registry.list_active(one_id),
                 "device_source": "bft_device_registry"}
 
+    def enroll_device(self, authenticated_one_id, credential):
+        from .agent_double_ratchet import verify_device_credential
+        self._fresh()
+        identity = self.node.registry.get_current(authenticated_one_id)
+        if (not isinstance(identity, Mapping)
+                or not verify_device_credential(credential, identity)
+                or credential.get("one_id") != authenticated_one_id):
+            raise PermissionError("device credential is not signed by the current ONE ID controller")
+        registry = getattr(self.node, "agent_device_registry", None)
+        if registry is None:
+            raise RuntimeError("BFT device registry is unavailable")
+        prior = registry.status(authenticated_one_id, credential["device_id"])
+        if prior.get("status") == "active":
+            if prior.get("credential") != dict(credential):
+                raise PermissionError("device ID is already bound to another credential")
+            return {"status": "already_finalized", "device": prior}
+        if prior.get("status") == "revoked":
+            raise PermissionError("revoked device ID cannot be enrolled again")
+        async def submit_and_confirm():
+            height = self.node.consensus_engine and self.node.require_fresh_bft_state
+            if height is None:
+                raise RuntimeError("BFT consensus is unavailable for device enrollment")
+            fresh = await self.node.require_fresh_bft_state()
+            result = await self.node.submit_agent_device_enrollment(
+                credential, identity, fresh["height"] + 1)
+            if result.get("status") in {"finalized", "already_finalized"}:
+                return result
+            # A proposal is not an enrollment. Wait only for the exact credential
+            # to appear in the BFT-applied projection and re-prove fresh quorum.
+            for _ in range(200):
+                state = registry.status(authenticated_one_id, credential["device_id"])
+                if state.get("status") == "active" and state.get("credential") == dict(credential):
+                    await self.node.require_fresh_bft_state()
+                    return {"status": "finalized", "device": state, "proposal": result}
+                await asyncio.sleep(0.1)
+            raise RuntimeError("BFT device enrollment was proposed but not finalized")
+        return self._run(submit_and_confirm(), timeout=30)
+
     def claim_key(self, authenticated_one_id, payload):
         if not isinstance(payload, Mapping):
             raise ValueError("prekey claim object is required")
@@ -826,6 +864,9 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                         self._send(200, {"result": result})
                     elif path == "/v1/messaging/devices/list":
                         result = messaging.list_devices(payload.get("one_id"))
+                        self._send(200, result)
+                    elif path == "/v1/messaging/devices/enroll":
+                        result = messaging.enroll_device(one_id, payload.get("credential"))
                         self._send(200, result)
                     elif path == "/v1/messaging/keys/claim":
                         result = messaging.claim_key(one_id, payload)
