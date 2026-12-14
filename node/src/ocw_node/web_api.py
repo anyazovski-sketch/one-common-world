@@ -692,8 +692,10 @@ class BFTPrivateMessagingService:
             recipient_one_id, recipient_credential)
         sender_devices = self.list_devices(sender_one_id)["devices"]
         recipient_devices = self.list_devices(recipient_one_id)["devices"]
-        if (len(sender_devices) != 1 or sender_devices[0] != dict(sender_credential)
-                or len(recipient_devices) != 1 or recipient_devices[0] != dict(recipient_credential)):
+        if (len(sender_devices) != 1
+                or sender_devices[0].get("credential") != dict(sender_credential)
+                or len(recipient_devices) != 1
+                or recipient_devices[0].get("credential") != dict(recipient_credential)):
             raise PermissionError("X3DH handshake currently requires one active device per ONE ID")
         claim_result = self.claim_key(sender_one_id, claim_request)
         if not isinstance(claim_result, Mapping) or claim_result.get("claimed") is not True:
