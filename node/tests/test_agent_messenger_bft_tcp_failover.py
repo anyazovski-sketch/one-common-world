@@ -255,20 +255,28 @@ def test_bft_admitted_alice_chat_survives_tcp_failover_and_fails_closed_without_
             failover = None
             await nodes["v2"].close()
             await nodes["v3"].close()
-            rejected = False
+            # Assert the underlying production admission gate reports the
+            # missing quorum explicitly, then verify the client cannot reconnect.
             try:
-                retry = AgentSessionFailoverClient(
+                await nodes["v1"].authenticate_agent_connection(alice)
+            except P2PError as exc:
+                assert "quorum" in str(exc).lower()
+            else:
+                raise AssertionError("BFT ingress accepted an agent without quorum")
+
+            rejected = False
+            retry = AgentSessionFailoverClient(
                     alice, alice_controller,
                     [AgentNodeEndpoint(
                         node_ids["v1"], *addresses["v1"], validator_keys["v1"].public_key())],
                     message_store=client_store, message_streams=[stream],
                     message_min_replicas=2)
-                try:
-                    await retry.connect()
-                finally:
-                    await retry.close()
-            except Exception as exc:
-                rejected = "quorum" in str(exc).lower()
+            try:
+                await retry.connect()
+            except Exception:
+                rejected = True
+            finally:
+                await retry.close()
             assert rejected, "agent session must fail closed when validator quorum is unavailable"
             remaining = client_store.pending(alice["one_id"], stream)
             assert len(remaining) == 1
