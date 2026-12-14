@@ -155,7 +155,9 @@ def test_alice_bob_ciphertext_survives_live_tcp_node_failure_and_auto_failover(t
             # independent durable peer receipts are available.
             assert failover.last_message_recovery["delivered"] == 1
             assert failover.last_message_recovery["streams"][stream]["imported"] == 1
-            assert failover.last_message_recovery["streams"][stream]["promoted"] == 1
+            # The device's durable outbox already contains this exact message;
+            # importing the replica must preserve it idempotently, not duplicate it.
+            assert failover.last_message_recovery["streams"][stream]["promoted"] == 0
             assert client_store.pending(alice["one_id"], stream) == []
             recovered = client_store.inbox(alice["one_id"], stream)
             assert len(recovered) == 1
