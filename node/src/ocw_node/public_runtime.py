@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import base64
 import json
+import ipaddress
 import os
 import signal
 import stat
@@ -65,6 +66,25 @@ def _absolute_file(base: Path, value: Any, label: str, *, private: bool = False)
     return path
 
 
+def _require_public_host(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value or not value.isascii() or "%" in value:
+        raise PublicRuntimeError(label + " must be a public DNS name or globally routable IP address")
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        labels = value.rstrip(".").split(".")
+        if (len(value) > 253 or len(labels) < 2
+                or any(not part or len(part) > 63 or part.startswith("-") or part.endswith("-")
+                       or not all(ch.isalnum() or ch == "-" for ch in part)
+                       for part in labels)
+                or all(part.isdigit() for part in labels)):
+            raise PublicRuntimeError(label + " must be a public DNS name or globally routable IP address")
+        return value
+    if not address.is_global:
+        raise PublicRuntimeError(label + " must not use a private, loopback, link-local or reserved address")
+    return value
+
+
 def validate_public_config(document: Any, config_path: str | Path) -> dict[str, Any]:
     required = {
         "protocol", "protocol_version", "operator_id", "network_id", "validator_id",
@@ -82,9 +102,10 @@ def validate_public_config(document: Any, config_path: str | Path) -> dict[str, 
         value = document[field]
         if not isinstance(value, str) or not value or not value.isascii() or len(value) > 128:
             raise PublicRuntimeError(field + " must be non-empty ASCII of at most 128 characters")
-    host, port = document["listen_host"], document["listen_port"]
-    if not isinstance(host, str) or not host or host in {"0.0.0.0", "::", "localhost", "127.0.0.1", "::1"}:
-        raise PublicRuntimeError("public validator listen_host must be a public DNS name or address")
+    local_public_key = _b64_public(document["validator_public_key"], "validator_public_key")
+    if document["node_id"] != node_id_for_key(local_public_key):
+        raise PublicRuntimeError("node_id does not match the pinned validator_public_key")
+    host, port = _require_public_host(document["listen_host"], "public validator listen_host"), document["listen_port"]
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise PublicRuntimeError("listen_port must be between 1 and 65535")
     digest = document["expected_ceremony_digest"]
@@ -120,9 +141,10 @@ def validate_public_config(document: Any, config_path: str | Path) -> dict[str, 
             "operator_id", "validator_id", "host", "port", "public_key"
         }:
             raise PublicRuntimeError(f"peers[{index}] has missing or unknown fields")
-        op, vid, peer_host = peer["operator_id"], peer["validator_id"], peer["host"]
-        if not all(isinstance(x, str) and x and x.isascii() for x in (op, vid, peer_host)):
-            raise PublicRuntimeError(f"peers[{index}] identity and host fields must be non-empty ASCII")
+        op, vid = peer["operator_id"], peer["validator_id"]
+        peer_host = _require_public_host(peer["host"], f"peers[{index}].host")
+        if not all(isinstance(x, str) and x and x.isascii() for x in (op, vid)):
+            raise PublicRuntimeError(f"peers[{index}] identity fields must be non-empty ASCII")
         if op == document["operator_id"] or vid == document["validator_id"]:
             raise PublicRuntimeError("peer list must not contain this operator or validator")
         peer_port = peer["port"]
