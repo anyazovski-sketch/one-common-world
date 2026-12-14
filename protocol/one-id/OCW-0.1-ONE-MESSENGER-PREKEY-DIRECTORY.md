@@ -24,17 +24,25 @@ public bundle JSON and one-time-prekey claim state only.
   verification and exact equality with the current ONE ID registry document.
 - `agent.prekey.get`: returns the signed bundle only after the same freshness
   and identity-revision checks.
-- `agent.prekey.claim`: atomically marks one one-time prekey as claimed in the
-  serving node's SQLite directory. The request is signed by the requester's
-  current ONE ID controller key and binds target ID, bundle revision, key ID,
-  unique claim ID and requester ONE ID.
+- `agent.prekey.claim`: submits a deterministic BFT application command.
+  The command carries the signed public bundle, current target and requester
+  ONE ID documents, the requested key coordinates, unique claim ID and the
+  requester's controller signature. Every validator independently verifies
+  the signatures, current identity revisions, bundle membership and existing
+  claim state before voting.
+- A claim becomes consumed only after a BFT commit certificate is finalized
+  and the command is applied to each replica's local projection. The BFT
+  journal records the claim coordinates and public key, not private key
+  material. Replaying the same claim ID is idempotent; a different claim ID
+  for an already consumed (ONE ID, revision, key ID) is rejected.
+- Prekey lookup subtracts the BFT-replicated claimed-ID set from the locally
+  stored signed bundle inventory. Validator replicas apply the same command
+  at the same epoch/height and reject a conflicting value at an occupied slot.
 
-The claim is idempotent for the same claim ID and rejected for a different
-claim ID after consumption. The current directory's claim ledger is local to
-that serving node; it is **not yet BFT-replicated across failover peers**.
-Until that is implemented, a deployment must use a single authoritative
-prekey directory endpoint per recipient and must not fail over claims between
-independent replicas.
+The local SQLite database is now only a replica projection/cache. It is not
+the authority for consumption. A node must have a fresh BFT quorum and a
+matching finalized certificate before accepting a new claim. Historical
+certificate replay rebuilds the claim projection after restart or failover.
 
 ## Initial handshake and Double Ratchet
 
@@ -72,3 +80,18 @@ agreement, ratchet encryption/decryption, durable inbox receipt, sender ACK,
 and session restoration after simulated process restart. A separate P2P
 handler test routes between two isolated node instances. This is an automated
 component-level qualification, not yet a live multi-host network test.
+
+## BFT claim safety boundary
+
+The BFT claim command is validated at proposal time and again during
+certificate replay/application. The command ID is bound to its digest and
+BFT position; the claim key is uniquely constrained by recipient ONE ID,
+bundle revision and one-time-prekey ID. Distinct validators maintain separate
+SQLite projections, while consensus finality determines the single accepted
+claim. The automated replica test applies one identical command to two
+independent databases and checks that a competing claim is rejected.
+
+This is component-level validation. It does not by itself prove a live
+four-validator deployment, validator independence, crash-safe production
+operations, or end-to-end availability. Those require actual independently
+operated validators and network qualification.
