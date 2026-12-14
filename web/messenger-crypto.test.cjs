@@ -114,3 +114,59 @@ test("browser Double Ratchet exchanges messages in both directions and rotates D
   const rotated=await a.encrypt(new TextEncoder().encode("rotated Alice key"));
   assert.equal(new TextDecoder().decode(await b.decrypt(rotated)),"rotated Alice key");
 });
+
+test("browser X3DH responder accepts Python-signed bundle and transcript", async () => {
+  const alice={one_id:"one:alice",controller:{public_key:"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ"}};
+  const bob={one_id:"one:bob",controller:{public_key:"5_FioQvsVZr-oZXk3OhLaVaNXSywlj60RsBoXisX8vA"}};
+  const bundle={
+    protocol:"ocw-one-messenger-prekey-bundle",version:1,claim_protocol:"ocw-bft-prekey-claims-v1",
+    one_id:"one:bob",revision:1,identity_key:"JE_juWPomd0pW6_84kjTUw86mnR5ugYwAmgOv-etrUk",
+    signed_prekey:{one_id:"one:bob",revision:1,key_id:"spk-vector",
+      public_key:"iDGGuAC0HVzwQpaV2ps8xPMo680YSm5IL6V4wQPwbHc",
+      signature:"NeQ-k41EedOdmxWskT6pxhga7yE3uA2kGAj-ui1Km4xPlR5j8lco9VnfNviQYnDPK7GGJKQyBfdVHgRVbSODBQ"},
+    one_time_prekeys:[{key_id:"opk-vector",public_key:"rUOL-uMfbAk9YdQzklXqeYCSyfrdB7l4J_Swrp3ufBw"}],
+    bundle_signature:"DHM5nan3TdyO9KEOyC_vBnWU7b8KQ0w_p4QKFwnpO0sa2VAH2e_H27fof8jZePkKq_YqP8IilludY_E9Lw6-BQ"
+  };
+  const transcript={
+    protocol:"ocw-one-messenger-x3dh-handshake",version:1,session_id:"python-x3dh-vector",
+    initiator_one_id:"one:alice",responder_one_id:"one:bob",responder_bundle_revision:1,
+    responder_signed_prekey_id:"spk-vector",responder_one_time_prekey_id:"opk-vector",
+    initiator_ephemeral_key:"OlU9dHktcn76m5pM3j2hrZPxotDAnLY5saPA_aFMviQ",
+    initiator_identity_key:"ZLEBsdC-WocEvQePmJUAH8A-jp-VIvGI3RKNmEbUhGY",
+    initiator_signature:"Lplj048C3N1xiA5kHsU_sjBsNCWQ6jALeuxZth0FJ44x6e-bPJfUjNu-Pul5mgHRM-2l4SVPuxgxfuffDIyZBg"
+  };
+  assert.equal(await ocw.verifyPrekeyBundle(bundle,bob),true);
+  const root=await ocw.respondPrekeyHandshake({
+    transcript,localIdentity:bob,
+    localSignedPrekeyPrivate:decode("gYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6A"),
+    localIdentityDhPrivate:decode("YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4A"),
+    localOneTimePrekeys:{ "opk-vector":"oaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2-v8A" },
+    remoteIdentity:alice,remoteBundle:bundle
+  });
+  assert.equal(encode(root),"VFprUmQrjzFomaBjriRZP2MppzkOSh320VCzBqsdDxU");
+});
+
+test("browser Double Ratchet decrypts a Python-generated signed envelope", async () => {
+  const alicePublic=decode("2inpWwLgD_oVZFd1-x0roiKhlDOV7qBrlOLAV7e-adA");
+  const aliceVerifyKey=await crypto.webcrypto.subtle.importKey(
+    "raw",alicePublic,{name:"Ed25519"},false,["verify"]);
+  const verifyPeer=async(domain,value,signature)=>crypto.webcrypto.subtle.verify(
+    {name:"Ed25519"},aliceVerifyKey,decode(signature),
+    new TextEncoder().encode(domain+ocw.canonical(value)));
+  const bob=await ocw.DoubleRatchetSession.initialize({
+    sharedSecret:decode("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"),
+    sessionId:"python-ratchet-vector",localOneId:"one:bob",remoteOneId:"one:alice",
+    localDeviceId:"bob-device",remoteDeviceId:"alice-device",role:"responder",
+    signLocal:async()=>"",verifyPeer
+  });
+  const envelope={
+    protocol:"ocw-agent-double-ratchet",version:1,session_id:"python-ratchet-vector",
+    sender_one_id:"one:alice",recipient_one_id:"one:bob",
+    sender_device_id:"alice-device",recipient_device_id:"bob-device",
+    dh:"B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",pn:0,n:0,
+    nonce:"AAECAwQFBgcICQoL",
+    ciphertext:"Ui6SgF78ZuNrNaPqlVeAr1cEE2L9e5hEWJFAP8bRDNZHtTk5ctrSU6GMzXqzgEbA",
+    signature:"KIYVkEbAxRKK6MRJatN31TMgqiKXrZrpKlEQD9COoCT6mAAKdyDxmEx4o3wyTXjn_MqCvc9H7u57DOIhSZkSAQ"
+  };
+  assert.equal(new TextDecoder().decode(await bob.decrypt(envelope)),"Python-originated ratchet vector");
+});
