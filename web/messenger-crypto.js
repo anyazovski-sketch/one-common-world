@@ -151,6 +151,25 @@ async function createPrekeyBundle(identity, signController, revision = 1, oneTim
     one_time_prekeys:privateOneTimePrekeys
   }};
 }
+const PREKEY_CLAIM_DOMAIN = "OCW-ONE-MESSENGER-PREKEY-CLAIM-V1\\n";
+async function createPrekeyClaimRequest({requesterIdentity, targetOneId, revision,
+  keyId, claimId = null, signController}) {
+  if (!requesterIdentity?.one_id || typeof targetOneId !== "string" ||
+      !Number.isSafeInteger(revision) || revision < 1 ||
+      typeof keyId !== "string" || !keyId || typeof signController !== "function") {
+    throw new TypeError("invalid_prekey_claim_options");
+  }
+  const sodium = await sodiumReady();
+  const stableClaimId = claimId || b64e(sodium.randombytes_buf(24));
+  if (stableClaimId.length < 16 || stableClaimId.length > 128) {
+    throw new TypeError("invalid_prekey_claim_id");
+  }
+  const statement = {one_id:targetOneId,revision,key_id:keyId,
+    claim_id:stableClaimId,requester_one_id:requesterIdentity.one_id};
+  const requestSignature = await signController(PREKEY_CLAIM_DOMAIN,statement);
+  return {...statement,requester_identity:requesterIdentity,
+    request_signature:requestSignature};
+}
 async function initiatePrekeyHandshake({localIdentity, localIdentityDhPrivate, remoteIdentity,
   remoteBundle, sessionId, signController, oneTimePrekeyId = null}) {
   if (!await verifyPrekeyBundle(remoteBundle, remoteIdentity)) throw new Error("invalid_remote_prekey_bundle");
@@ -377,7 +396,7 @@ class DoubleRatchetSession {
 
 module.exports = {
   sodiumReady,canonical,b64e,b64d,concat,hkdfSha256,generateX25519KeyPair,x25519,
-  deriveX3dhRoot,verifyPrekeyBundle,createPrekeyBundle,initiatePrekeyHandshake,
+  deriveX3dhRoot,verifyPrekeyBundle,createPrekeyBundle,createPrekeyClaimRequest,initiatePrekeyHandshake,
   respondPrekeyHandshake,initialRatchetMaterial,chainStep,rootStep,aeadEncrypt,aeadDecrypt,
   DoubleRatchetSession,RATCHET_DOMAIN
 };
