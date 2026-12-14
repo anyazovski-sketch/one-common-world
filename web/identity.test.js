@@ -69,17 +69,12 @@ function encode(value) {
   return Buffer.from(value).toString("base64url");
 }
 
-test("browser ONE ID creation stores only encrypted controller material and exports three encrypted guardians", async () => {
+test("browser ONE ID creation works without guardian passwords and can export recovery files later", async () => {
   const created = await window.OCWIdentity.createIdentity({
     displayName: "Browser test",
     participantType: "human",
     controllerPassword: "controller-passphrase-strong",
     controllerConfirmation: "controller-passphrase-strong",
-    guardianPasswords: [
-      "guardian-one-passphrase",
-      "guardian-two-passphrase",
-      "guardian-three-passphrase"
-    ]
   });
   const doc = created.document;
   assert.match(doc.one_id, /^one:[a-z2-7]{52}$/);
@@ -99,8 +94,15 @@ test("browser ONE ID creation stores only encrypted controller material and expo
   assert.ok(stored.encryptedControllerKey.ciphertext);
   assert.equal(stored.document.one_id, doc.one_id);
   assert.equal(Object.keys(stored).includes("privateKey"), false);
-  assert.equal(created.guardianFiles.length, 3);
-  for (const file of created.guardianFiles) {
+  assert.equal(created.guardianFiles.length, 0);
+  assert.equal(created.recoverySetupAvailable, true);
+  assert.equal(stored.encryptedGuardianKeys.length, 3);
+  const guardianFiles = await window.OCWIdentity.exportRecoveryGuardianFiles(doc.one_id,
+    "controller-passphrase-strong", [
+      "guardian-one-passphrase", "guardian-two-passphrase", "guardian-three-passphrase"
+    ]);
+  assert.equal(guardianFiles.length, 3);
+  for (const file of guardianFiles) {
     assert.match(file.filename, /\.guardian\.json$/);
     assert.match(file.url, /^blob:ocw-test\//);
   }
