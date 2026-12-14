@@ -197,3 +197,22 @@ class AgentRatchetVault:
         except Exception:
             self._restore_in_place(session, before, passphrase)
             raise
+
+
+async def flush_ratchet_outbox(vault: AgentRatchetVault, session_id: str,
+                               recipient_one_id: str, stream_id: str,
+                               delivery_node, peer_id: str, host: str, port: int,
+                               limit: int = 100) -> dict:
+    """Bridge the device-local encrypted Ratchet outbox into durable P2P delivery."""
+    pending = vault.pending_outbox(session_id, limit)
+    queued = 0
+    for item in pending:
+        delivery_node.enqueue_agent_message(
+            recipient_one_id, stream_id, item["message_id"], item["envelope"])
+        queued += 1
+    delivery = await delivery_node.deliver_agent_messages_to_peer(
+        peer_id, host, port, recipient_one_id, stream_id, limit)
+    # Acknowledge local encrypted outbox only after durable remote inbox receipt.
+    for item in pending:
+        vault.acknowledge_outbox(session_id, item["message_id"], item["envelope_hash"])
+    return {"queued": queued, **delivery, "vault_acknowledged": len(pending)}
