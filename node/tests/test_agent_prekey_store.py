@@ -114,6 +114,9 @@ def test_bft_checked_p2p_prekey_publish_get_and_signed_claim(tmp_path):
             "p2p-opk", "p2p-claim-request-0001")
         claimed = await node._dispatch("agent.prekey.claim", request)
         assert claimed["claimed"] is True
+        replay = await node._dispatch("agent.prekey.claim", request)
+        assert replay["claimed"] is True
+        assert replay["duplicate"] is True
         with pytest.raises(P2PError):
             retry = create_prekey_claim_request(
                 alice, alice_controller, bob["one_id"], 1,
