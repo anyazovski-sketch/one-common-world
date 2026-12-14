@@ -534,7 +534,7 @@ class BFTPrivateMessagingService:
         if envelope.get("protocol") != "ocw-agent-double-ratchet" or envelope.get("version") != 1:
             raise ValueError("unsupported encrypted message protocol")
         session_id = envelope.get("session_id")
-        if not isinstance(session_id, str) or not 1 <= len(session_id) <= 256:
+        if not isinstance(session_id, str) or not 1 <= len(session_id) <= 32:
             raise ValueError("invalid ratchet session ID")
         for counter in ("pn", "n"):
             value = envelope.get(counter)
