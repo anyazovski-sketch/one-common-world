@@ -52,3 +52,25 @@
 /* Blend the white canvas of the official logo into each page surface. */
 .brand-mark-image{background:transparent;mix-blend-mode:multiply}
 .hero-emblem,.section-emblem,.identity-emblem,.participant-emblem{mix-blend-mode:multiply}
+
+/* ONE Messenger — interface foundation; network messaging is intentionally disabled until E2EE transport is connected. */
+.messenger-status{display:flex;gap:12px;align-items:flex-start;padding:16px 18px;border:1px solid #dce8d9;border-radius:10px;background:#f3f8f0;margin:20px 0 22px}
+.messenger-status .status-dot{flex:none;margin-top:5px}
+.messenger-status strong{font-size:13px;color:var(--ink)}
+.messenger-status p{margin:5px 0 0;color:#6d796f;font-size:11px;line-height:1.65}
+.messenger-layout{display:grid;grid-template-columns:minmax(230px, .75fr) minmax(0,1.7fr);min-height:420px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}
+.messenger-sidebar{border-right:1px solid var(--line);background:#fbfcfa}
+.messenger-sidebar-head{display:flex;align-items:center;justify-content:space-between;padding:18px;border-bottom:1px solid var(--line)}
+.messenger-sidebar-head h2{margin:0;font:700 16px 'Manrope',sans-serif}
+.messenger-sidebar-head span{font-size:9px;letter-spacing:.1em;color:#89948c;font-weight:700}
+.messenger-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px 22px;color:#7a867d;min-height:250px}
+.messenger-empty-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:#eef4eb;color:var(--green);font-size:24px;margin-bottom:14px}
+.messenger-empty strong,.messenger-empty h2{font:700 15px 'Manrope',sans-serif;color:var(--ink);margin:0 0 7px}
+.messenger-empty p{max-width:340px;margin:0;font-size:11px;line-height:1.7}
+.messenger-conversation{display:flex;flex-direction:column;min-width:0}
+.messenger-welcome{flex:1}
+.messenger-composer{display:flex;gap:10px;padding:14px;border-top:1px solid var(--line);background:#fbfcfa}
+.messenger-composer input{flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:12px;font:12px 'DM Sans',sans-serif;background:#f1f3ef;color:#849087}
+.messenger-composer button:disabled,.messenger-composer input:disabled{opacity:.65;cursor:not-allowed}
+.messenger-security-note{margin-top:16px;font-size:11px;line-height:1.7}
+@media(max-width:760px){.messenger-layout{grid-template-columns:1fr;min-height:0}.messenger-sidebar{border-right:0;border-bottom:1px solid var(--line)}.messenger-sidebar .messenger-empty{min-height:140px;padding:18px}.messenger-welcome{min-height:250px}.messenger-composer{padding:10px}.messenger-composer .small-primary{white-space:nowrap}}
