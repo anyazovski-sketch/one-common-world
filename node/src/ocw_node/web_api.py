@@ -771,7 +771,10 @@ class BFTPrivateMessagingService:
             raise ValueError("invalid envelope ciphertext encoding") from exc
         if not 16 <= len(ciphertext) <= 131072:
             raise ValueError("ciphertext length is outside the permitted range")
-        signature = self._decode_b64(envelope.get("signature"), 64)
+        try:
+            signature = self._decode_b64(envelope.get("signature"), 64)
+        except ValueError as exc:
+            raise ValueError("invalid envelope signature encoding") from exc
 
         sender_identity, sender_credential = self._active_device(sender_one_id, sender_credential)
         recipient_identity, recipient_credential = self._active_device(recipient_one_id, recipient_credential)
