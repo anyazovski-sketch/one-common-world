@@ -200,7 +200,7 @@ async function main() {
   // Ratchet vault must survive in IndexedDB and be restored after a fresh login.
   await alice.reload();
   await alice.locator('[data-view="identity"]').click();
-  await alice.locator('[data-identity-action="login"]').click();
+  await alice.locator('[data-identity-action="login"]').last().click();
   await alice.locator("#identity-login-one-id").fill(aliceIdentity.oneId);
   await alice.locator("#identity-login-password").fill(aliceIdentity.password);
   await alice.locator("#identity-login-form button[type=submit]").click();
