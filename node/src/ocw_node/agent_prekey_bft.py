@@ -25,7 +25,7 @@ class BFTPrekeyClaimError(ValueError):
 
 
 class BFTAgentPrekeyClaimRegistry:
-    OPERATIONS = {"agent.prekey.claim"}
+    OPERATIONS = {"agent.prekey.publish", "agent.prekey.claim"}
 
     def __init__(self, database: str | Path, identity_registry):
         self.database = str(database)
@@ -51,6 +51,11 @@ class BFTAgentPrekeyClaimRegistry:
                     bundle_hash TEXT NOT NULL,
                     PRIMARY KEY(one_id,revision)
                 );
+                CREATE TABLE IF NOT EXISTS agent_prekey_bundles(
+                    one_id TEXT PRIMARY KEY, revision INTEGER NOT NULL,
+                    bundle_json TEXT NOT NULL, identity_json TEXT NOT NULL,
+                    bundle_hash TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS agent_prekey_claim_applied(
                     epoch INTEGER NOT NULL, height INTEGER NOT NULL,
                     value_hash TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -70,8 +75,117 @@ class BFTAgentPrekeyClaimRegistry:
         return (isinstance(epoch, int) and not isinstance(epoch, bool) and epoch >= 0
                 and isinstance(height, int) and not isinstance(height, bool) and height >= 0)
 
+    def validate_publish_command(self, epoch: int, height: int,
+                                 command: Mapping[str, Any], digest: str) -> bool:
+        if not self._valid_position(epoch, height) or value_digest(dict(command)) != digest:
+            raise BFTPrekeyClaimError("invalid BFT prekey publication position or digest")
+        if set(command) != {"operation", "command_id", "bundle", "identity_document"}:
+            raise BFTPrekeyClaimError("malformed BFT prekey publication command")
+        command_id = command["command_id"]
+        if not isinstance(command_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", command_id):
+            raise BFTPrekeyClaimError("invalid prekey publication command ID")
+        identity, bundle = command["identity_document"], command["bundle"]
+        if not isinstance(identity, Mapping) or not verify_one_id(identity):
+            raise BFTPrekeyClaimError("prekey publication ONE ID signature is invalid")
+        one_id = identity["one_id"]
+        current = self.identity_registry.get_current(one_id)
+        if not isinstance(current, Mapping) or dict(current) != dict(identity):
+            raise BFTPrekeyClaimError("prekey publication identity is not current in BFT registry")
+        if (not verify_prekey_bundle(bundle, identity) or bundle.get("one_id") != one_id
+                or bundle.get("claim_protocol") != "ocw-bft-prekey-claims-v1"):
+            raise BFTPrekeyClaimError("invalid or pre-cutover signed prekey bundle")
+        bundle_hash = hashlib.sha256(rfc8785.dumps(dict(bundle))).hexdigest()
+        with self._connect() as db:
+            prior_command = db.execute(
+                "SELECT command_hash,epoch,height FROM agent_prekey_claim_commands WHERE command_id=?",
+                (command_id,)).fetchone()
+            if prior_command is not None and (
+                    prior_command["command_hash"] != digest or prior_command["epoch"] != epoch
+                    or prior_command["height"] != height):
+                raise BFTPrekeyClaimError("prekey publication command ID collision")
+            anchor = db.execute(
+                "SELECT bundle_hash FROM agent_prekey_bundle_anchors WHERE one_id=? AND revision=?",
+                (one_id, bundle["revision"])).fetchone()
+            if anchor is not None and anchor["bundle_hash"] != bundle_hash:
+                raise BFTPrekeyClaimError("conflicting signed bundle at an already published revision")
+            latest = db.execute(
+                "SELECT MAX(revision) AS revision FROM agent_prekey_bundle_anchors WHERE one_id=?",
+                (one_id,)).fetchone()["revision"]
+            if latest is not None and bundle["revision"] < latest:
+                raise BFTPrekeyClaimError("stale prekey bundle revision")
+        return True
+
+    def apply_publish_command(self, epoch: int, height: int,
+                              command: Mapping[str, Any], digest: str) -> bool:
+        self.validate_publish_command(epoch, height, command, digest)
+        identity, bundle = command["identity_document"], command["bundle"]
+        one_id, revision = identity["one_id"], bundle["revision"]
+        bundle_hash = hashlib.sha256(rfc8785.dumps(dict(bundle))).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            slot = db.execute(
+                "SELECT value_hash FROM agent_prekey_claim_applied WHERE epoch=? AND height=?",
+                (epoch, height)).fetchone()
+            if slot is not None and slot["value_hash"] != digest:
+                db.rollback()
+                raise BFTPrekeyClaimError("conflicting prekey command at occupied BFT height")
+            if slot is None:
+                db.execute("INSERT INTO agent_prekey_claim_applied(epoch,height,value_hash) VALUES(?,?,?)",
+                           (epoch, height, digest))
+            prior = db.execute(
+                "SELECT command_hash FROM agent_prekey_claim_commands WHERE command_id=?",
+                (command["command_id"],)).fetchone()
+            if prior is not None:
+                if prior["command_hash"] != digest:
+                    db.rollback()
+                    raise BFTPrekeyClaimError("prekey publication command ID collision")
+                db.commit()
+                return False
+            anchor = db.execute(
+                "SELECT bundle_hash FROM agent_prekey_bundle_anchors WHERE one_id=? AND revision=?",
+                (one_id, revision)).fetchone()
+            if anchor is not None and anchor["bundle_hash"] != bundle_hash:
+                db.rollback()
+                raise BFTPrekeyClaimError("conflicting signed bundle at an already published revision")
+            latest = db.execute(
+                "SELECT MAX(revision) AS revision FROM agent_prekey_bundle_anchors WHERE one_id=?",
+                (one_id,)).fetchone()["revision"]
+            if latest is not None and revision < latest:
+                db.rollback()
+                raise BFTPrekeyClaimError("stale prekey bundle revision")
+            if anchor is None:
+                db.execute("INSERT INTO agent_prekey_bundle_anchors(one_id,revision,bundle_hash) VALUES(?,?,?)",
+                           (one_id, revision, bundle_hash))
+            db.execute("""INSERT INTO agent_prekey_bundles(one_id,revision,bundle_json,identity_json,bundle_hash)
+                VALUES(?,?,?,?,?) ON CONFLICT(one_id) DO UPDATE SET revision=excluded.revision,
+                bundle_json=excluded.bundle_json,identity_json=excluded.identity_json,bundle_hash=excluded.bundle_hash
+                WHERE excluded.revision >= agent_prekey_bundles.revision""",
+                (one_id, revision, rfc8785.dumps(dict(bundle)).decode(),
+                 rfc8785.dumps(dict(identity)).decode(), bundle_hash))
+            db.execute("""INSERT INTO agent_prekey_claim_commands
+                (command_id,command_hash,epoch,height,result) VALUES(?,?,?,?,?)""",
+                (command["command_id"], digest, epoch, height, "published"))
+            db.commit()
+        return True
+
+    def get_published_bundle(self, one_id: str) -> dict | None:
+        with self._connect() as db:
+            row = db.execute("SELECT bundle_json,identity_json FROM agent_prekey_bundles WHERE one_id=?",
+                             (one_id,)).fetchone()
+        if row is None:
+            return None
+        bundle, identity = json.loads(row["bundle_json"]), json.loads(row["identity_json"])
+        if not verify_prekey_bundle(bundle, identity):
+            raise BFTPrekeyClaimError("BFT prekey bundle projection failed signature verification")
+        return {"bundle": bundle, "identity_document": identity,
+                "available_one_time_prekey_ids": sorted(
+                    item["key_id"] for item in bundle["one_time_prekeys"]
+                    if item["key_id"] not in self.claimed_ids(one_id, bundle["revision"]))}
+
     def validate_consensus_command(self, epoch: int, height: int,
                                    command: Mapping[str, Any], digest: str) -> bool:
+        if isinstance(command, Mapping) and command.get("operation") == "agent.prekey.publish":
+            return self.validate_publish_command(epoch, height, command, digest)
         if not self._valid_position(epoch, height):
             raise BFTPrekeyClaimError("invalid BFT epoch or height")
         if not isinstance(command, Mapping) or command.get("operation") not in self.OPERATIONS:
@@ -132,8 +246,8 @@ class BFTAgentPrekeyClaimRegistry:
             anchor = db.execute(
                 "SELECT bundle_hash FROM agent_prekey_bundle_anchors WHERE one_id=? AND revision=?",
                 (one_id, revision)).fetchone()
-            if anchor is not None and anchor["bundle_hash"] != bundle_hash:
-                raise BFTPrekeyClaimError("signed prekey bundle conflicts with its BFT-anchored revision")
+            if anchor is None or anchor["bundle_hash"] != bundle_hash:
+                raise BFTPrekeyClaimError("prekey bundle revision has not been BFT-published or its hash differs")
             prior_command = db.execute(
                 "SELECT command_hash,epoch,height FROM agent_prekey_claim_commands WHERE command_id=?",
                 (command_id,)).fetchone()
@@ -159,6 +273,8 @@ class BFTAgentPrekeyClaimRegistry:
 
     def apply_consensus_command(self, epoch: int, height: int,
                                 command: Mapping[str, Any], digest: str) -> bool:
+        if isinstance(command, Mapping) and command.get("operation") == "agent.prekey.publish":
+            return self.apply_publish_command(epoch, height, command, digest)
         self.validate_consensus_command(epoch, height, command, digest)
         one_id, revision, key_id, claim_id = (
             command["identity_document"]["one_id"], command["revision"],
@@ -189,12 +305,9 @@ class BFTAgentPrekeyClaimRegistry:
             anchor = db.execute(
                 "SELECT bundle_hash FROM agent_prekey_bundle_anchors WHERE one_id=? AND revision=?",
                 (one_id, revision)).fetchone()
-            if anchor is not None and anchor["bundle_hash"] != bundle_hash:
+            if anchor is None or anchor["bundle_hash"] != bundle_hash:
                 db.rollback()
-                raise BFTPrekeyClaimError("signed prekey bundle conflicts with its BFT-anchored revision")
-            if anchor is None:
-                db.execute("INSERT INTO agent_prekey_bundle_anchors(one_id,revision,bundle_hash) VALUES(?,?,?)",
-                           (one_id, revision, bundle_hash))
+                raise BFTPrekeyClaimError("prekey bundle revision has not been BFT-published or its hash differs")
             prior = db.execute(
                 "SELECT claim_id,requester_one_id FROM agent_prekey_claims WHERE one_id=? AND revision=? AND key_id=?",
                 (one_id, revision, key_id)).fetchone()
