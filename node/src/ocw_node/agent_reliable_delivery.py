@@ -235,6 +235,23 @@ class AgentReliableMessageStore:
                  "payload": json.loads(row["payload_json"]), "payload_hash": row["payload_hash"],
                  "processed": row["processed_at"] is not None} for row in rows]
 
+    def pending_inbox(self, one_id: str, stream_id: str, after_sequence: int = 0,
+                      limit: int = 100) -> list[dict]:
+        """Return only unprocessed durable inbox messages for browser synchronization."""
+        self._validate_scope(one_id, stream_id, "query")
+        if isinstance(after_sequence, bool) or not isinstance(after_sequence, int) or after_sequence < 0:
+            raise AgentDeliveryError("after_sequence must be non-negative")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise AgentDeliveryError("limit must be between 1 and 100")
+        with self._connect() as db:
+            rows = db.execute("""SELECT sequence,idempotency_key,payload_json,payload_hash
+                FROM agent_delivery_inbox WHERE one_id=? AND stream_id=? AND sequence>?
+                AND processed_at IS NULL ORDER BY sequence LIMIT ?""",
+                (one_id, stream_id, after_sequence, limit)).fetchall()
+        return [{"sequence": row["sequence"], "idempotency_key": row["idempotency_key"],
+                 "payload": json.loads(row["payload_json"]), "payload_hash": row["payload_hash"],
+                 "processed": False} for row in rows]
+
     def promote_replica_to_outbox(self, one_id: str, stream_id: str) -> dict:
         """Promote a replicated inbox stream to an active sender outbox after failover.
 
