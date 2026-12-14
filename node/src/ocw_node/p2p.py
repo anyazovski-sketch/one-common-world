@@ -3541,9 +3541,11 @@ class P2PNode:
             peers[peer_id] = (address[0], address[1])
         if isinstance(min_replicas, bool) or not isinstance(min_replicas, int) or min_replicas < 2:
             raise P2PError("at least two independent replica acknowledgements are required")
-        if len(peers) < min_replicas:
-            raise P2PError("insufficient configured trusted peers for distributed replication")
+        # Always retain the local durable copy before checking remote quorum.
+        # A partition must delay delivery, never discard the queued ciphertext.
         local = self.agent_delivery.import_batch([dict(item) for item in messages])
+        if len(peers) < min_replicas:
+            raise P2PError("insufficient configured trusted peers for distributed replication; local inbox retained")
         async def send(peer_id: str, address: tuple[str, int]):
             try:
                 result = await self.request(peer_id, address[0], address[1],
