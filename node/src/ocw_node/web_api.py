@@ -470,6 +470,39 @@ class BFTPrivateMessagingService:
         claim["requester_identity"] = dict(requester)
         return self._run(self.node._dispatch("agent.prekey.claim", claim))
 
+    def open_conversation(self, authenticated_one_id, recipient_one_id):
+        import hashlib
+        import rfc8785
+        from .one_id import verify_one_id
+        self._fresh()
+        if not isinstance(recipient_one_id, str) or not 4 <= len(recipient_one_id) <= 128:
+            raise ValueError("exact recipient ONE ID is required")
+        sender = self.node.registry.get_current(authenticated_one_id)
+        recipient = self.node.registry.get_current(recipient_one_id)
+        if (not isinstance(sender, Mapping)
+                or not verify_one_id(sender, expected_one_id=authenticated_one_id)):
+            raise LookupError("authenticated ONE ID is not current in BFT registry")
+        if (not isinstance(recipient, Mapping)
+                or not verify_one_id(recipient, expected_one_id=recipient_one_id)):
+            raise LookupError("recipient ONE ID is not current in BFT registry")
+        if authenticated_one_id == recipient_one_id:
+            raise ValueError("a private conversation requires two distinct ONE IDs")
+        published = self.get_keys(recipient_one_id)
+        if not isinstance(published, Mapping):
+            raise LookupError("recipient has not published a BFT prekey bundle")
+        if published.get("identity_document") != dict(recipient):
+            raise RuntimeError("recipient prekey bundle is not anchored to the current BFT identity")
+        participants = sorted([authenticated_one_id, recipient_one_id])
+        digest = hashlib.sha256(rfc8785.dumps({
+            "protocol": "ocw-private-conversation-v1",
+            "participants": participants,
+        })).hexdigest()
+        return {"conversation_id": "ocw-conv:" + digest,
+                "participants": participants,
+                "recipient_identity": dict(recipient),
+                "recipient_prekey_bundle": published["bundle"],
+                "key_source": "bft_prekey_registry"}
+
     @staticmethod
     def _decode_b64(value, expected_length=None):
         import base64
@@ -757,7 +790,10 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                         self.headers.get("X-OCW-Request-Nonce", ""),
                         self.headers.get("X-OCW-Request-Signature", ""),
                     )
-                    if path == "/v1/messaging/keys/publish":
+                    if path == "/v1/messaging/conversations/open":
+                        result = messaging.open_conversation(one_id, payload.get("recipient_one_id"))
+                        self._send(200, result)
+                    elif path == "/v1/messaging/keys/publish":
                         result = messaging.publish_keys(one_id, payload.get("bundle"))
                         self._send(200, result)
                     elif path == "/v1/messaging/keys/get":
