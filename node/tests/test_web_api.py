@@ -12,7 +12,10 @@ from types import SimpleNamespace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import rfc8785
 from ocw_node.one_id import create_one_id
-from ocw_node.web_api import (IdentityLoginService, IdentityRegistrationService, NetworkStatusMonitor,\n                              ParticipantSearchService, create_server)
+from ocw_node.web_api import (
+    IdentityLoginService, IdentityRegistrationService, NetworkStatusMonitor,
+    ParticipantSearchService, create_server,
+)
 
 
 class FakeNode:
