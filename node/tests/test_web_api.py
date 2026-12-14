@@ -20,6 +20,7 @@ from ocw_node.web_api import (
     IdentityLoginService, IdentityRegistrationService, NetworkStatusMonitor,
     ParticipantSearchService, BFTPrivateMessagingService, create_server,
 )
+from ocw_node.identity_email import IdentityEmailService
 
 
 class FakeNode:
@@ -869,3 +870,88 @@ def test_private_inbox_stream_discovery_merges_local_and_trusted_peer_streams():
     result = service.list_inbox_streams(recipient["one_id"])
     assert {item["stream_id"] for item in result["streams"]} == {stream_local, stream_remote}
     assert all(item["recipient_one_id"] == recipient["one_id"] for item in result["streams"])
+
+
+class FakeMailer:
+    sender = "noreply@example.test"
+
+    def __init__(self):
+        self.messages = []
+
+    def send(self, message):
+        self.messages.append(message)
+
+
+def test_email_verification_and_encrypted_recovery_delivery(tmp_path):
+    import re
+    import base64
+
+    mailer = FakeMailer()
+    now = [1_800_000_000]
+    service = IdentityEmailService(
+        mailer, str(tmp_path / "email.sqlite3"), clock=lambda: now[0])
+    result = service.request_code("Person@Example.test")
+    assert result["sent"] is True
+    assert len(mailer.messages) == 1
+    code_match = re.search(r"(?<!\\d)(\\d{6})(?!\\d)", mailer.messages[0].get_body().get_content())
+    assert code_match
+    verified = service.verify_code("person@example.test", code_match.group(1))
+    assert verified["verified"] is True
+    files = [{
+        "filename": f"one-id-guardian-{index}.guardian.json",
+        "content_base64": base64.b64encode((b'{"encrypted":true}' + bytes([index]))).decode("ascii"),
+    } for index in range(1, 4)]
+    sent = service.send_recovery_files(
+        "person@example.test", verified["delivery_token"],
+        "one:" + "a" * 52, files)
+    assert sent == {"sent": True, "attachments": 3}
+    assert len(mailer.messages) == 2
+    assert len(list(mailer.messages[-1].iter_attachments())) == 3
+    try:
+        service.send_recovery_files("person@example.test", verified["delivery_token"],
+                                    "one:" + "a" * 52, files)
+        assert False, "delivery token must be single-use"
+    except PermissionError:
+        pass
+
+
+def test_email_verification_rejects_wrong_code_and_rate_limits(tmp_path):
+    mailer = FakeMailer()
+    now = [1_800_000_000]
+    service = IdentityEmailService(mailer, str(tmp_path / "email.sqlite3"), clock=lambda: now[0])
+    service.request_code("person@example.test")
+    try:
+        service.request_code("person@example.test")
+        assert False, "resend must be rate limited"
+    except RuntimeError as error:
+        assert str(error) == "email_rate_limited"
+    for _ in range(service.MAX_ATTEMPTS):
+        try:
+            service.verify_code("person@example.test", "000000")
+        except PermissionError:
+            pass
+    try:
+        service.verify_code("person@example.test", "000000")
+        assert False, "attempt limit must reject further verification"
+    except PermissionError:
+        pass
+
+
+def test_email_api_returns_unavailable_when_smtp_is_not_configured():
+    server = create_server(port=0)
+    thread = serve(server)
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/identity/email/request-code",
+            data=json.dumps({"email": "person@example.test"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            urllib.request.urlopen(req, timeout=2)
+            assert False, "email endpoint must fail closed without SMTP"
+        except urllib.error.HTTPError as error:
+            assert error.code == 503
+            assert json.loads(error.read())["error"] == "email_delivery_not_configured"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
