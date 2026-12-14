@@ -60,7 +60,8 @@ prekey registry is the source of truth.
   - Returns ciphertext envelopes, sequence numbers and hashes; it never decrypts messages.
 - `/v1/messaging/messages/ack`
   - Requires a recipient-authenticated signed request and matching durable inbox sequence/hash.
-  - Marks the inbox item processed idempotently after the client reports successful local handling.
+  - Marks the inbox item processed idempotently on the serving replica after the client reports successful local handling.
+  - Cross-node duplicate safety is additionally enforced by the existing device-local Ratchet receive marker; replication of processing acknowledgements across validators remains a follow-up.
 
 Stream identifiers include the origin node to avoid multi-writer sequence collisions between
 independent sending nodes. The recipient must retain the origin node identifier returned by
