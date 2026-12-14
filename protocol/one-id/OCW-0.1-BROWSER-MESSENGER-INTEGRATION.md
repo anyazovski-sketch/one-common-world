@@ -109,6 +109,29 @@ The current UI provides:
 The static site still has apiBaseUrl unset by default. This UI does not create a public API
 endpoint or make GitHub Pages a messaging server.
 
+## Browser device enrollment
+
+The browser identity vault now supports a distinct Ed25519 device signing key:
+- generated locally in the secure browser context;
+- signed by the active ONE ID controller under
+  `OCW-ONE-ID-DEVICE-CREDENTIAL-V1\n`;
+- private PKCS#8 material encrypted with PBKDF2-SHA-256 (310,000 iterations) and
+  AES-256-GCM in the browser's IndexedDB device store;
+- unlocked only into a non-extractable in-memory CryptoKey after the user re-enters
+  the device-vault password;
+- used to sign and verify the existing Ratchet envelope domain.
+
+The authenticated endpoint `POST /v1/messaging/devices/enroll` verifies the controller
+signature against the current BFT identity and submits `identity.device.enroll` to the
+existing BFT consensus path. The API reports success only after the exact credential is
+visible in the BFT device projection and fresh BFT quorum is re-confirmed. It does not
+write a separate authoritative device database.
+
+This device-signing foundation does not yet implement browser X3DH, X25519 prekey private-key
+custody, the Double Ratchet state machine, or ChaCha20-Poly1305 interoperability. The
+message composer therefore remains disabled. WebCrypto's Ed25519 support is not a substitute
+for the complete messaging cryptographic suite.
+
 ## Required acceptance tests
 
 1. Alice and Bob register distinct ONE IDs and sign in from separate browser contexts.
