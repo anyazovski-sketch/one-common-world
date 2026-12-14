@@ -623,3 +623,38 @@ def test_private_message_send_rejects_bad_ratchet_signature_before_enqueue():
         pass
     assert node.queued == []
     service.loop.close()
+
+
+def test_open_conversation_requires_current_bft_identity_and_published_prekeys():
+    sender, _ = make_identity()
+    recipient, _ = make_identity()
+    calls = []
+    published = {"bundle": {"one_id": recipient["one_id"], "revision": 3},
+                 "identity_document": recipient}
+    class Registry:
+        def get_current(self, one_id):
+            return {sender["one_id"]: sender, recipient["one_id"]: recipient}.get(one_id)
+    class Node:
+        registry = Registry()
+        agent_delivery = object()
+        async def _dispatch(self, message_type, payload):
+            calls.append((message_type, payload))
+            return {"result": published}
+        def enqueue_agent_message(self, *args):
+            raise AssertionError("not used")
+    loop = asyncio.new_event_loop()
+    import threading
+    worker = threading.Thread(target=loop.run_forever, daemon=True)
+    worker.start()
+    try:
+        service = BFTPrivateMessagingService(Node(), loop, lambda: {"fresh": True})
+        result = service.open_conversation(sender["one_id"], recipient["one_id"])
+        assert result["conversation_id"].startswith("ocw-conv:")
+        assert result["recipient_identity"] == recipient
+        assert result["recipient_prekey_bundle"] == published["bundle"]
+        assert result["key_source"] == "bft_prekey_registry"
+        assert calls == [("agent.prekey.get", {"one_id": recipient["one_id"]})]
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        worker.join(timeout=2)
+        loop.close()
