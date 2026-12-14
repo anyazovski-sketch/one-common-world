@@ -642,6 +642,11 @@ class BFTPrivateMessagingService:
                 or bundle.get("revision") != transcript.get("responder_bundle_revision")
                 or bundle.get("signed_prekey", {}).get("key_id") != transcript.get("responder_signed_prekey_id")):
             raise PermissionError("X3DH transcript does not reference the current BFT prekey bundle")
+        sender_published = self.get_keys(sender_one_id)
+        if (not isinstance(sender_published, Mapping)
+                or sender_published.get("identity_document") != dict(sender_identity)
+                or sender_published.get("bundle", {}).get("identity_key") != transcript.get("initiator_identity_key")):
+            raise PermissionError("X3DH initiator identity key is not anchored to its current BFT prekey bundle")
         opk_id = transcript.get("responder_one_time_prekey_id")
         if not isinstance(opk_id, str) or not any(
                 item.get("key_id") == opk_id for item in bundle.get("one_time_prekeys", [])
