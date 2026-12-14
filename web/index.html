@@ -207,6 +207,17 @@
             <p>Можно найти участника по точному ONE ID и проверить его публичные ключи и устройства через действующий API узла. Отправка сообщений останется выключенной до подключения совместимого браузерного E2EE.</p>
           </div>
         </div>
+        <form class="messenger-device-enroll" id="messenger-device-enroll-form">
+          <div><strong>Регистрация этого устройства</strong>
+            <p>Создайте отдельный ключ устройства. Приватный ключ будет зашифрован локально, а публичный ключ попадёт в реестр только после подтверждения BFT.</p>
+          </div>
+          <label for="messenger-device-label">Название устройства</label>
+          <input id="messenger-device-label" type="text" maxlength="128" value="Мой браузер" required>
+          <label for="messenger-device-password">Пароль локального хранилища устройства</label>
+          <input id="messenger-device-password" type="password" minlength="14" autocomplete="new-password" placeholder="Не менее 14 символов" required>
+          <button class="small-primary" type="submit">Создать ключ и зарегистрировать в BFT</button>
+          <p id="messenger-device-status" class="messenger-search-status" role="status" aria-live="polite">Требуется активный сеанс ONE ID.</p>
+        </form>
         <form class="messenger-search" id="messenger-search-form">
           <label for="messenger-search-one-id">Найти собеседника по ONE ID</label>
           <div class="messenger-search-row">
