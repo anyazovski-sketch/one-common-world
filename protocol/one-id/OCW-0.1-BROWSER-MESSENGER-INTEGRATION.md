@@ -67,6 +67,10 @@ prekey registry is the source of truth.
   - Persists the opaque envelope in the existing reliable delivery outbox.
   - Replicates it to at least two explicitly trusted P2P peers before returning accepted.
   - If quorum replication fails, the local durable outbox copy is retained and the API fails closed.
+- `/v1/messaging/messages/inbox`
+  - Lists only unprocessed private-chat stream descriptors addressed to the authenticated ONE ID.
+  - Merges local inbox streams with stream discovery from explicitly trusted P2P replicas; current
+    sender and recipient ONE ID documents are checked before exposing a stream descriptor.
 - `/v1/messaging/messages/sync`
   - Recipient-only access to unprocessed durable inbox entries for a sender/session/origin-node stream.
   - Recovers the stream from trusted P2P replicas before reading the local inbox.
@@ -182,9 +186,8 @@ and durably committed before message send/receive is enabled.
 
 1. Alice and Bob register distinct ONE IDs and sign in from separate browser contexts.
 2. Alice publishes a signed prekey bundle; BFT replicas finalize and expose the same revision.
-3. Alice retrieves Bob's bundle and claims one one-time prekey exactly once through BFT.
-4. Alice sends a signed Double Ratchet ciphertext envelope; two trusted P2P peers durably
-   replicate it before acceptance.
+3. Alice retrieves Bob's bundle, signs a claim request, and the node finalizes the one-time prekey claim through BFT before queueing the X3DH transcript.
+4. Bob discovers the incoming stream through the recipient-only inbox endpoint and processes the X3DH transcript locally. Alice then sends a signed Double Ratchet ciphertext envelope; two trusted P2P peers durably replicate it before acceptance.
 5. Bob syncs the matching stream, decrypts locally, and acknowledges the exact sequence/hash.
 6. Repeated send and acknowledgement are idempotent; conflicting payload reuse is rejected.
 7. Revoked devices, stale BFT state, invalid signatures and insufficient P2P quorum fail closed.
