@@ -503,6 +503,9 @@ def test_browser_device_enrollment_requires_controller_signature_and_bft_finalit
         registry = IdentityRegistry()
         agent_device_registry = DeviceRegistry()
         consensus_engine = object()
+        agent_delivery = object()
+        async def _dispatch(self, *args): return {}
+        def enqueue_agent_message(self, *args): raise AssertionError("not used")
         async def require_fresh_bft_state(self):
             return {"fresh": True, "height": 8}
         async def submit_agent_device_enrollment(self, submitted, document, height):
