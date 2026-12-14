@@ -87,6 +87,19 @@ class AgentSessionFailoverClient:
         self.last_message_recovery: dict[str, Any] = {"streams": {}, "delivered": 0}
         self.last_errors: dict[str, str] = {}
 
+    def configure_message_recovery(self, store: AgentReliableMessageStore,
+                                   streams: Sequence[str]) -> None:
+        """Attach the durable local queue used automatically on every node connection."""
+        if self.session is not None:
+            raise ValueError("message recovery must be configured before connecting")
+        if not isinstance(store, AgentReliableMessageStore):
+            raise ValueError("message recovery requires an AgentReliableMessageStore")
+        if (not streams or any(not isinstance(stream, str) or not stream for stream in streams)
+                or len(set(streams)) != len(streams)):
+            raise ValueError("message recovery requires unique non-empty streams")
+        self.message_store = store
+        self.message_streams = tuple(streams)
+
     async def connect(self, exclude: set[str] | None = None) -> AgentPersistentSession:
         excluded = exclude or set()
         errors = {}
