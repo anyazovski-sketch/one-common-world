@@ -1979,7 +1979,7 @@ class P2PNode:
         if peer_id not in self.trusted_peers:
             raise P2PError("target peer is not in the local trust pinset")
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(\n                host, port, ssl=self.client_ssl_context,\n                server_hostname=host if self.client_ssl_context and self.client_ssl_context.check_hostname else None), timeout=timeout)
+            asyncio.open_connection(host, port, ssl=self.client_ssl_context,\n                server_hostname=(host if self.client_ssl_context and self.client_ssl_context.check_hostname else None)), timeout=timeout)
         try:
             envelope = create_envelope(self.private_key, message_type, payload)
             await self._write_frame(writer, envelope)
