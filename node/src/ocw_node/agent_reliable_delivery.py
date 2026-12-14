@@ -252,6 +252,19 @@ class AgentReliableMessageStore:
                  "payload": json.loads(row["payload_json"]), "payload_hash": row["payload_hash"],
                  "processed": False} for row in rows]
 
+    def pending_streams(self, one_id: str) -> list[dict]:
+        """List private-delivery streams with unprocessed inbox entries for one recipient."""
+        if not isinstance(one_id, str) or not one_id or len(one_id) > 256:
+            raise AgentDeliveryError("invalid recipient ONE ID")
+        with self._connect() as db:
+            rows = db.execute("""SELECT stream_id,COUNT(*) AS pending_count,
+                MIN(sequence) AS first_sequence
+                FROM agent_delivery_inbox WHERE one_id=? AND processed_at IS NULL
+                GROUP BY stream_id ORDER BY MIN(received_at),stream_id""",
+                (one_id,)).fetchall()
+        return [{"stream_id": row["stream_id"], "pending_count": row["pending_count"],
+                 "first_sequence": row["first_sequence"]} for row in rows]
+
     def promote_replica_to_outbox(self, one_id: str, stream_id: str) -> dict:
         """Promote a replicated inbox stream to an active sender outbox after failover.
 
