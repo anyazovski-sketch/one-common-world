@@ -691,7 +691,11 @@
   });
 
   window.addEventListener("ocw:identity-session", () => {
-    setStatus("Вы вошли через ONE ID. Можно искать собеседника по точному ONE ID.");
+    setStatus("Вы вошли через ONE ID. Подготавливаем защищённое устройство…");
+    initializeAutomaticDevice();
+  });
+  window.addEventListener("ocw:identity-session-ready", () => {
+    initializeAutomaticDevice();
   });
   window.addEventListener("ocw:identity-logout", () => {
     conversations.clear();
