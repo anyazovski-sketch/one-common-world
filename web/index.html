@@ -214,50 +214,45 @@
           <h1>ONE <em>Messenger.</em></h1>
           <p>Личные разговоры между участниками ONE COMMON WORLD.</p>
         </div>
-        <div class="messenger-status" role="status">
-          <span class="status-dot"></span>
-          <div><strong>Поиск по ONE ID с проверкой BFT</strong>
-            <p>Поиск и ключи проверяются через BFT. После разблокировки локального устройства можно установить X3DH-сессию и обмениваться зашифрованными сообщениями через P2P.</p>
-          </div>
-        </div>
-        <form class="messenger-device-enroll" id="messenger-device-enroll-form">
-          <div><strong>Регистрация этого устройства</strong>
-            <p>Создайте отдельный ключ устройства. Приватный ключ будет зашифрован локально, а публичный ключ попадёт в реестр только после подтверждения BFT.</p>
-          </div>
-          <label for="messenger-device-label">Название устройства</label>
-          <input id="messenger-device-label" type="text" maxlength="128" value="Мой браузер" required>
-          <label for="messenger-device-password">Пароль локального хранилища устройства</label>
-          <input id="messenger-device-password" type="password" minlength="14" autocomplete="new-password" placeholder="Не менее 14 символов" required>
-          <button class="small-primary" type="submit">Создать ключ и зарегистрировать в BFT</button>
-          <p id="messenger-device-status" class="messenger-search-status" role="status" aria-live="polite">Требуется активный сеанс ONE ID.</p>
-        </form>
-        <form class="messenger-device-enroll" id="messenger-device-unlock-form">
-          <div><strong>Разблокировать зарегистрированное устройство</strong>
-            <p>После перезагрузки браузера введите ID устройства и его локальный пароль. Пароль остаётся только в памяти этой вкладки.</p>
-          </div>
-          <label for="messenger-unlock-device-id">ID устройства</label>
-          <input id="messenger-unlock-device-id" type="text" autocomplete="off" placeholder="device-…" required>
-          <label for="messenger-unlock-device-password">Пароль устройства</label>
-          <input id="messenger-unlock-device-password" type="password" minlength="14" autocomplete="current-password" required>
-          <button class="small-primary" type="submit">Разблокировать и восстановить Ratchet</button>
-          <p id="messenger-unlock-status" class="messenger-search-status" role="status" aria-live="polite">Локальные ключи и Ratchet-сессии доступны только после разблокировки.</p>
-        </form>
-        <form class="messenger-search" id="messenger-search-form">
-          <label for="messenger-search-one-id">Найти собеседника по ONE ID</label>
-          <div class="messenger-search-row">
-            <input id="messenger-search-one-id" type="text" inputmode="text" autocomplete="off" spellcheck="false" placeholder="one:…" aria-label="Полный ONE ID собеседника" required>
-            <button class="small-primary" type="submit">Найти участника</button>
-          </div>
-          <p id="messenger-search-status" class="messenger-search-status" role="status" aria-live="polite">Войдите через ONE ID, чтобы искать собеседников.</p>
-          <div id="messenger-search-results" class="messenger-search-results"></div>
-        </form>
-        <div class="messenger-layout">
-          <aside class="messenger-sidebar">
-            <div class="messenger-sidebar-head"><h2>Диалоги</h2><span>ЛИЧНЫЕ ЧАТЫ</span></div>
+        <div class="messenger-layout" id="messenger-layout">
+          <aside class="messenger-sidebar" aria-label="Поиск адресата и список чатов">
+            <div class="messenger-sidebar-head"><h2>ONE Messenger</h2><span>ЛИЧНЫЕ ЧАТЫ</span></div>
+            <form class="messenger-search" id="messenger-search-form">
+              <label for="messenger-search-one-id">Найти адресата по ONE ID</label>
+              <div class="messenger-search-row">
+                <input id="messenger-search-one-id" type="text" inputmode="text" autocomplete="off" spellcheck="false" placeholder="one:…" aria-label="Полный ONE ID собеседника" required>
+                <button class="small-primary" type="submit">Найти</button>
+              </div>
+              <p id="messenger-search-status" class="messenger-search-status" role="status" aria-live="polite">Войдите через ONE ID, чтобы искать собеседников.</p>
+              <div id="messenger-search-results" class="messenger-search-results"></div>
+            </form>
+            <div class="messenger-list-heading"><strong>Мои чаты</strong><span>Выберите переписку</span></div>
             <div id="messenger-conversation-list" class="messenger-conversation-list"><div class="messenger-list-empty">Пока нет открытых диалогов.</div></div>
+            <details class="messenger-device-settings">
+              <summary>Настройки защищённого устройства</summary>
+              <form class="messenger-device-enroll" id="messenger-device-enroll-form">
+                <div><strong>Регистрация этого устройства</strong><p>Создайте отдельный ключ устройства. Приватный ключ будет зашифрован локально, а публичный ключ попадёт в реестр только после подтверждения BFT.</p></div>
+                <label for="messenger-device-label">Название устройства</label>
+                <input id="messenger-device-label" type="text" maxlength="128" value="Мой браузер" required>
+                <label for="messenger-device-password">Пароль локального хранилища устройства</label>
+                <input id="messenger-device-password" type="password" minlength="14" autocomplete="new-password" placeholder="Не менее 14 символов" required>
+                <button class="small-primary" type="submit">Создать ключ и зарегистрировать в BFT</button>
+                <p id="messenger-device-status" class="messenger-search-status" role="status" aria-live="polite">Требуется активный сеанс ONE ID.</p>
+              </form>
+              <form class="messenger-device-enroll" id="messenger-device-unlock-form">
+                <div><strong>Разблокировать зарегистрированное устройство</strong><p>После перезагрузки браузера введите ID устройства и его локальный пароль. Пароль остаётся только в памяти этой вкладки.</p></div>
+                <label for="messenger-unlock-device-id">ID устройства</label>
+                <input id="messenger-unlock-device-id" type="text" autocomplete="off" placeholder="device-…" required>
+                <label for="messenger-unlock-device-password">Пароль устройства</label>
+                <input id="messenger-unlock-device-password" type="password" minlength="14" autocomplete="current-password" required>
+                <button class="small-primary" type="submit">Разблокировать и восстановить Ratchet</button>
+                <p id="messenger-unlock-status" class="messenger-search-status" role="status" aria-live="polite">Локальные ключи и Ratchet-сессии доступны только после разблокировки.</p>
+              </form>
+            </details>
           </aside>
           <section class="messenger-conversation" aria-label="Окно переписки">
-            <div class="messenger-empty messenger-welcome" id="messenger-welcome"><span class="messenger-empty-icon">◇</span><h2>Ваше приватное пространство</h2><p>Найдите участника по ONE ID. Перед открытием диалога узел проверит обе идентичности, ключевой пакет и устройства через BFT.</p></div>
+            <button class="messenger-back-button" id="messenger-back-to-list" type="button">← Все чаты</button>
+            <div class="messenger-empty messenger-welcome" id="messenger-welcome"><span class="messenger-empty-icon">◇</span><h2>Ваше приватное пространство</h2><p>Найдите участника по ONE ID или выберите существующий чат. Перед открытием диалога узел проверит обе идентичности, ключевой пакет и устройства через BFT.</p></div>
             <div id="messenger-active-conversation" class="messenger-active-conversation" hidden></div>
             <form class="messenger-composer" id="messenger-compose-form">
               <input id="messenger-message-input" type="text" maxlength="4000" placeholder="Ожидается подключение браузерного E2EE" aria-label="Текст сообщения" disabled>
