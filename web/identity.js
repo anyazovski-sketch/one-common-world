@@ -151,6 +151,42 @@
     } finally { db.close(); }
   }
 
+  async function dbListDevices(oneId) {
+    const db = await openDatabase();
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction(DEVICE_STORE, "readonly").objectStore(DEVICE_STORE).getAll();
+        request.onsuccess = () => resolve((request.result || []).filter(item => item.oneId === oneId));
+        request.onerror = () => reject(request.error || new Error("device_vault_read_failed"));
+      });
+    } finally { db.close(); }
+  }
+
+  async function encryptWithDeviceKey(value, key, context) {
+    const iv = randomBytes(12);
+    const plaintext = value instanceof Uint8Array ? value : encoder.encode(JSON.stringify(value));
+    const ciphertext = await crypto.subtle.encrypt(
+      {name:"AES-GCM",iv,additionalData:encoder.encode("OCW-DEVICE-VAULT-V1\\n"+context)},
+      key, plaintext);
+    if (!(value instanceof Uint8Array)) plaintext.fill(0);
+    return {format:"ocw-device-key-vault",version:1,cipher:"AES-256-GCM",
+      context,iv:b64url(iv),ciphertext:b64url(new Uint8Array(ciphertext))};
+  }
+
+  async function decryptWithDeviceKey(record, key, context, asBytes=false) {
+    if (!record || record.format !== "ocw-device-key-vault" || record.version !== 1 ||
+        record.cipher !== "AES-256-GCM" || record.context !== context) {
+      throw new Error("device_key_vault_invalid");
+    }
+    const plaintext = new Uint8Array(await crypto.subtle.decrypt(
+      {name:"AES-GCM",iv:fromB64url(record.iv),
+       additionalData:encoder.encode("OCW-DEVICE-VAULT-V1\\n"+context)},
+      key,fromB64url(record.ciphertext)));
+    if (asBytes) return plaintext;
+    try { return JSON.parse(new TextDecoder().decode(plaintext)); }
+    finally { plaintext.fill(0); }
+  }
+
   async function dbPutMessengerSecret(record) {
     const db = await openDatabase();
     try {
@@ -285,6 +321,75 @@
       vaultVersion: 1
     });
     return {credential, deviceId, storedLocally: true, enrolled: false};
+  }
+
+
+  async function createAutomaticDeviceCredential(label) {
+    requireCrypto();
+    if (!activeSession) throw new Error("login_required");
+    const safeLabel = (label || "ONE Messenger browser").trim().slice(0,128);
+    const oneId = activeSession.oneId;
+    const pair = await crypto.subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+    const vaultKey = await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+    const publicText = await publicKeyText(pair.publicKey);
+    const deviceId = "device-" + base32(randomBytes(16));
+    const unsigned = {protocol:"ocw-one-id-device",version:1,one_id:oneId,device_id:deviceId,
+      label:safeLabel,device_signing_public_key:publicText,created_at:Math.floor(Date.now()/1000)};
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      {name:"Ed25519"},activeSession.controllerKey,
+      encoder.encode(DEVICE_DOMAIN+canonical(unsigned))));
+    const credential = {...unsigned,controller_signature:b64url(signature)};
+    const privatePkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8",pair.privateKey));
+    let encryptedPrivateKey;
+    try { encryptedPrivateKey = await encryptWithDeviceKey(
+      privatePkcs8,vaultKey,"device:"+oneId+":"+deviceId); }
+    finally { privatePkcs8.fill(0); }
+    await dbPutDevice({recordId:oneId+":"+deviceId,oneId,deviceId,credential,
+      encryptedPrivateKey,vaultKey,enrolledAtBft:null,vaultVersion:2});
+    return {credential,deviceId,storedLocally:true,enrolled:false};
+  }
+
+  async function unlockAutomaticDevice(deviceId) {
+    requireCrypto();
+    if (!activeSession) throw new Error("login_required");
+    const record = await dbGetDevice(activeSession.oneId+":"+deviceId);
+    if (!record || !record.enrolledAtBft || !record.vaultKey) throw new Error("device_not_enrolled");
+    const pkcs8 = await decryptWithDeviceKey(record.encryptedPrivateKey,record.vaultKey,
+      "device:"+activeSession.oneId+":"+deviceId,true);
+    try {
+      const signingKey = await crypto.subtle.importKey("pkcs8",pkcs8,{name:"Ed25519"},false,["sign"]);
+      activeSession.deviceSigningKeys.set(deviceId,signingKey);
+    } finally { pkcs8.fill(0); }
+    return {deviceId,oneId:activeSession.oneId,unlocked:true,credential:record.credential};
+  }
+
+  async function saveMessengerSecretsAutomatic(deviceId, secrets) {
+    if (!activeSession) throw new Error("login_required");
+    const recordId = activeSession.oneId+":"+deviceId;
+    const device = await dbGetDevice(recordId);
+    if (!device?.enrolledAtBft || !device.vaultKey) throw new Error("device_not_enrolled");
+    const context = "messenger:"+recordId;
+    const encrypted = await encryptWithDeviceKey(secrets,device.vaultKey,context);
+    await dbPutMessengerSecret({recordId,oneId:activeSession.oneId,deviceId,
+      encrypted,updatedAt:Date.now(),vaultVersion:2});
+    return {deviceId,encrypted:true};
+  }
+
+  async function loadMessengerSecretsAutomatic(deviceId) {
+    if (!activeSession) throw new Error("login_required");
+    const recordId = activeSession.oneId+":"+deviceId;
+    const device = await dbGetDevice(recordId);
+    const stored = await dbGetMessengerSecret(recordId);
+    if (!device?.vaultKey || !stored) throw new Error("messenger_keys_not_found");
+    return decryptWithDeviceKey(stored.encrypted,device.vaultKey,"messenger:"+recordId);
+  }
+
+  async function listLocalDevices() {
+    if (!activeSession) throw new Error("login_required");
+    return (await dbListDevices(activeSession.oneId)).map(item => ({
+      deviceId:item.deviceId,enrolled:Boolean(item.enrolledAtBft),
+      automatic:Boolean(item.vaultKey),credential:item.credential
+    }));
   }
 
   async function unlockDevice(deviceId, devicePassword) {
@@ -867,6 +972,11 @@
     logout,
     signedFetch,
     createDeviceCredential,
+    createAutomaticDeviceCredential,
+    unlockAutomaticDevice,
+    saveMessengerSecretsAutomatic,
+    loadMessengerSecretsAutomatic,
+    listLocalDevices,
     saveMessengerSecrets,
     loadMessengerSecrets,
     signProtocol,
