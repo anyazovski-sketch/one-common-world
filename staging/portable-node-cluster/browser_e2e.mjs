@@ -118,7 +118,14 @@ async function send(page, message) {
   const input = page.locator("#messenger-message-input");
   await waitFor("enabled messenger composer", async () => !(await input.isDisabled()));
   await input.fill(message);
+  const sendResponse = page.waitForResponse(response =>
+    response.url().includes("/v1/messaging/messages/send") && response.request().method() === "POST");
   await page.locator("#messenger-compose-form button").click();
+  const response = await sendResponse;
+  if (!response.ok()) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`Messaging send rejected (${response.status()}): ${body}`);
+  }
   await page.waitForFunction(
     expected => [...document.querySelectorAll(".messenger-message")].some(el => el.textContent === expected),
     message, { timeout: 60000 });
