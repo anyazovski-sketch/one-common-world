@@ -783,7 +783,9 @@
       const proof = await signedFetch(apiBase, "/v1/identity/request/verify", {
         method: "POST", body: {operation: "session.proof"}
       });
-      window.dispatchEvent(new CustomEvent("ocw:identity-session-ready", {detail: {oneId}}));
+      if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+        window.dispatchEvent(new CustomEvent("ocw:identity-session-ready", {detail: {oneId}}));
+      }
       return {oneId, expiresAt: session.expires_at, signedRequestVerified: proof.accepted === true};
     } catch (error) {
       activeSession = null;
