@@ -65,7 +65,7 @@
     }
   }
   async function startSecureConversation(conversation) {
-    if (!activeDeviceId || !activeDeviceCredential || !messengerSecrets || !messengerVaultPassword)
+    if (!activeDeviceId || !activeDeviceCredential || !messengerSecrets || (!messengerVaultPassword && !automaticDeviceMode))
       throw new Error("Сначала разблокируйте устройство.");
     if (!conversation.devices.length) throw new Error("У собеседника нет активного BFT-устройства.");
     const priorPending = Object.entries(messengerSecrets.pending_handshakes || {})
