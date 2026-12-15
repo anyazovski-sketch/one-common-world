@@ -59,19 +59,12 @@ async function createAndLogin(page, displayName) {
   await page.locator('[data-view="identity"]').click();
   await page.locator('[data-identity-action="register"]').last().click();
   const password = "OCW-Test-Controller-2026!";
-  const guardianPasswords = [
-    "Guardian-One-2026-Secret!",
-    "Guardian-Two-2026-Secret!",
-    "Guardian-Three-2026-Secret!"
-  ];
   await page.locator("#identity-display-name").fill(displayName);
-  await page.locator("#identity-participant-type").selectOption("human");
+  // CI has no external email-delivery provider. Exercise the supported AI-agent
+  // onboarding path, which intentionally does not require email verification.
+  await page.locator("#identity-participant-type").selectOption("ai_agent");
   await page.locator("#controller-password").fill(password);
   await page.locator("#controller-confirmation").fill(password);
-  for (let i = 1; i <= 3; i++) {
-    await page.locator(`#guardian-password-${i}`).fill(guardianPasswords[i - 1]);
-    await page.locator(`#guardian-confirm-${i}`).fill(guardianPasswords[i - 1]);
-  }
   await page.locator("#identity-create-form button[type=submit]").click();
   await page.waitForFunction(() => {
     const text = document.querySelector("#identity-notice")?.textContent || "";
@@ -92,17 +85,26 @@ async function createAndLogin(page, displayName) {
 }
 async function enrollDevice(page, name) {
   await page.locator('[data-view="messenger"]').click();
-  const password = "OCW-Device-Vault-2026!";
-  await page.locator("#messenger-device-label").fill(name);
-  await page.locator("#messenger-device-password").fill(password);
-  await page.locator("#messenger-device-enroll-form button[type=submit]").click();
   await page.waitForFunction(() =>
-    document.querySelector("#messenger-device-status")?.textContent.includes("пакет опубликован в BFT-реестре"),
+    document.querySelector("#messenger-security-status")?.textContent.includes("Защищённое устройство готово"),
     null, { timeout: 90000 });
-  const status = await page.locator("#messenger-device-status").textContent();
-  const match = status.match(/ID:\s*(device-[a-z2-7]+)/i);
-  if (!match) throw new Error("Could not read enrolled device ID from UI status");
-  return { deviceId: match[1], password };
+  const deviceId = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("ocw-one-id", 3);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction("devices", "readonly").objectStore("devices").getAll();
+        request.onsuccess = () => resolve(request.result.find(item =>
+          item.oneId === window.OCWIdentity.getActiveOneId() && item.enrolledAtBft)?.deviceId || null);
+        request.onerror = () => reject(request.error);
+      });
+    } finally { db.close(); }
+  });
+  if (!deviceId) throw new Error("Automatic BFT device enrollment was not persisted");
+  return {deviceId};
 }
 async function openPeer(page, peerOneId) {
   await page.locator("#messenger-search-one-id").fill(peerOneId);
@@ -116,7 +118,14 @@ async function send(page, message) {
   const input = page.locator("#messenger-message-input");
   await waitFor("enabled messenger composer", async () => !(await input.isDisabled()));
   await input.fill(message);
+  const sendResponse = page.waitForResponse(response =>
+    response.url().includes("/v1/messaging/messages/send") && response.request().method() === "POST");
   await page.locator("#messenger-compose-form button").click();
+  const response = await sendResponse;
+  if (!response.ok()) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`Messaging send rejected (${response.status()}): ${body}`);
+  }
   await page.waitForFunction(
     expected => [...document.querySelectorAll(".messenger-message")].some(el => el.textContent === expected),
     message, { timeout: 60000 });
@@ -206,11 +215,8 @@ async function main() {
   await alice.locator("#identity-login-form button[type=submit]").click();
   await alice.waitForFunction(() => !document.querySelector("#identity-session-panel")?.hidden);
   await alice.locator('[data-view="messenger"]').click();
-  await alice.locator("#messenger-unlock-device-id").fill(aliceDevice.deviceId);
-  await alice.locator("#messenger-unlock-device-password").fill(aliceDevice.password);
-  await alice.locator("#messenger-device-unlock-form button[type=submit]").click();
   await alice.waitForFunction(() =>
-    document.querySelector("#messenger-unlock-status")?.textContent.includes("восстановлено Ratchet-сессий: 1"),
+    document.querySelector("#messenger-security-status")?.textContent.includes("Восстановлено Ratchet-сессий: 1"),
     null, { timeout: 30000 });
   await openPeer(alice, bobIdentity.oneId);
   await waitFor("restored Alice Ratchet composer", async () =>

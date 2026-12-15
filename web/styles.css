@@ -112,3 +112,37 @@
 .messenger-message-log{display:flex;flex-direction:column;gap:8px;min-height:80px;max-height:420px;overflow:auto;padding:8px 0}
 .messenger-message{align-self:flex-start;max-width:min(82%,520px);margin:0;padding:10px 13px;border-radius:12px 12px 12px 3px;background:#eef3ed;color:var(--ink);overflow-wrap:anywhere;white-space:pre-wrap}
 .messenger-message.outgoing{align-self:flex-end;border-radius:12px 12px 3px 12px;background:#e2eee0}
+
+
+/* Unified ONE Messenger workspace */
+.messenger-layout{grid-template-columns:minmax(270px, .82fr) minmax(0,1.8fr);min-height:600px}
+.messenger-sidebar{display:flex;flex-direction:column;min-width:0}
+.messenger-sidebar-head{padding:18px 18px 14px}
+.messenger-search{margin:12px 12px 4px;padding:14px}
+.messenger-search-row{display:flex;gap:8px}
+.messenger-search-row input{width:100%;min-width:0}
+.messenger-list-heading{display:flex;align-items:baseline;justify-content:space-between;padding:18px 18px 7px}
+.messenger-list-heading strong{font:700 13px 'Manrope',sans-serif}
+.messenger-list-heading span{font-size:9px;color:#89948c}
+.messenger-conversation-list{padding:6px 10px 14px;flex:1}
+.messenger-conversation-item{padding:13px;border-bottom:1px solid #edf0eb;border-radius:7px}
+.messenger-device-settings{margin:10px 12px 14px;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.messenger-device-settings summary{font-size:11px;font-weight:700;color:var(--green);cursor:pointer}
+.messenger-device-settings[open]{display:grid;gap:12px}
+.messenger-device-settings .messenger-device-enroll{margin:0;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fbfcfa}
+.messenger-conversation{min-height:600px}
+.messenger-back-button{display:none;border:0;background:transparent;color:var(--green);font:600 12px 'DM Sans';text-align:left;padding:13px 16px}
+.messenger-active-conversation{padding:24px}
+.messenger-message-log{margin-top:22px}
+@media(max-width:760px){
+ .messenger-layout{display:block;min-height:0}
+ .messenger-sidebar{border:0;min-height:65vh}
+ .messenger-conversation{display:none;min-height:65vh;border-top:0}
+ .messenger-layout.has-active-conversation .messenger-sidebar{display:none}
+ .messenger-layout.has-active-conversation .messenger-conversation{display:flex}
+ .messenger-layout:not(.has-active-conversation) .messenger-conversation{display:none}
+ .messenger-back-button{display:block}
+ .messenger-search{margin:10px 10px 4px}
+ .messenger-conversation-list{padding:6px 10px 14px}
+ .messenger-device-settings{margin-bottom:18px}
+}

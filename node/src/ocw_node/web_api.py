@@ -269,13 +269,11 @@ class IdentityLoginService:
         import hashlib
         if not isinstance(token, str) or not token:
             return None
-        if self.freshness_provider is not None:
-            try:
-                freshness = self.freshness_provider()
-            except Exception:
-                return None
-            if not isinstance(freshness, Mapping) or freshness.get("fresh") is not True:
-                return None
+        # Authentication answers whether this bearer token names a live session.
+        # BFT freshness is enforced separately by verify_signed_request before any
+        # state-changing or messaging operation. Coupling the two made a transient
+        # quorum-refresh gap look like an expired/invalid login (401), even though
+        # the same valid session had just completed inbox/sync requests.
         now = int(self._time.time())
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         if self.session_store is not None:

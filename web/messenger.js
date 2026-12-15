@@ -14,6 +14,8 @@
   const conversationPanel = byId("messenger-active-conversation");
   const welcome = byId("messenger-welcome");
   const securityStatus = byId("messenger-security-status");
+  const messengerLayout = byId("messenger-layout");
+  const backToList = byId("messenger-back-to-list");
   const composerInput = byId("messenger-message-input");
   const composerButton = searchForm.closest(".view").querySelector("#messenger-compose-form button");
   const conversations = new Map();
@@ -21,6 +23,8 @@
   let activeDeviceId = null;
   let activeDeviceCredential = null;
   let messengerVaultPassword = null;
+  let automaticDeviceMode = false;
+  let automaticSetupPromise = null;
   let messengerSecrets = null;
   const ratchetSessions = new Map();
   const renderedMessages = new Set();
@@ -39,8 +43,13 @@
     };
   }
   async function commitMessengerVault(nextSecrets) {
-    if (!activeDeviceId || !messengerVaultPassword) throw new Error("messenger_vault_locked");
-    await window.OCWIdentity.saveMessengerSecrets(activeDeviceId, messengerVaultPassword, nextSecrets);
+    if (!activeDeviceId) throw new Error("messenger_vault_locked");
+    if (automaticDeviceMode) {
+      await window.OCWIdentity.saveMessengerSecretsAutomatic(activeDeviceId, nextSecrets);
+    } else {
+      if (!messengerVaultPassword) throw new Error("messenger_vault_locked");
+      await window.OCWIdentity.saveMessengerSecrets(activeDeviceId, messengerVaultPassword, nextSecrets);
+    }
     messengerSecrets = nextSecrets;
   }
   async function saveMessengerVault() {
@@ -56,7 +65,7 @@
     }
   }
   async function startSecureConversation(conversation) {
-    if (!activeDeviceId || !activeDeviceCredential || !messengerSecrets || !messengerVaultPassword)
+    if (!activeDeviceId || !activeDeviceCredential || !messengerSecrets || (!messengerVaultPassword && !automaticDeviceMode))
       throw new Error("Сначала разблокируйте устройство.");
     if (!conversation.devices.length) throw new Error("У собеседника нет активного BFT-устройства.");
     const priorPending = Object.entries(messengerSecrets.pending_handshakes || {})
@@ -328,6 +337,68 @@
     return window.OCWIdentity.signedFetch(apiBase(), path, {method: "POST", body});
   }
 
+  async function initializeAutomaticDevice() {
+    if (automaticSetupPromise) return automaticSetupPromise;
+    automaticSetupPromise = (async () => {
+      if (!window.OCWIdentity?.getActiveOneId()) return;
+      securityStatus.textContent = "Подготавливаем защищённое устройство и проверяем BFT…";
+      try {
+        const devices = await window.OCWIdentity.listLocalDevices();
+        let device = devices.find(item => item.automatic);
+        if (!device) {
+          const created = await window.OCWIdentity.createAutomaticDeviceCredential("ONE Messenger browser");
+          const enrolled = await signed("/v1/messaging/devices/enroll", {credential:created.credential});
+          if (!enrolled || !["finalized","already_finalized"].includes(enrolled.status)) {
+            throw new Error("device_enrollment_not_finalized");
+          }
+          await window.OCWIdentity.markDeviceEnrolled(created.deviceId,enrolled);
+          device = {deviceId:created.deviceId,credential:created.credential,enrolled:true,automatic:true};
+        } else if (!device.enrolled) {
+          const enrolled = await signed("/v1/messaging/devices/enroll", {credential:device.credential});
+          if (!enrolled || !["finalized","already_finalized"].includes(enrolled.status))
+            throw new Error("device_enrollment_not_finalized");
+          await window.OCWIdentity.markDeviceEnrolled(device.deviceId,enrolled);
+        }
+        await window.OCWIdentity.unlockAutomaticDevice(device.deviceId);
+        activeDeviceId = device.deviceId;
+        activeDeviceCredential = await window.OCWIdentity.getEnrolledDeviceCredential(device.deviceId);
+        automaticDeviceMode = true;
+        messengerVaultPassword = null;
+        try {
+          messengerSecrets = await window.OCWIdentity.loadMessengerSecretsAutomatic(device.deviceId);
+          restoreRatchetSessions();
+        } catch (error) {
+          if (error.message !== "messenger_keys_not_found") throw error;
+          const identityDocument = window.OCWIdentity.getActiveIdentityDocument();
+          if (!identityDocument || !window.OCWMessengerCrypto) throw new Error("messenger_crypto_bundle_missing");
+          const generated = await window.OCWMessengerCrypto.createPrekeyBundle(
+            identityDocument,(domain,unsigned) => window.OCWIdentity.signProtocol(domain,unsigned),1,20);
+          messengerSecrets = {prekey_private_keys:generated.privateKeys,prekey_bundle:generated.bundle,
+            ratchet_sessions:{},peer_device_credentials:{},conversation_sessions:{},
+            pending_handshakes:{},pending_outbox:{},processed_inbox:{}};
+          await window.OCWIdentity.saveMessengerSecretsAutomatic(device.deviceId,messengerSecrets);
+          const published = await signed("/v1/messaging/keys/publish",{bundle:generated.bundle});
+          if (!published?.published) throw new Error("bft_prekey_publication_not_confirmed");
+        }
+        for (const conversation of conversations.values()) {
+          const savedSession = messengerSecrets.conversation_sessions?.[conversation.conversation_id];
+          if (savedSession && ratchetSessions.has(savedSession)) conversation.sessionId = savedSession;
+        }
+        securityStatus.textContent = "Защищённое устройство готово. Ключ подтверждён BFT, E2EE подготовлено автоматически. Восстановлено Ratchet-сессий: " + ratchetSessions.size + ".";
+        deviceStatus.textContent = "Устройство подготовлено автоматически.";
+        unlockStatus.textContent = "Повторная разблокировка после входа выполняется автоматически.";
+        if (activeConversationId) activateConversation(activeConversationId);
+      } catch (error) {
+        automaticDeviceMode = false;
+        securityStatus.textContent = "Не удалось автоматически подготовить защищённое устройство: " + error.message;
+      } finally {
+        automaticSetupPromise = null;
+      }
+    })();
+    return automaticSetupPromise;
+  }
+
+
   function setStatus(message, kind = "info") {
     searchStatus.textContent = message;
     searchStatus.dataset.state = kind;
@@ -383,6 +454,7 @@
     const conversation = conversations.get(conversationId);
     if (!conversation) return;
     activeConversationId = conversationId;
+    messengerLayout?.classList.add("has-active-conversation");
     welcome.hidden = true;
     conversationPanel.hidden = false;
     conversationPanel.replaceChildren();
@@ -589,6 +661,10 @@
     }
   });
 
+  backToList?.addEventListener("click", () => {
+    messengerLayout?.classList.remove("has-active-conversation");
+  });
+
   searchForm.addEventListener("submit", async event => {
     event.preventDefault();
     const query = searchInput.value.trim();
@@ -615,7 +691,11 @@
   });
 
   window.addEventListener("ocw:identity-session", () => {
-    setStatus("Вы вошли через ONE ID. Можно искать собеседника по точному ONE ID.");
+    setStatus("Вы вошли через ONE ID. Подготавливаем защищённое устройство…");
+    initializeAutomaticDevice();
+  });
+  window.addEventListener("ocw:identity-session-ready", () => {
+    initializeAutomaticDevice();
   });
   window.addEventListener("ocw:identity-logout", () => {
     conversations.clear();
@@ -623,6 +703,8 @@
     activeDeviceId = null;
     activeDeviceCredential = null;
     messengerVaultPassword = null;
+    automaticDeviceMode = false;
+    automaticSetupPromise = null;
     messengerSecrets = null;
     ratchetSessions.clear();
     renderConversationList();
@@ -639,6 +721,7 @@
 
   renderConversationList();
   setStatus(window.OCWIdentity?.getActiveOneId()
-    ? "ONE ID активен. Можно искать собеседника."
+    ? "ONE ID активен. Подготавливаем защищённое устройство…"
     : "Войдите через ONE ID, чтобы искать собеседников.");
+  if (window.OCWIdentity?.getActiveOneId()) initializeAutomaticDevice();
 })();
