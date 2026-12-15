@@ -65,10 +65,22 @@ async function attachBrowserDiagnostics(page, label) {
   });
   page.on("response", async response => {
     if (!response.url().startsWith(API)) return;
-    let body = "";
-    try { body = await response.text(); } catch (error) { body = "body_read_failed: " + error.message; }
+    let summary = {};
+    try {
+      const body = await response.json();
+      // Allowlist diagnostic fields only. Never print access tokens, signatures,
+      // private material, message ciphertext, or complete identity documents.
+      for (const key of ["error", "status", "one_id", "authenticated", "accepted",
+        "queued", "sequence", "duplicate", "handshake", "encryption", "revision",
+        "published", "replica_acks", "expires_at", "session_persistence"]) {
+        if (body && ["string", "number", "boolean"].includes(typeof body[key]))
+          summary[key] = body[key];
+      }
+    } catch (error) {
+      summary = {body_parse_error: error.message};
+    }
     console.log("API_RESPONSE", label, response.status(),
-      new URL(response.url()).pathname, body.slice(0, 3000));
+      new URL(response.url()).pathname, JSON.stringify(summary));
   });
 }
 async function pageState(page) {
@@ -225,7 +237,11 @@ async function main() {
   await send(alice, MESSAGE_A_TO_B);
   await refresh(bob, MESSAGE_A_TO_B);
   await send(bob, MESSAGE_B_TO_A);
+  const aliceReplyAck = alice.waitForResponse(response =>
+    response.url().includes("/v1/messaging/messages/ack") &&
+    response.request().method() === "POST" && response.ok(), {timeout: 30000});
   await refresh(alice, MESSAGE_B_TO_A);
+  await aliceReplyAck;
 
   if (apiPayloads.length < 2) throw new Error("Expected both ciphertext send requests to be observed");
   for (const payload of apiPayloads) {
