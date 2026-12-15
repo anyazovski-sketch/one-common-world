@@ -373,7 +373,7 @@ def test_cors_preflight_allows_one_id_signature_headers():
 
 
 
-def test_one_id_existing_session_is_rejected_when_bft_view_is_stale():
+def test_existing_session_authentication_is_separate_from_bft_freshness():
     import hashlib
     import time
 
@@ -385,7 +385,17 @@ def test_one_id_existing_session_is_rejected_when_bft_view_is_stale():
     token = "test-existing-session-token"
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
     service._sessions[digest] = (document["one_id"], int(time.time()) + 300)
-    assert service.authenticate(token) is None
+
+    # A transient stale BFT view must not misclassify a valid bearer session as
+    # unauthenticated. The signed-request gate still refuses protected operations.
+    assert service.authenticate(token) == document["one_id"]
+    try:
+        service.verify_signed_request(
+            document["one_id"], "POST", "/v1/messaging/messages/send", {},
+            int(time.time()), "request-nonce-123456", "invalid-signature")
+        assert False, "signed operations must remain blocked without fresh BFT"
+    except RuntimeError as error:
+        assert "fresh BFT quorum" in str(error)
 
 
 def test_participant_search_requires_fresh_bft_and_returns_only_current_signed_identity():
