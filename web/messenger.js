@@ -344,7 +344,7 @@
       securityStatus.textContent = "Подготавливаем защищённое устройство и проверяем BFT…";
       try {
         const devices = await window.OCWIdentity.listLocalDevices();
-        let device = devices.find(item => item.enrolled && item.automatic);
+        let device = devices.find(item => item.automatic);
         if (!device) {
           const created = await window.OCWIdentity.createAutomaticDeviceCredential("ONE Messenger browser");
           const enrolled = await signed("/v1/messaging/devices/enroll", {credential:created.credential});
@@ -353,6 +353,11 @@
           }
           await window.OCWIdentity.markDeviceEnrolled(created.deviceId,enrolled);
           device = {deviceId:created.deviceId,credential:created.credential,enrolled:true,automatic:true};
+        } else if (!device.enrolled) {
+          const enrolled = await signed("/v1/messaging/devices/enroll", {credential:device.credential});
+          if (!enrolled || !["finalized","already_finalized"].includes(enrolled.status))
+            throw new Error("device_enrollment_not_finalized");
+          await window.OCWIdentity.markDeviceEnrolled(device.deviceId,enrolled);
         }
         await window.OCWIdentity.unlockAutomaticDevice(device.deviceId);
         activeDeviceId = device.deviceId;
@@ -379,7 +384,7 @@
           const savedSession = messengerSecrets.conversation_sessions?.[conversation.conversation_id];
           if (savedSession && ratchetSessions.has(savedSession)) conversation.sessionId = savedSession;
         }
-        securityStatus.textContent = "Защищённое устройство готово. Ключ подтверждён BFT, E2EE подготовлено автоматически.";
+        securityStatus.textContent = "Защищённое устройство готово. Ключ подтверждён BFT, E2EE подготовлено автоматически. Восстановлено Ratchet-сессий: " + ratchetSessions.size + ".";
         deviceStatus.textContent = "Устройство подготовлено автоматически.";
         unlockStatus.textContent = "Повторная разблокировка после входа выполняется автоматически.";
         if (activeConversationId) activateConversation(activeConversationId);
