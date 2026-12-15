@@ -21,6 +21,7 @@ from typing import Any, Mapping
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+import rfc8785
 
 from .bft import BFTStateMachine
 from .consensus import ValidatorSet
@@ -30,7 +31,8 @@ from .epoch_transition import validator_set_hash
 from .genesis_ceremony import verify_genesis_ceremony_certificate
 from .genesis_finalization import GenesisFinalizationStore
 from .genesis_trust import verify_genesis_trust
-from .p2p import P2PNode, node_id_for_key
+from .p2p import (MAX_FRAME_BYTES, P2PNode, create_envelope, node_id_for_key,
+                  verify_envelope)
 
 
 class PublicRuntimeError(ValueError):
@@ -271,6 +273,68 @@ def prepare_public_node(document: Mapping[str, Any], config: Mapping[str, Any]):
                   "state_dir": str(state_dir)}
 
 
+async def probe_public_peer(config: Mapping[str, Any], validator_id: str,
+                            timeout: float = 10.0) -> dict[str, Any]:
+    """Perform a mutual-TLS and pinned Ed25519 P2P ping to one configured peer."""
+    if not isinstance(validator_id, str) or not validator_id:
+        raise PublicRuntimeError("probe peer validator_id is required")
+    peer = next((item for item in config["peers"]
+                 if item["validator_id"] == validator_id), None)
+    if peer is None:
+        raise PublicRuntimeError("probe target is not present in the pinned peer list")
+    private_key = _load_validator_key(config["paths"]["private_key_file"])
+    _server_tls, client_tls = _tls_contexts(config["paths"])
+    trusted = {
+        node_id_for_key(item["public_key"]): item["public_key"]
+        for item in config["peers"]
+    }
+    expected_node_id = node_id_for_key(peer["public_key"])
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(peer["host"], peer["port"], ssl=client_tls,
+                                server_hostname=peer["host"]),
+        timeout=timeout,
+    )
+    try:
+        envelope = create_envelope(private_key, "ping", {})
+        frame = rfc8785.dumps(envelope)
+        if not 0 < len(frame) <= MAX_FRAME_BYTES:
+            raise PublicRuntimeError("probe request exceeds the P2P frame limit")
+        writer.write(len(frame).to_bytes(4, "big") + frame)
+        await writer.drain()
+        header = await asyncio.wait_for(reader.readexactly(4), timeout=timeout)
+        size = int.from_bytes(header, "big")
+        if not 0 < size <= MAX_FRAME_BYTES:
+            raise PublicRuntimeError("peer returned an invalid P2P frame size")
+        response = strict_json_loads(
+            await asyncio.wait_for(reader.readexactly(size), timeout=timeout))
+        verify_envelope(response, trusted)
+        if response["sender"] != expected_node_id:
+            raise PublicRuntimeError("TLS peer responded with an unexpected pinned P2P identity")
+        payload = response["payload"]
+        result = payload.get("result") if isinstance(payload, Mapping) else None
+        if (payload.get("ok") is not True
+                or payload.get("in_reply_to") != envelope["message_id"]
+                or not isinstance(result, Mapping)
+                or result.get("node_id") != expected_node_id
+                or result.get("protocol_version") != "0.1.0"):
+            raise PublicRuntimeError("peer returned an invalid P2P ping response")
+        return {
+            "status": "peer_reachable",
+            "validator_id": validator_id,
+            "node_id": expected_node_id,
+            "host": peer["host"],
+            "port": peer["port"],
+            "tls": "mutual_tls_verified",
+            "p2p_identity": "ed25519_signature_verified",
+        }
+    finally:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except OSError:
+            pass
+
+
 async def run_public_validator(config_path: str | Path) -> None:
     document, config = load_public_config(config_path)
     node, report = prepare_public_node(document, config)
@@ -295,10 +359,16 @@ async def run_public_validator(config_path: str | Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ocw-public-node", description="Run one Genesis-pinned OCW public validator")
     parser.add_argument("--config", required=True, help="operator-owned public validator JSON config")
-    parser.add_argument("--check-only", action="store_true", help="verify Genesis, TLS, key and persistent storage without opening sockets")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-only", action="store_true", help="verify Genesis, TLS, key and persistent storage without opening sockets")
+    mode.add_argument("--probe-peer", metavar="VALIDATOR_ID", help="perform mutual-TLS and pinned P2P ping to one configured peer")
     args = parser.parse_args(argv)
     try:
         document, config = load_public_config(args.config)
+        if args.probe_peer:
+            result = asyncio.run(probe_public_peer(config, args.probe_peer))
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0
         if args.check_only:
             _node, report = prepare_public_node(document, config)
             print(json.dumps({"status": "preflight_valid", **report}, indent=2, sort_keys=True))
