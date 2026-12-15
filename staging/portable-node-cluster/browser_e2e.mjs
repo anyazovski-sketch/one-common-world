@@ -59,19 +59,12 @@ async function createAndLogin(page, displayName) {
   await page.locator('[data-view="identity"]').click();
   await page.locator('[data-identity-action="register"]').last().click();
   const password = "OCW-Test-Controller-2026!";
-  const guardianPasswords = [
-    "Guardian-One-2026-Secret!",
-    "Guardian-Two-2026-Secret!",
-    "Guardian-Three-2026-Secret!"
-  ];
   await page.locator("#identity-display-name").fill(displayName);
-  await page.locator("#identity-participant-type").selectOption("human");
+  // CI has no external email-delivery provider. Exercise the supported AI-agent
+  // onboarding path, which intentionally does not require email verification.
+  await page.locator("#identity-participant-type").selectOption("ai_agent");
   await page.locator("#controller-password").fill(password);
   await page.locator("#controller-confirmation").fill(password);
-  for (let i = 1; i <= 3; i++) {
-    await page.locator(`#guardian-password-${i}`).fill(guardianPasswords[i - 1]);
-    await page.locator(`#guardian-confirm-${i}`).fill(guardianPasswords[i - 1]);
-  }
   await page.locator("#identity-create-form button[type=submit]").click();
   await page.waitForFunction(() => {
     const text = document.querySelector("#identity-notice")?.textContent || "";
