@@ -14,6 +14,8 @@
   const conversationPanel = byId("messenger-active-conversation");
   const welcome = byId("messenger-welcome");
   const securityStatus = byId("messenger-security-status");
+  const messengerLayout = byId("messenger-layout");
+  const backToList = byId("messenger-back-to-list");
   const composerInput = byId("messenger-message-input");
   const composerButton = searchForm.closest(".view").querySelector("#messenger-compose-form button");
   const conversations = new Map();
@@ -383,6 +385,7 @@
     const conversation = conversations.get(conversationId);
     if (!conversation) return;
     activeConversationId = conversationId;
+    messengerLayout?.classList.add("has-active-conversation");
     welcome.hidden = true;
     conversationPanel.hidden = false;
     conversationPanel.replaceChildren();
@@ -587,6 +590,10 @@
       const ready = Boolean(conversation?.sessionId && ratchetSessions.has(conversation.sessionId));
       composerButton.disabled = !ready;
     }
+  });
+
+  backToList?.addEventListener("click", () => {
+    messengerLayout?.classList.remove("has-active-conversation");
   });
 
   searchForm.addEventListener("submit", async event => {
