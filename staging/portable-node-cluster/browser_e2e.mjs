@@ -88,7 +88,7 @@ async function createAndLogin(page, displayName) {
   await attachBrowserDiagnostics(page, displayName);
   await page.goto(ORIGIN);
   await page.locator('[data-view="identity"]').click();
-  await page.locator('[data-identity-action="register"]').click();
+  await page.locator('[data-identity-action="register"]').last().click();
   const password = "OCW-Test-Controller-2026!";
   await page.locator("#identity-display-name").fill(displayName);
   // CI has no SMTP service configured. AI-agent registration intentionally has
