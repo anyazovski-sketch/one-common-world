@@ -54,24 +54,23 @@ async function json(url) {
 async function createAndLogin(page, displayName) {
   page.on("console", message => { if (message.type() === "error") console.error("BROWSER_CONSOLE", message.text()); });
   page.on("pageerror", error => console.error("BROWSER_PAGE_ERROR", error.message));
-  page.on("response", response => { if (response.url().startsWith(API)) console.log("API_RESPONSE", response.status(), response.url()); });
+  page.on("response", async response => {
+    if (!response.url().startsWith(API)) return;
+    console.log("API_RESPONSE", response.status(), response.url());
+    if (!response.ok()) {
+      let body = "";
+      try { body = await response.text(); } catch (_) {}
+      console.error("API_ERROR_BODY", response.status(), response.url(), body);
+    }
+  });
   await page.goto(ORIGIN);
   await page.locator('[data-view="identity"]').click();
   await page.locator('[data-identity-action="register"]').last().click();
   const password = "OCW-Test-Controller-2026!";
-  const guardianPasswords = [
-    "Guardian-One-2026-Secret!",
-    "Guardian-Two-2026-Secret!",
-    "Guardian-Three-2026-Secret!"
-  ];
   await page.locator("#identity-display-name").fill(displayName);
   await page.locator("#identity-participant-type").selectOption("human");
   await page.locator("#controller-password").fill(password);
   await page.locator("#controller-confirmation").fill(password);
-  for (let i = 1; i <= 3; i++) {
-    await page.locator(`#guardian-password-${i}`).fill(guardianPasswords[i - 1]);
-    await page.locator(`#guardian-confirm-${i}`).fill(guardianPasswords[i - 1]);
-  }
   await page.locator("#identity-create-form button[type=submit]").click();
   await page.waitForFunction(() => {
     const text = document.querySelector("#identity-notice")?.textContent || "";
