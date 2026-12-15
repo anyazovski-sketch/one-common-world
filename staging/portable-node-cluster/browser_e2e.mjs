@@ -51,42 +51,80 @@ async function json(url) {
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   return response.json();
 }
-async function createAndLogin(page, displayName) {
-  page.on("console", message => { if (message.type() === "error") console.error("BROWSER_CONSOLE", message.text()); });
-  page.on("pageerror", error => console.error("BROWSER_PAGE_ERROR", error.message));
+async function attachBrowserDiagnostics(page, label) {
+  page.on("console", message =>
+    console.log("BROWSER_CONSOLE", label, message.type(), message.text()));
+  page.on("pageerror", error =>
+    console.error("BROWSER_PAGE_ERROR", label, error.stack || error.message));
+  page.on("requestfailed", request =>
+    console.error("BROWSER_REQUEST_FAILED", label, request.method(), request.url(),
+      request.failure()?.errorText || "unknown"));
+  page.on("request", request => {
+    if (request.url().startsWith(API))
+      console.log("API_REQUEST", label, request.method(), new URL(request.url()).pathname);
+  });
   page.on("response", async response => {
     if (!response.url().startsWith(API)) return;
-    console.log("API_RESPONSE", response.status(), response.url());
-    if (!response.ok()) {
-      let body = "";
-      try { body = await response.text(); } catch (_) {}
-      console.error("API_ERROR_BODY", response.status(), response.url(), body);
-    }
+    let body = "";
+    try { body = await response.text(); } catch (error) { body = "body_read_failed: " + error.message; }
+    console.log("API_RESPONSE", label, response.status(),
+      new URL(response.url()).pathname, body.slice(0, 3000));
   });
+}
+async function pageState(page) {
+  return page.evaluate(() => ({
+    url: location.href,
+    notice: document.querySelector("#identity-notice")?.textContent || "",
+    createFormHidden: document.querySelector("#identity-create-form")?.hidden,
+    createFormValid: document.querySelector("#identity-create-form")?.checkValidity(),
+    invalidFields: [...(document.querySelector("#identity-create-form")?.querySelectorAll(":invalid") || [])]
+      .map(element => ({id: element.id, name: element.name, type: element.type, valuePresent: Boolean(element.value)})),
+    loginFormHidden: document.querySelector("#identity-login-form")?.hidden,
+    sessionPanelHidden: document.querySelector("#identity-session-panel")?.hidden,
+    oneId: document.querySelector("#identity-login-one-id")?.value || ""
+  }));
+}
+async function createAndLogin(page, displayName) {
+  await attachBrowserDiagnostics(page, displayName);
   await page.goto(ORIGIN);
   await page.locator('[data-view="identity"]').click();
-  await page.locator('[data-identity-action="register"]').last().click();
+  await page.locator('[data-identity-action="register"]').click();
   const password = "OCW-Test-Controller-2026!";
   await page.locator("#identity-display-name").fill(displayName);
-  await page.locator("#identity-participant-type").selectOption("human");
+  // CI has no SMTP service configured. AI-agent registration intentionally has
+  // no human email-verification prerequisite, so this tests the real BFT path.
+  await page.locator("#identity-participant-type").selectOption("ai_agent");
   await page.locator("#controller-password").fill(password);
   await page.locator("#controller-confirmation").fill(password);
   await page.locator("#identity-create-form button[type=submit]").click();
-  await page.waitForFunction(() => {
-    const text = document.querySelector("#identity-notice")?.textContent || "";
-    return text.includes("зарегистрирован и подтверждён BFT-реестром") ||
-      text.includes("Не удалось") || text.includes("Операция не выполнена") ||
-      text.includes("registration_not_finalized");
-  }, null, { timeout: 90000 });
-  const registrationNotice = await page.locator("#identity-notice").textContent();
+  try {
+    await page.waitForFunction(() => {
+      const text = document.querySelector("#identity-notice")?.textContent || "";
+      return text.includes("зарегистрирован и подтверждён BFT-реестром") ||
+        text.includes("Не удалось") || text.includes("Операция не выполнена") ||
+        text.includes("registration_not_finalized") ||
+        text.includes("подтвердите электронную почту");
+    }, null, { timeout: 55000 });
+  } catch (error) {
+    throw new Error("ONE ID registration wait failed for " + displayName +
+      ": " + JSON.stringify(await pageState(page)) + "; " + error.message);
+  }
+  const registrationState = await pageState(page);
+  const registrationNotice = registrationState.notice;
   if (!registrationNotice.includes("зарегистрирован и подтверждён BFT-реестром"))
-    throw new Error("ONE ID registration failed: " + registrationNotice);
+    throw new Error("ONE ID registration failed for " + displayName +
+      ": " + JSON.stringify(registrationState));
   const oneId = await page.locator("#identity-login-one-id").inputValue();
   await page.locator("#identity-login-password").fill(password);
   await page.locator("#identity-login-form button[type=submit]").click();
-  await page.waitForFunction(() =>
-    !document.querySelector("#identity-session-panel")?.hidden,
-    null, { timeout: 30000 });
+  try {
+    await page.waitForFunction(() =>
+      !document.querySelector("#identity-session-panel")?.hidden,
+      null, { timeout: 20000 });
+  } catch (error) {
+    throw new Error("ONE ID login wait failed for " + displayName +
+      ": " + JSON.stringify(await pageState(page)) + "; " + error.message);
+  }
   return { oneId, password };
 }
 async function enrollDevice(page, name) {
