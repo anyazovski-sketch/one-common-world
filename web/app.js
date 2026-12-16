@@ -2,7 +2,7 @@
   const views = [...document.querySelectorAll(".view")];
   const navButtons = [...document.querySelectorAll("[data-view]")];
   const sectionName = document.getElementById("current-section");
-  const names = {home:"Главная",feed:"Лента",constitution:"Конституция",participants:"Участники",network:"Сеть",wallet:"Кошелёк ONE",profile:"Мой профиль",identity:"ONE ID",messenger:"ONE Messenger"};
+  const names = {home:"Главная",feed:"Лента",communities:"Сообщества",constitution:"Конституция",participants:"Участники",network:"Сеть",wallet:"Кошелёк ONE",profile:"Мой профиль",identity:"ONE ID",messenger:"ONE Messenger"};
   const toast = document.getElementById("toast");
   let toastTimer;
   function notify(message) {
@@ -15,6 +15,7 @@
     views.forEach(view => view.classList.toggle("active", view.id === "view-" + name));
     document.querySelectorAll(".main-nav .nav-link").forEach(button => button.classList.toggle("active", button.dataset.view === name));
     sectionName.textContent = names[name] || "Главная";
+    if(name==="communities" && profileData.oneId) loadCommunities();
     window.scrollTo({top:0,behavior:"smooth"});
   }
   navButtons.forEach(button => button.addEventListener("click", () => showView(button.dataset.view)));
@@ -114,6 +115,7 @@
       const details=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("span");
       name.textContent=post.author;meta.textContent=new Date(post.createdAt).toLocaleString("ru-RU")+" · ONE ID";
       details.append(name,meta);author.append(avatar,details);card.append(author);
+      if(post.communityId){const source=document.createElement("p");source.className="repost-source";source.textContent="Публикация сообщества · "+post.communityId;card.append(source);}
       if(post.repost){const source=document.createElement("p");source.className="repost-source";source.textContent="Перепубликация исходной записи: "+post.originalPostId;card.append(source);}
       const body=document.createElement("p");body.textContent=post.text;card.append(body);
       const footer=document.createElement("div");footer.className="post-footer";const proof=document.createElement("span");proof.textContent="BFT · высота "+post.height;footer.append(proof);
@@ -139,7 +141,7 @@
     const status=document.getElementById("social-feed-status");
     try{
       const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/feed",{method:"POST",body:{limit:50}});
-      networkPosts=(result.items||[]).map(item=>({id:item.event.post_id||item.event.repost_id,authorOneId:item.event.author_one_id,author:item.event.author_one_id,text:item.event.kind==="repost"?(item.event.commentary||"Пользователь поделился публикацией.") : item.event.body,createdAt:new Date(item.event.created_at*1000).toISOString(),repost:item.event.kind==="repost",originalPostId:item.event.original_post_id||"",height:item.commit?.height,network:true}));
+      networkPosts=(result.items||[]).map(item=>({id:item.event.post_id||item.event.repost_id,authorOneId:item.event.author_one_id,author:item.event.author_one_id,text:item.event.kind==="repost"?(item.event.commentary||"Пользователь поделился публикацией.") : item.event.body,createdAt:new Date(item.event.created_at*1000).toISOString(),repost:item.event.kind==="repost",originalPostId:item.event.original_post_id||"",communityId:item.event.community_id||"",height:item.commit?.height,network:true}));
       renderProfile();renderNetworkFeed();
       if(status)status.textContent="Показаны публикации из BFT-подтверждённой социальной ленты.";
       document.getElementById("profile-network-note").textContent="Лента загружена из BFT-подтверждённых публикаций OCW.";
@@ -155,6 +157,83 @@
     const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-POST-V1\n",unsigned);
     return window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/events/publish",{method:"POST",body:{event:{...unsigned,signature}}});
   }
+  let communityItems=[];
+  let selectedCommunity=null;
+  async function publishCommunityEvent(event,domain){
+    if(!profileData.oneId||!window.OCWIdentity)throw new Error("login_required");
+    const signature=await window.OCWIdentity.signProtocol(domain,event);
+    return window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/events/publish",{method:"POST",body:{event:{...event,signature}}});
+  }
+  async function loadCommunities(){
+    const list=document.getElementById("community-list");
+    try{
+      const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/communities/list",{method:"POST",body:{limit:100}});
+      communityItems=result.items||[];list.replaceChildren();
+      if(!communityItems.length){const empty=document.createElement("p");empty.className="feed-empty";empty.textContent="Пока нет доступных сообществ. Создайте первое.";list.append(empty);}
+      communityItems.forEach(item=>{
+        const card=document.createElement("article");card.className="post-card community-card";
+        const title=document.createElement("h3");title.textContent=item.event.name;
+        const desc=document.createElement("p");desc.textContent=item.event.description||"Без описания";
+        const meta=document.createElement("small");meta.textContent=item.members+" участников · "+(item.event.rules.visibility==="private"?"Закрытое":"Публичное")+" · BFT "+item.height;
+        const open=document.createElement("button");open.type="button";open.className="outline-button";open.textContent="Открыть";open.addEventListener("click",()=>selectCommunity(item));
+        card.append(title,desc,meta,open);list.append(card);
+      });
+      if(selectedCommunity){const current=communityItems.find(x=>x.community_id===selectedCommunity.community_id);if(current)await selectCommunity(current);}
+    }catch(error){list.textContent="Не удалось загрузить сообщества: "+(error.message||"Social API недоступен");}
+  }
+  async function selectCommunity(item){
+    selectedCommunity=item;
+    document.getElementById("community-title").textContent=item.event.name;
+    document.getElementById("community-description-view").textContent=item.event.description||"Без описания";
+    document.getElementById("community-rules-view").textContent="Правила: "+item.event.rules.visibility+" · вступление: "+item.event.rules.join_policy+" · управление: администраторы";
+    const join=document.getElementById("community-join");join.disabled=false;
+    const [membersResult,feedResult]=await Promise.all([
+      window.OCWIdentity.signedFetch(identityApiBase(),"/v1/communities/members",{method:"POST",body:{community_id:item.community_id}}),
+      window.OCWIdentity.signedFetch(identityApiBase(),"/v1/communities/feed",{method:"POST",body:{community_id:item.community_id,limit:50}})
+    ]);
+    const mine=(membersResult.items||[]).find(x=>x.member_one_id===profileData.oneId);
+    join.hidden=!!mine&&mine.status==="active";join.textContent=mine?.status==="pending"?"Заявка ожидает одобрения":"Вступить";
+    join.disabled=mine?.status==="pending";
+    document.getElementById("community-post-form").hidden=!(mine&&mine.status==="active");
+    const posts=document.getElementById("community-post-list");posts.replaceChildren();
+    (feedResult.items||[]).forEach(item=>{
+      const card=document.createElement("article");card.className="post-card";
+      const author=document.createElement("strong");author.textContent=item.event.author_one_id;
+      const body=document.createElement("p");body.textContent=item.event.body;
+      const proof=document.createElement("small");proof.textContent="BFT · высота "+item.commit.height;
+      card.append(author,body,proof);posts.append(card);
+    });
+  }
+  document.getElementById("community-refresh").addEventListener("click",loadCommunities);
+  document.getElementById("community-create-form").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const unsigned={protocol:"ocw-social-event",version:1,kind:"community_create",
+      community_id:crypto.randomUUID().replace(/-/g,"_"),author_one_id:profileData.oneId,
+      created_at:Math.floor(Date.now()/1000),name:document.getElementById("community-name").value.trim(),
+      description:document.getElementById("community-description").value.trim(),
+      rules:{visibility:document.getElementById("community-visibility").value,
+        join_policy:document.getElementById("community-join-policy").value,governance:"creator_admin"}};
+    try{const result=await publishCommunityEvent(unsigned,"OCW-COMMUNITY-CREATE-V1\n");notify("Сообщество создано и подтверждено BFT на высоте "+result.height+".");event.target.reset();await loadCommunities();}
+    catch(error){notify("Не удалось создать сообщество: "+error.message);}
+  });
+  document.getElementById("community-join").addEventListener("click",async()=>{
+    if(!selectedCommunity)return;
+    const unsigned={protocol:"ocw-social-event",version:1,kind:"community_member",
+      membership_id:crypto.randomUUID().replace(/-/g,"_"),community_id:selectedCommunity.community_id,
+      author_one_id:profileData.oneId,target_one_id:profileData.oneId,action:"join",role:"member",
+      revision:1,created_at:Math.floor(Date.now()/1000)};
+    try{const result=await publishCommunityEvent(unsigned,"OCW-COMMUNITY-MEMBER-V1\n");notify("Заявка на вступление записана в BFT на высоте "+result.height+".");await selectCommunity(selectedCommunity);}
+    catch(error){notify("Не удалось вступить: "+error.message);}
+  });
+  document.getElementById("community-post-form").addEventListener("submit",async event=>{
+    event.preventDefault();if(!selectedCommunity)return;
+    const input=document.getElementById("community-post-input"),body=input.value.trim();if(!body)return;
+    const unsigned={protocol:"ocw-social-event",version:1,kind:"community_post",
+      post_id:crypto.randomUUID().replace(/-/g,"_"),community_id:selectedCommunity.community_id,
+      author_one_id:profileData.oneId,created_at:Math.floor(Date.now()/1000),body,attachments:[]};
+    try{const result=await publishCommunityEvent(unsigned,"OCW-COMMUNITY-POST-V1\n");input.value="";notify("Публикация сообщества подтверждена BFT на высоте "+result.height+".");await selectCommunity(selectedCommunity);await loadNetworkFeed();}
+    catch(error){notify("Не удалось опубликовать: "+error.message);}
+  });
   window.addEventListener("ocw:identity-session", event => {
     profileIdentity = window.OCWIdentity?.getActiveIdentityDocument?.() || null;
     profileData.oneId = event.detail?.oneId || profileIdentity?.one_id || profileData.oneId;
