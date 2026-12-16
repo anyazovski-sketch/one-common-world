@@ -376,6 +376,33 @@ class BFTSocialContentService:
         profile=self.node.social_content_registry.profile_events(one_id)
         return {"identity":dict(identity),"profile":profile,
                 "source":"bft_registry_and_finalized_social_projection"}
+    def upload_media(self, encoded, mime):
+        import base64
+        if not isinstance(encoded,str) or len(encoded)>700000:
+            raise ValueError("image upload is too large")
+        raw=base64.urlsafe_b64decode(encoded+"="*((4-len(encoded)%4)%4))
+        result=self.node.media_store.put(raw,mime)
+        replicated=self._run(self.node.replicate_media_blob(result["sha256"],raw,result["mime"],2))
+        return {**result,"replicas":replicated["replicas"],"replica_nodes":replicated["replica_nodes"]}
+    def media_bytes(self,digest):
+        item=self.node.media_store.get(digest)
+        if item is not None: return item
+        from .p2p import node_id_for_key
+        for validator_id,(host,port) in self.node.consensus_peers.items():
+            public=self.node.consensus_engine.members.validators.get(validator_id)
+            if public is None: continue
+            peer_id=node_id_for_key(public)
+            if peer_id not in self.node.trusted_peers: continue
+            try:
+                result=self._run(self.node.request(peer_id,host,port,"media.get",{"sha256":digest},timeout=10))
+                if result.get("found") is True:
+                    import base64
+                    raw=base64.urlsafe_b64decode(result["data"]+"="*((4-len(result["data"])%4)%4))
+                    stored=self.node.media_store.import_replica(digest,raw,result["mime"])
+                    return raw,stored["mime"]
+            except Exception:
+                continue
+        return None
     def communities(self,limit=50):
         self._fresh()
         return {"items":self.node.social_content_registry.communities_feed(limit),
@@ -986,7 +1013,7 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                 length = int(length_text)
             except ValueError:
                 raise ValueError("invalid_content_length")
-            if length < 1 or length > 262144:
+            if length < 1 or length > 800000:
                 raise ValueError("request_body_size_invalid")
             raw = self.rfile.read(length)
             payload = json.loads(raw.decode("utf-8"))
@@ -998,7 +1025,23 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
             path = urlsplit(self.path).path
             try:
                 payload = self._read_json()
-                if path == "/v1/identity/email/request-code":
+                if path == "/v1/media/upload":
+                    if identity_auth is None or social is None:
+                        self._send(503, {"error":"media_api_unavailable"})
+                        return
+                    auth_header=self.headers.get("Authorization","")
+                    token=auth_header[7:] if auth_header.startswith("Bearer ") else ""
+                    one_id=identity_auth.authenticate(token)
+                    if one_id is None:
+                        self._send(401,{"error":"authentication_required"})
+                        return
+                    identity_auth.verify_signed_request(
+                        one_id,"POST",path,payload,
+                        int(self.headers.get("X-OCW-Request-Timestamp","0")),
+                        self.headers.get("X-OCW-Request-Nonce",""),
+                        self.headers.get("X-OCW-Request-Signature",""))
+                    self._send(201,social.upload_media(payload.get("data"),payload.get("mime")))
+                elif path == "/v1/identity/email/request-code":
                     if identity_email is None:
                         self._send(503, {"error": "email_delivery_not_configured"})
                         return
@@ -1206,6 +1249,23 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     self._send(401, {"error": "authentication_required"})
                 else:
                     self._send(200, {"authenticated": True, "one_id": one_id})
+            elif path.startswith("/v1/media/"):
+                digest=path.rsplit("/",1)[-1]
+                try:
+                    item=social.media_bytes(digest) if social is not None else None
+                    if item is None:
+                        self._send(404,{"error":"media_not_found"})
+                    else:
+                        data,mime=item
+                        self.send_response(200)
+                        self.send_header("Content-Type",mime)
+                        self.send_header("Content-Length",str(len(data)))
+                        self.send_header("Cache-Control","public, max-age=31536000, immutable")
+                        self.send_header("X-Content-Type-Options","nosniff")
+                        self.end_headers()
+                        self.wfile.write(data)
+                except Exception:
+                    self._send(503,{"error":"media_unavailable"})
             elif path == "/v1/network/status":
                 try:
                     status = provider()
