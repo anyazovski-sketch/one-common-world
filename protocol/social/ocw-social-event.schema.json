@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://onecommonworld.org/protocol/social/ocw-social-event.schema.json",
+  "title": "OCW Social Event",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/post"
+    },
+    {
+      "$ref": "#/$defs/repost"
+    },
+    {
+      "$ref": "#/$defs/profile"
+    }
+  ],
+  "$defs": {
+    "post": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "version",
+        "kind",
+        "post_id",
+        "author_one_id",
+        "created_at",
+        "body",
+        "attachments",
+        "visibility",
+        "signature"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "ocw-social-event"
+        },
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "post"
+        },
+        "post_id": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "author_one_id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/attachment"
+          }
+        },
+        "visibility": {
+          "enum": [
+            "public",
+            "unlisted"
+          ]
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      }
+    },
+    "repost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "version",
+        "kind",
+        "repost_id",
+        "author_one_id",
+        "original_post_id",
+        "created_at",
+        "commentary",
+        "signature"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "ocw-social-event"
+        },
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "repost"
+        },
+        "repost_id": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "author_one_id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128
+        },
+        "original_post_id": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "commentary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "version",
+        "kind",
+        "author_one_id",
+        "revision",
+        "display_name",
+        "bio",
+        "avatar",
+        "updated_at",
+        "signature"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "ocw-social-event"
+        },
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "profile"
+        },
+        "author_one_id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "avatar": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/attachment"
+            }
+          ]
+        },
+        "updated_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      }
+    },
+    "attachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "media_type",
+        "size"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "media_type": {
+          "enum": [
+            "image/jpeg",
+            "image/png",
+            "image/webp"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10485760
+        }
+      }
+    }
+  }
+}
