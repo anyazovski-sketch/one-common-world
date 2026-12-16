@@ -199,7 +199,8 @@ def test_community_membership_requires_sequential_revisions_and_admin_governance
 
     join, join_digest = membership("join", 1, "community_revision_cmd_02")
     store.apply_consensus_command(1, 2, join, join_digest)
-    assert store.community_members(created["community_id"])[1]["status"] == "pending"
+    assert next(row for row in store.community_members(created["community_id"])
+                if row["member_one_id"] == member["one_id"])["status"] == "pending"
 
     stale, stale_digest = membership("approve", 1, "community_revision_cmd_03")
     with pytest.raises(SocialContentError, match="revision"):
