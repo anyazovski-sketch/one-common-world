@@ -160,3 +160,26 @@ software path. Its four validators are separate processes on one GitHub-hosted r
 not independent operators or physical servers. It does not establish production-network
 availability, internet-facing TLS, independent validator fault tolerance, or an external
 security audit. The public GitHub Pages configuration remains API-disconnected by default.
+
+
+## Communities and media
+
+The web app now exposes a Communities view backed by the node's BFT Social API.
+Community creation, open/approval/invite membership, administrator moderation,
+community publications, public global-feed visibility and public reposts use
+signed ONE ID social events. Private community feeds and member lists require
+active membership. Community member changes use sequential revisions.
+
+Profile photos and publication images are uploaded through the authenticated
+/v1/media/upload endpoint. Nodes store images by SHA-256 digest and replicate
+them to pinned validator peers over the authenticated P2P media.put channel.
+The API only reports upload success after at least two copies (the receiving
+node plus one pinned peer) acknowledge storage. Missing local objects can be
+retrieved from a pinned peer using media.get and are hash-verified before cache.
+
+Media limits in this profile: JPEG, PNG or WebP, up to 512 KiB per image.
+Media references are immutable; the BFT event stores the digest, not image bytes.
+The initial replica acknowledgements are transport-level acknowledgements, not
+a separate BFT-certified availability certificate. Real cross-machine behavior
+still depends on the operator configuring reachable pinned validator peers,
+persistent storage and the production HTTPS API.
