@@ -126,3 +126,50 @@
 .community-member-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line, #e5e9e4); }
 .media-upload-label { display: inline-block; margin: 8px 0 4px; color: var(--muted, #718078); font-size: .9rem; }
 .post-media { display: block; width: min(100%, 560px); max-height: 420px; object-fit: contain; border-radius: 12px; margin: 12px 0; background: #eef1ed; }
+
+
+/* Community page — welcoming, spacious and responsive OCW design */
+.community-page-intro{max-width:820px;margin-bottom:26px}
+.community-page-intro>p{max-width:700px}
+.community-workspace{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(270px,.9fr);gap:22px;align-items:start}
+.community-main-column,.community-side-column{display:grid;gap:18px;min-width:0}
+.community-create-card{padding:26px;gap:0;border-radius:15px;box-shadow:0 8px 26px rgba(37,76,53,.045)}
+.community-card-heading{display:flex;align-items:flex-start;gap:15px;margin-bottom:23px}
+.community-heading-icon{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:13px;background:#edf4e9;color:#356d50;font-size:23px}
+.community-card-heading .tiny-label,.community-list-heading .tiny-label{margin-bottom:6px;color:#7a8c7d;letter-spacing:.13em}
+.community-card-heading h2,.community-list-heading h2{margin:0;color:var(--ink);font:700 21px 'Manrope',sans-serif}
+.community-card-heading p,.community-list-heading p{margin:6px 0 0;color:#7a867d;font-size:12px;line-height:1.6}
+.community-form-fields{display:grid;gap:17px}
+.community-field{display:grid;gap:8px;color:#4e5e52;font-size:12px;font-weight:700}
+.community-field>span{margin-left:5px;color:#9aa49c;font-size:10px;font-weight:500}
+.community-field input,.community-field textarea,.community-field select{box-sizing:border-box;width:100%;min-width:0;padding:13px 14px;border:1px solid #dfe7dd;border-radius:9px;background:#fbfcfa;color:var(--ink);font:13px 'DM Sans',sans-serif;outline:none;transition:border-color .18s,box-shadow .18s}
+.community-field input:focus,.community-field textarea:focus,.community-field select:focus{border-color:#7ca88a;box-shadow:0 0 0 3px rgba(86,139,101,.12)}
+.community-field textarea{resize:vertical;min-height:84px;line-height:1.55}
+.community-field input::placeholder,.community-field textarea::placeholder{color:#a2aba3}
+.community-field select{cursor:pointer}
+.community-field small{color:#89958b;font-size:10px;font-weight:400;line-height:1.5}
+.community-settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.community-create-footer{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:22px;padding-top:18px;border-top:1px solid #edf0eb}
+.community-create-footer p{max-width:390px;margin:0;color:#7d897f;font-size:10px;line-height:1.65}
+.community-create-footer p span{color:#4b815e;font-size:15px;margin-right:5px}
+.community-create-submit{flex:none;padding:12px 17px}
+.community-list-heading{display:flex;justify-content:space-between;align-items:center;gap:14px;margin:8px 0 0}
+.community-list-heading .outline-button{flex:none}
+.community-list{min-height:90px}
+.community-side-column .side-card,.community-post-card{padding:21px;border-radius:14px}
+.community-detail-card h3{margin:13px 0 7px;font:700 19px 'Manrope',sans-serif;color:var(--ink)}
+.community-detail-card>p{color:#77837a;font-size:11px;line-height:1.7}
+.community-side-kicker{display:flex;align-items:center;gap:9px}
+.community-side-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#edf4e9;color:#39734f;font-size:17px}
+.community-detail-card #community-join{width:100%;margin-top:8px}
+.community-member-section{margin-top:22px;padding-top:17px;border-top:1px solid #edf0eb}
+.community-member-section h4{margin:0 0 9px;font:700 12px 'Manrope',sans-serif}
+.community-post-card h3{margin:7px 0 5px;font:700 17px 'Manrope',sans-serif}
+.community-post-card>p{margin:0 0 13px;color:#7c887e;font-size:11px;line-height:1.6}
+.community-post-card textarea{box-sizing:border-box;width:100%;padding:12px;border:1px solid #dfe7dd;border-radius:9px;background:#fbfcfa;color:var(--ink);font:13px 'DM Sans',sans-serif;resize:vertical}
+.community-post-card .media-upload-label{display:block;margin:12px 0 7px;padding:10px 12px;border:1px dashed #cbd9ca;border-radius:8px;color:#54735b;font-size:11px;cursor:pointer}
+.community-post-card input[type=file]{max-width:100%;font-size:10px;color:#78857b}
+.community-post-card .small-primary{margin-top:12px}
+.community-card .community-member-row{font-size:11px}
+@media(max-width:900px){.community-workspace{grid-template-columns:minmax(0,1.3fr) minmax(245px,.9fr);gap:15px}.community-create-card{padding:20px}}
+@media(max-width:760px){.community-workspace{grid-template-columns:1fr;gap:16px}.community-main-column,.community-side-column{gap:15px}.community-create-card{padding:18px;border-radius:13px}.community-card-heading{gap:11px;margin-bottom:18px}.community-card-heading h2,.community-list-heading h2{font-size:18px}.community-heading-icon{width:39px;height:39px}.community-settings-grid{grid-template-columns:1fr;gap:15px}.community-create-footer{align-items:stretch;flex-direction:column;gap:13px;margin-top:18px}.community-create-submit{width:100%;justify-content:center}.community-list-heading{align-items:flex-start}.community-list-heading .outline-button{padding:9px 11px}.community-side-column .side-card,.community-post-card{padding:17px}}
