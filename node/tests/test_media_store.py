@@ -1,4 +1,9 @@
+import asyncio
 import hashlib
+from types import SimpleNamespace
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from ocw_node.p2p import P2PNode, node_id_for_key
 
 import pytest
 
@@ -95,3 +100,30 @@ async def test_media_blob_replication_fails_closed_without_required_replicas():
     with pytest.raises(P2PError, match="replication quorum"):
         await P2PNode.replicate_media_blob(
             fake_node, digest, data, "image/png", required_replicas=2)
+
+
+def test_p2p_media_replication_requires_a_pinned_peer_ack(tmp_path):
+    data = PNG
+    digest = hashlib.sha256(data).hexdigest()
+    validator = Ed25519PrivateKey.generate().public_key()
+    peer_id = node_id_for_key(validator)
+    fake = SimpleNamespace(
+        consensus_engine=SimpleNamespace(members=SimpleNamespace(validators={"validator-1": validator})),
+        consensus_peers={"validator-1": ("127.0.0.1", 18765)},
+        trusted_peers={peer_id},
+    )
+    async def accepted_request(requested_peer, host, port, message_type, payload, timeout=10):
+        assert requested_peer == peer_id and message_type == "media.put"
+        assert hashlib.sha256(__import__("base64").urlsafe_b64decode(
+            payload["data"] + "=" * ((4-len(payload["data"])%4)%4))).hexdigest() == digest
+        return {"stored": True, "sha256": digest}
+    fake.request = accepted_request
+    result = asyncio.run(P2PNode.replicate_media_blob(fake, digest, data, "image/png", 2))
+    assert result["replicas"] == 2
+    assert result["replica_nodes"] == [peer_id]
+
+    async def rejected_request(*args, **kwargs):
+        return {"stored": False}
+    fake.request = rejected_request
+    with pytest.raises(Exception, match="replication quorum not reached"):
+        asyncio.run(P2PNode.replicate_media_blob(fake, digest, data, "image/png", 2))
