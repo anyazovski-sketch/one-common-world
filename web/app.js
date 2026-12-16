@@ -240,19 +240,19 @@
       if(member.status==="removed")return;
       if(canManage&&member.status==="pending"){
         const approve=document.createElement("button");approve.type="button";approve.className="outline-button";approve.textContent="Одобрить";
-        approve.addEventListener("click",()=>submitMembershipAction(member.member_one_id,"approve","member"));row.append(approve);
+        approve.addEventListener("click",()=>submitMembershipAction(member.member_one_id,"approve","member",(member.revision||1)+1));row.append(approve);
       }
       if(canManage&&member.member_one_id!==selectedCommunity.creator_one_id&&member.status==="active"){
         const roleButton=document.createElement("button");roleButton.type="button";roleButton.className="outline-button";
         roleButton.textContent=member.role==="moderator"?"Снять модератора":"Назначить модератор";
         roleButton.addEventListener("click",()=>submitMembershipAction(member.member_one_id,member.role==="moderator"?"demote":"promote",member.role==="moderator"?"member":"moderator"));row.append(roleButton);
         const remove=document.createElement("button");remove.type="button";remove.className="outline-button";remove.textContent="Исключить";
-        remove.addEventListener("click",()=>submitMembershipAction(member.member_one_id,"remove","member"));row.append(remove);
+        remove.addEventListener("click",()=>submitMembershipAction(member.member_one_id,"remove","member",(member.revision||1)+1));row.append(remove);
       }
       memberList.append(row);
     });
   }
-  async function submitMembershipAction(target,action,role){
+  async function submitMembershipAction(target,action,role,revision){
     if(!selectedCommunity)return;
     const unsigned={protocol:"ocw-social-event",version:1,kind:"community_member",
       membership_id:crypto.randomUUID().replace(/-/g,"_"),community_id:selectedCommunity.community_id,
