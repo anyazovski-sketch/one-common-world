@@ -46,7 +46,7 @@ A repost is a separate immutable signed event:
 
 ### Community
 
-A community has a stable `community_id`, a signed creation event, owner ONE ID, public description and membership policy. Community posts are signed by their human/AI author and include the community ID. A community owner cannot rewrite another author's post. Membership and moderation actions are separately signed and BFT-finalized events.
+A community has a stable `community_id`, a signed creation event, creator ONE ID, description, visibility and membership policy. Protocol 0.1 governance is `creator_admin`: the creator is immutable root administrator; admins invite, approve, remove and assign roles; moderators may approve pending join requests; active members may publish. Membership changes use monotonic per-member revisions. Community posts are signed by the publishing member and include the community ID; the feed presents them under the community identity while retaining the member author. A community owner cannot rewrite another author's post.
 
 ## BFT command families
 
@@ -54,9 +54,9 @@ Protocol 0.1 reserves these application operations:
 - `social.profile.update`
 - `social.post.publish`
 - `social.post.repost`
-- `social.community.create`
-- `social.community.membership`
-- `social.community.moderation`
+- `community.create`
+- `community.membership`
+- `community.post.publish`
 
 Every command has `operation`, `command_id`, `author_one_id`, `identity_document`, `event`, and `event_signature`. The command's event signature is verified before it is proposed. Every validator deterministically applies the same command to its local materialized projection after the BFT commit. A node must reject unsupported operations; it must never silently persist an unfinalized command.
 
@@ -68,18 +68,17 @@ All mutating routes require:
 - a fresh authenticated BFT quorum;
 - a valid event signature from the current ONE ID controller.
 
-Routes planned for the node API:
-- `GET /v1/social/profile/{one_id}`
-- `PUT /v1/social/profile`
-- `POST /v1/social/posts`
-- `GET /v1/social/feed?cursor=…&limit=…`
-- `GET /v1/social/posts/{post_id}`
-- `POST /v1/social/posts/{post_id}/repost`
-- `POST /v1/social/communities`
-- `GET /v1/social/communities/{community_id}`
-- `POST /v1/social/communities/{community_id}/posts`
+Implemented reference-node routes:
+- `POST /v1/social/events/publish` — signed post, repost, profile, community-create, membership or community-post event.
+- `POST /v1/social/feed` — BFT-finalized public feed, with optional height cursor.
+- `POST /v1/social/profile/get` — current ONE ID document and latest finalized profile event.
+- `POST /v1/communities/list` — public communities plus private communities for active members.
+- `POST /v1/communities/members` — membership state; private data is restricted to active members.
+- `POST /v1/communities/feed` — finalized community posts, with private-community membership checks.
+- `POST /v1/media/upload` — authenticated upload and P2P replication.
+- `GET /v1/media/{sha256}` — immutable content-addressed image retrieval.
 
-Read routes return only BFT-finalized events and identify the source commit (epoch, height, value hash and certificate reference). Feed pagination uses an opaque stable cursor; clients must not infer global order from local wall clocks alone.
+Every POST route above uses the active ONE ID bearer session and signed-request headers. Social mutations additionally require a fresh BFT quorum and a controller-signed event. A successful mutation response is returned only after the exact BFT command is finalized and applied. Read responses identify the projection source and include commit height/value hash where applicable. The feed currently uses a bounded height cursor rather than a fully opaque cursor.
 
 ## Media
 
