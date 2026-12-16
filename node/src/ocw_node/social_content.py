@@ -201,30 +201,38 @@ class BFTSocialContentRegistry:
                         raise SocialContentError("community membership revision is stale or out of sequence")
                     actor_is_admin=actor==group["creator_one_id"] or (
                         actor_row is not None and actor_row["status"]=="active" and actor_row["role"]=="admin")
+                    actor_is_moderator=(actor_row is not None and actor_row["status"]=="active"
+                                        and actor_row["role"]=="moderator")
+                    if event["revision"]!=expected_revision:
+                        raise SocialContentError("community membership revision is stale or out of sequence")
+                    if target==group["creator_one_id"] and action in {"remove","demote","promote"}:
+                        raise SocialContentError("community creator membership is immutable")
                     if action=="join":
                         if target!=actor or rules["join_policy"] not in {"open","approval"}:
                             raise SocialContentError("self-join is only allowed for open or approval communities")
-                    if target==group["creator_one_id"] and action in {"remove","demote"}:
-                        raise SocialContentError("community creator cannot be removed or demoted")
                         if target_row is not None and target_row["status"]!="removed":
                             raise SocialContentError("participant already has a community membership")
-                    else:
-                        if not actor_is_admin:
-                            raise SocialContentError("community membership change requires an administrator")
-                        if action=="approve" and (target_row is None or target_row["status"]!="pending"):
+                    elif action=="approve":
+                        if not (actor_is_admin or actor_is_moderator):
+                            raise SocialContentError("approving a join request requires an administrator or moderator")
+                        if target_row is None or target_row["status"]!="pending":
                             raise SocialContentError("only pending membership requests can be approved")
-                        if action in {"promote","demote","remove"} and (target_row is None or target_row["status"]!="active"):
-                            raise SocialContentError("membership role changes require an active member")
-                        if action=="invite" and target_row is not None and target_row["status"]!="removed":
+                    elif action=="invite":
+                        if not actor_is_admin:
+                            raise SocialContentError("inviting members requires an administrator")
+                        if target_row is not None and target_row["status"]!="removed":
                             raise SocialContentError("participant already has a community membership")
-                        if target==group["creator_one_id"] and action in {"promote","demote","remove"}:
-                            raise SocialContentError("community creator membership is immutable")
+                    elif action in {"promote","demote","remove"}:
+                        if not actor_is_admin:
+                            raise SocialContentError("member role changes require an administrator")
+                        if target_row is None or target_row["status"]!="active":
+                            raise SocialContentError("membership role changes require an active member")
                         if action=="promote" and event.get("role") not in {"moderator","admin"}:
                             raise SocialContentError("promotion must assign moderator or admin role")
-                        if action in {"join","approve","invite","demote"} and event.get("role","member")!="member":
-                            raise SocialContentError("this membership action must use the member role")
                         if action=="promote" and event.get("role")=="admin" and actor!=group["creator_one_id"]:
                             raise SocialContentError("only the community creator may appoint another admin")
+                    if action in {"join","approve","invite","demote","remove"} and event.get("role","member")!="member":
+                        raise SocialContentError("this membership action must use the member role")
                     if self.identity_registry.get_current(target) is None:
                         raise SocialContentError("community member target is not a current ONE ID")
         if kind=="repost":
