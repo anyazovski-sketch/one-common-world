@@ -113,11 +113,12 @@
       const author=document.createElement("div");author.className="post-author";
       const avatar=document.createElement("span");avatar.className="avatar avatar-human";avatar.textContent="OCW";
       const details=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("span");
-      name.textContent=post.author;meta.textContent=new Date(post.createdAt).toLocaleString("ru-RU")+" · ONE ID";
+      name.textContent=post.communityName||post.author;
+      meta.textContent=post.communityName?"Публикация сообщества · автор "+post.authorOneId:new Date(post.createdAt).toLocaleString("ru-RU")+" · ONE ID";
       details.append(name,meta);author.append(avatar,details);card.append(author);
-      if(post.communityId){const source=document.createElement("p");source.className="repost-source";const group=communityItems.find(item=>item.community_id===post.communityId);source.textContent="Сообщество · "+(group?.event.name||post.communityId);card.append(source);}
+      if(post.communityId){const source=document.createElement("p");source.className="repost-source";const group=communityItems.find(item=>item.community_id===post.communityId);source.textContent="Сообщество · "+(post.communityName||group?.event.name||post.communityId);card.append(source);}
       if(post.repost){
-        const source=document.createElement("p");source.className="repost-source";source.textContent="Перепубликация · исходный автор: "+(post.originalAuthorOneId||"запись "+post.originalPostId);card.append(source);
+        const source=document.createElement("p");source.className="repost-source";source.textContent="Перепубликация · исходный автор: "+(post.originalCommunityName||post.originalAuthorOneId||"запись "+post.originalPostId);card.append(source);
         if(post.originalText){const originalBody=document.createElement("p");originalBody.className="repost-original-body";originalBody.textContent=post.originalText;card.append(originalBody);}
       }else{const body=document.createElement("p");body.textContent=post.text;card.append(body);}
       (post.repost?(post.originalAttachments||[]):(post.attachments||[])).forEach(media=>{if(!media.sha256)return;const img=document.createElement("img");img.className="post-media";img.loading="lazy";img.alt="Изображение публикации";img.src=identityApiBase()+"/v1/media/"+media.sha256;card.append(img);});
@@ -149,13 +150,14 @@
       const items=result.items||[];
       const originals=new Map(items.filter(item=>item.event.kind==="post"||item.event.kind==="community_post").map(item=>[item.event.post_id,{event:item.event,commit:item.commit}]));
       networkPosts=items.map(item=>{
-        const event=item.event,original=event.kind==="repost"?originals.get(event.original_post_id):null;
+        const event=item.event,original=event.kind==="repost"?(item.original||originals.get(event.original_post_id)):null;
         return {id:event.post_id||event.repost_id,authorOneId:event.author_one_id,author:event.author_one_id,
           text:event.kind==="repost"?(event.commentary||"Поделился публикацией."):(event.body||""),
           createdAt:new Date(event.created_at*1000).toISOString(),repost:event.kind==="repost",
           originalPostId:event.original_post_id||"",originalAuthorOneId:original?.event.author_one_id||"",
           originalText:original?.event.body||"",originalAttachments:original?.event.attachments||[],originalCommunityId:original?.event.community_id||"",
-          communityId:event.community_id||"",attachments:event.attachments||[],height:item.commit?.height,network:true};
+          originalCommunityName:original?.community?.name||"",communityId:event.community_id||"",
+          communityName:item.community?.name||"",attachments:event.attachments||[],height:item.commit?.height,network:true};
       });
       renderProfile();renderNetworkFeed();
       if(status)status.textContent="Показаны публикации из BFT-подтверждённой социальной ленты.";
