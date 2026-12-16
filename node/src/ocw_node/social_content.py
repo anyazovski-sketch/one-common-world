@@ -79,6 +79,15 @@ class BFTSocialContentRegistry:
             raise SocialContentError("event signature encoding is invalid")
         return raw
 
+    @staticmethod
+    def _validate_attachments(attachments):
+        for item in attachments:
+            if (not isinstance(item,Mapping) or not re.fullmatch(r"[0-9a-f]{64}",str(item.get("sha256","")))
+                    or item.get("mime") not in {"image/jpeg","image/png","image/webp"}
+                    or isinstance(item.get("size"),bool) or not isinstance(item.get("size"),int)
+                    or not 1<=item["size"]<=524288):
+                raise SocialContentError("attachment must be a replicated content-addressed image reference")
+
     def _verify_event(self, event, identity):
         if not isinstance(event,Mapping) or event.get("protocol")!="ocw-social-event" or event.get("version")!=1:
             raise SocialContentError("unsupported social event")
@@ -96,6 +105,8 @@ class BFTSocialContentRegistry:
             if (not isinstance(event.get("body"),str) or not 1<=len(event["body"])<=10000
                     or event.get("visibility") not in {"public","unlisted"}
                     or not isinstance(event.get("attachments"),list) or len(event["attachments"])>8):
+                raise SocialContentError("post fields are invalid")
+            self._validate_attachments(event["attachments"])
                 raise SocialContentError("post fields are invalid")
         elif kind=="community_create":
             rules=event.get("rules")
@@ -117,6 +128,7 @@ class BFTSocialContentRegistry:
                     or not isinstance(event.get("body"),str) or not 1<=len(event["body"])<=10000
                     or not isinstance(event.get("attachments"),list) or len(event["attachments"])>8):
                 raise SocialContentError("community publication fields are invalid")
+            self._validate_attachments(event["attachments"])
         elif kind=="repost":
             if (not isinstance(event.get("original_post_id"),str)
                     or not _ID.fullmatch(event["original_post_id"])
@@ -197,8 +209,14 @@ class BFTSocialContentRegistry:
             if original is None:
                 raise SocialContentError("repost target is not a finalized publication")
             original_event=json.loads(original["event_json"])
-            if original_event.get("visibility")!="public" and original_event.get("kind")!="community_post":
-                raise SocialContentError("only public posts may be reposted")
+            if original_event.get("visibility")!="public":
+                if original_event.get("kind")!="community_post":
+                    raise SocialContentError("only public posts may be reposted")
+                with self._connect() as db:
+                    group=db.execute("SELECT event_json FROM communities WHERE community_id=?",
+                                     (original_event.get("community_id"),)).fetchone()
+                if group is None or json.loads(group["event_json"])["rules"]["visibility"]!="public":
+                    raise SocialContentError("only public community posts may be reposted")
         with self._connect() as db:
             if db.execute("SELECT 1 FROM social_events WHERE event_id=?",(event_id,)).fetchone():
                 raise SocialContentError("social event ID already exists")
