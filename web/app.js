@@ -147,7 +147,7 @@
     if(profileData.oneId){
       const unsigned={protocol:"ocw-social-event",version:1,kind:"profile",author_one_id:profileData.oneId,revision:Date.now(),display_name:profileData.displayName,bio:profileData.bio,avatar:null,updated_at:Math.floor(Date.now()/1000)};
       try{
-        const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-PROFILE-V1\\n",unsigned);
+        const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-PROFILE-V1\n",unsigned);
         const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/events/publish",{method:"POST",body:{event:{...unsigned,signature}}});
         notify("Профиль подтверждён BFT на высоте "+result.height+". Фотография пока хранится локально.");
       }catch(error){notify("Изменения профиля сохранены локально; сетевое подтверждение не получено: "+error.message);}
@@ -171,7 +171,7 @@
     const postId=button.dataset.postId;if(!postId || !profileData.oneId)return;
     const unsigned={protocol:"ocw-social-event",version:1,kind:"repost",repost_id:crypto.randomUUID().replace(/-/g,"_"),author_one_id:profileData.oneId,original_post_id:postId,created_at:Math.floor(Date.now()/1000),commentary:""};
     try{
-      const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-REPOST-V1\\n",unsigned);
+      const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-REPOST-V1\n",unsigned);
       const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/events/publish",{method:"POST",body:{event:{...unsigned,signature}}});
       notify("Перепубликация подтверждена BFT на высоте "+result.height+".");loadNetworkFeed();
     }catch(error){notify("Не удалось перепубликовать: "+error.message);}
