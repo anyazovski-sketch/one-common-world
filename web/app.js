@@ -219,6 +219,29 @@
       const proof=document.createElement("small");proof.textContent="BFT · высота "+item.commit.height;
       card.append(proof);posts.append(card);
     });
+    const memberList=document.getElementById("community-member-list");memberList.replaceChildren();
+    const canManage=!!mine&&(mine.role==="admin"||mine.role==="moderator");
+    (membersResult.items||[]).forEach(member=>{
+      const row=document.createElement("div");row.className="community-member-row";
+      const label=document.createElement("span");label.textContent=member.member_one_id+" · "+member.role+" · "+member.status;row.append(label);
+      if(canManage&&member.status==="pending"){
+        const approve=document.createElement("button");approve.type="button";approve.className="outline-button";approve.textContent="Одобрить";
+        approve.addEventListener("click",()=>submitMembershipAction(member.member_one_id,"approve","member"));row.append(approve);
+      }
+      if(canManage&&member.member_one_id!==selectedCommunity.creator_one_id){
+        const remove=document.createElement("button");remove.type="button";remove.className="outline-button";remove.textContent="Исключить";
+        remove.addEventListener("click",()=>submitMembershipAction(member.member_one_id,"remove","member"));row.append(remove);
+      }
+      memberList.append(row);
+    });
+  }
+  async function submitMembershipAction(target,action,role){
+    if(!selectedCommunity)return;
+    const unsigned={protocol:"ocw-social-event",version:1,kind:"community_member",
+      membership_id:crypto.randomUUID().replace(/-/g,"_"),community_id:selectedCommunity.community_id,
+      author_one_id:profileData.oneId,target_one_id:target,action,role,revision:1,created_at:Math.floor(Date.now()/1000)};
+    try{const result=await publishCommunityEvent(unsigned,"OCW-COMMUNITY-MEMBER-V1\n");notify("Изменение членства подтверждено BFT на высоте "+result.height+".");await selectCommunity(selectedCommunity);await loadCommunities();}
+    catch(error){notify("Изменение членства отклонено: "+error.message);}
   }
   document.getElementById("community-refresh").addEventListener("click",loadCommunities);
   document.getElementById("community-create-form").addEventListener("submit",async event=>{
