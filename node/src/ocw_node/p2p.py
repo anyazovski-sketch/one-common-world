@@ -2190,9 +2190,11 @@ class P2PNode:
                                {"height":height,"value":dict(command)})
         deadline=asyncio.get_running_loop().time()+float(finality_timeout)
         event=command["event"]
-        event_id=event.get({"post":"post_id","repost":"repost_id","profile":"author_one_id"}[
-            self.social_content_registry.OPERATIONS[command["operation"]][0]])
-        if self.social_content_registry.OPERATIONS[command["operation"]][0]=="profile":
+        event_kind=self.social_content_registry.OPERATIONS[command["operation"]][0]
+        event_id=event.get({"post":"post_id","repost":"repost_id","profile":"author_one_id",
+                            "community_create":"community_id","community_member":"membership_id",
+                            "community_post":"post_id"}[event_kind])
+        if event_kind=="profile":
             event_id=f"{event_id}:profile:{event['revision']}"
         while asyncio.get_running_loop().time()<deadline:
             stored=self.social_content_registry.get_event(event_id)
