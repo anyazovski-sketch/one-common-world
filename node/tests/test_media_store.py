@@ -36,3 +36,62 @@ def test_replica_import_checks_content_address(tmp_path):
         store.import_replica("0" * 64, PNG, "image/png")
     result = store.import_replica(hashlib.sha256(PNG).hexdigest(), PNG, "image/png")
     assert result["size"] == len(PNG)
+
+
+@pytest.mark.asyncio
+async def test_media_blob_replication_requires_two_verified_peer_copies():
+    from types import SimpleNamespace
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from ocw_node.p2p import P2PNode, node_id_for_key
+
+    data = PNG
+    digest = hashlib.sha256(data).hexdigest()
+    keys = [Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()]
+    peer_ids = [node_id_for_key(key.public_key()) for key in keys]
+    calls = []
+
+    async def request(peer_id, host, port, message_type, payload, timeout=10):
+        calls.append((peer_id, message_type, payload["sha256"]))
+        return {"stored": True, "sha256": digest}
+
+    fake_node = SimpleNamespace(
+        consensus_peers={"validator-a": ("127.0.0.1", 18001),
+                         "validator-b": ("127.0.0.1", 18002)},
+        consensus_engine=SimpleNamespace(members=SimpleNamespace(
+            validators={"validator-a": keys[0].public_key(),
+                        "validator-b": keys[1].public_key()})),
+        trusted_peers={peer_ids[0]: keys[0].public_key(),
+                       peer_ids[1]: keys[1].public_key()},
+        request=request,
+    )
+    result = await P2PNode.replicate_media_blob(
+        fake_node, digest, data, "image/png", required_replicas=3)
+    assert result["replicas"] == 3
+    assert len(calls) == 2
+    assert all(call[1] == "media.put" and call[2] == digest for call in calls)
+
+
+@pytest.mark.asyncio
+async def test_media_blob_replication_fails_closed_without_required_replicas():
+    from types import SimpleNamespace
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from ocw_node.p2p import P2PError, P2PNode, node_id_for_key
+
+    data = PNG
+    digest = hashlib.sha256(data).hexdigest()
+    key = Ed25519PrivateKey.generate()
+    peer_id = node_id_for_key(key.public_key())
+
+    async def request(*args, **kwargs):
+        return {"stored": False, "sha256": digest}
+
+    fake_node = SimpleNamespace(
+        consensus_peers={"validator-a": ("127.0.0.1", 18001)},
+        consensus_engine=SimpleNamespace(members=SimpleNamespace(
+            validators={"validator-a": key.public_key()})),
+        trusted_peers={peer_id: key.public_key()},
+        request=request,
+    )
+    with pytest.raises(P2PError, match="replication quorum"):
+        await P2PNode.replicate_media_blob(
+            fake_node, digest, data, "image/png", required_replicas=2)
