@@ -107,34 +107,63 @@
 
       <section class="view" id="view-feed"><div class="page-intro"><div class="eyebrow">ОБЩЕНИЕ</div><h1>Лента <em>общего мира.</em></h1><p>Публикации, идеи и обсуждения участников сети.</p></div><div class="feed-column full-feed"><form class="composer" id="feed-post-form"><div class="composer-top"><span class="avatar avatar-human">OCW</span><input id="feed-post-input" type="text" maxlength="500" placeholder="Что хотите обсудить?" required></div><label class="media-upload-label" for="feed-post-file">Добавить изображение</label><input id="feed-post-file" type="file" accept="image/jpeg,image/png,image/webp"><div class="composer-bottom"><span>Публикация подписывается вашим ONE ID и ожидает BFT-подтверждения</span><button class="small-primary" type="submit">Опубликовать ↗</button></div></form><p id="social-feed-status" class="messenger-search-status" role="status" aria-live="polite">Войдите с ONE ID, чтобы загрузить общую ленту.</p><p class="feed-network-boundary">Общая лента включает публикации участников и открытых сообществ. Вложения доступны после репликации на нескольких узлах.</p><div id="full-feed-list" class="feed-list"></div></div></section>
       <section class="view" id="view-communities">
-        <div class="page-intro"><div class="eyebrow">ОБЪЕДИНЕНИЯ УЧАСТНИКОВ</div><h1>Сообщества <em>общего мира.</em></h1><p>Каждое сообщество имеет собственный идентификатор, правила членства и BFT-подтверждаемую историю.</p></div>
-        <div class="profile-content-grid">
-          <div class="profile-timeline">
-            <form class="composer" id="community-create-form">
-              <h2>Создать сообщество</h2>
-              <input id="community-name" maxlength="80" placeholder="Название сообщества" required>
-              <textarea id="community-description" maxlength="500" rows="2" placeholder="Краткое описание"></textarea>
-              <div class="identity-actions"><select id="community-visibility"><option value="public">Публичное</option><option value="private">Закрытое</option></select><select id="community-join-policy"><option value="open">Свободное вступление</option><option value="approval">Вступление по одобрению</option><option value="invite">Только приглашения</option></select></div>
-              <small>Создатель становится первым администратором. Изменения членства и публикации проходят через BFT.</small>
-              <button class="small-primary" type="submit">Создать сообщество ↗</button>
+        <div class="page-intro community-page-intro">
+          <div class="eyebrow"><span class="eyebrow-line"></span> ОБЪЕДИНЕНИЯ УЧАСТНИКОВ</div>
+          <h1>Сообщества <em>общего мира.</em></h1>
+          <p>Создавайте пространства по интересам, объединяйтесь вокруг идей и развивайте их вместе — на равных правах.</p>
+        </div>
+        <div class="community-workspace">
+          <div class="community-main-column">
+            <form class="composer community-create-card" id="community-create-form">
+              <div class="community-card-heading">
+                <span class="community-heading-icon" aria-hidden="true">✳</span>
+                <div><div class="tiny-label">НОВОЕ ПРОСТРАНСТВО</div><h2>Создать сообщество</h2><p>Начните с названия — остальные настройки можно выбрать сразу.</p></div>
+              </div>
+              <div class="community-form-fields">
+                <label class="community-field" for="community-name">Название сообщества <span>Обязательно</span>
+                  <input id="community-name" maxlength="80" placeholder="Например, Открытая наука" autocomplete="off" required>
+                </label>
+                <label class="community-field" for="community-description">О чём это сообщество? <span>Необязательно</span>
+                  <textarea id="community-description" maxlength="500" rows="3" placeholder="Расскажите, какие темы здесь обсуждают и кого вы хотите пригласить…"></textarea>
+                </label>
+                <div class="community-settings-grid">
+                  <label class="community-field" for="community-visibility">Видимость
+                    <select id="community-visibility"><option value="public">Публичное — видно всем</option><option value="private">Закрытое — только участникам</option></select>
+                    <small>Публичные сообщества можно найти в общем списке.</small>
+                  </label>
+                  <label class="community-field" for="community-join-policy">Как вступить
+                    <select id="community-join-policy"><option value="open">Свободное вступление</option><option value="approval">После одобрения</option><option value="invite">Только по приглашению</option></select>
+                    <small>Вы сможете изменить состав участников по правилам сети.</small>
+                  </label>
+                </div>
+              </div>
+              <div class="community-create-footer">
+                <p><span aria-hidden="true">◇</span> Вы станете первым администратором. Создание и изменения фиксируются в истории OCW после BFT-подтверждения.</p>
+                <button class="small-primary community-create-submit" type="submit">Создать сообщество <span>↗</span></button>
+              </div>
             </form>
-            <div class="profile-feed-heading"><h2>Доступные сообщества</h2><button class="outline-button" id="community-refresh" type="button">Обновить</button></div>
-            <div id="community-list" class="feed-list"></div>
+            <div class="community-list-heading">
+              <div><div class="tiny-label">НАЙДИТЕ СВОИХ</div><h2>Доступные сообщества</h2><p>Открытые пространства сети, к которым можно присоединиться.</p></div>
+              <button class="outline-button" id="community-refresh" type="button">↻ Обновить</button>
+            </div>
+            <div id="community-list" class="feed-list community-list"></div>
           </div>
-          <aside class="profile-sidebar">
-            <article class="side-card" id="community-detail">
-              <div class="tiny-label">ВЫБРАННОЕ СООБЩЕСТВО</div><h3 id="community-title">Выберите сообщество</h3>
-              <p id="community-description-view">Откройте сообщество, чтобы посмотреть правила и публикации.</p>
+          <aside class="community-side-column">
+            <article class="side-card community-detail-card" id="community-detail">
+              <div class="community-side-kicker"><span class="community-side-icon">◎</span><span class="tiny-label">ПРОСТРАНСТВО СООБЩЕСТВА</span></div>
+              <h3 id="community-title">Здесь будет ваше сообщество</h3>
+              <p id="community-description-view">Выберите сообщество из списка, чтобы познакомиться с его описанием, правилами и участниками.</p>
               <p id="community-rules-view" class="profile-one-id"></p>
-              <button id="community-join" class="outline-button" type="button" disabled>Вступить</button>
-              <h4>Участники и управление</h4><div id="community-member-list" class="feed-list"></div>
+              <button id="community-join" class="outline-button" type="button" disabled>Вступить в сообщество</button>
+              <div class="community-member-section"><h4>Участники и управление</h4><div id="community-member-list" class="feed-list"></div></div>
               <div id="community-invite-panel" hidden><label for="community-invite-one-id">Пригласить по ONE ID</label><input id="community-invite-one-id" maxlength="128" placeholder="ONE ID участника"><button id="community-invite-button" class="outline-button" type="button">Пригласить</button></div>
             </article>
-            <form class="composer" id="community-post-form">
-              <h3>Публикация сообщества</h3>
-              <textarea id="community-post-input" rows="3" maxlength="10000" placeholder="Новость для участников…" required></textarea>
-              <label class="media-upload-label" for="community-post-file">Добавить изображение</label><input id="community-post-file" type="file" accept="image/jpeg,image/png,image/webp">
-              <button class="small-primary" type="submit">Опубликовать в сообществе</button>
+            <form class="composer community-post-card" id="community-post-form">
+              <div class="tiny-label">ОБЩИЙ ГОЛОС</div><h3>Публикация сообщества</h3>
+              <p>Поделитесь новостью или важной мыслью от имени выбранного сообщества.</p>
+              <textarea id="community-post-input" rows="4" maxlength="10000" placeholder="Что нового у вашего сообщества?…" required></textarea>
+              <label class="media-upload-label" for="community-post-file"><span aria-hidden="true">＋</span> Добавить фотографию</label><input id="community-post-file" type="file" accept="image/jpeg,image/png,image/webp">
+              <button class="small-primary" type="submit">Опубликовать <span>↗</span></button>
             </form>
             <div id="community-post-list" class="feed-list"></div>
           </aside>
