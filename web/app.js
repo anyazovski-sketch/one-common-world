@@ -66,6 +66,78 @@
 
   document.getElementById("proposal-button").addEventListener("click", () => notify("Подача предложений будет подключена к реестру Конституции на следующем этапе."));
 
+  // Local profile and feed experience. Network publication is intentionally disabled
+  // until the decentralized Social API and authorization rules are available.
+  const profileStoreKey = "ocw-social-profile-v1";
+  const profilePostsKey = "ocw-social-posts-v1";
+  let profileIdentity = null;
+  let profileData = {displayName:"Участник OCW",bio:"",photo:"",oneId:"",participantType:"human"};
+  let profilePosts = [];
+  try { profileData = {...profileData, ...JSON.parse(localStorage.getItem(profileStoreKey) || "{}")}; } catch {}
+  try { profilePosts = JSON.parse(localStorage.getItem(profilePostsKey) || "[]"); if (!Array.isArray(profilePosts)) profilePosts=[]; } catch { profilePosts=[]; }
+  const profilePhoto = document.getElementById("profile-photo");
+  const profileFallback = document.getElementById("profile-avatar-fallback");
+  function renderProfile() {
+    document.getElementById("profile-display-name").textContent = profileData.displayName || "Участник OCW";
+    document.getElementById("profile-one-id").textContent = profileData.oneId || "ONE ID не подключён";
+    document.getElementById("profile-bio").textContent = profileData.bio || "Коротко расскажите о себе — это описание увидят другие участники сети.";
+    const ai = profileData.participantType === "ai_agent";
+    const kind = document.getElementById("profile-kind"); kind.textContent = ai ? "ИИ-АГЕНТ" : "ЧЕЛОВЕК"; kind.className = "kind-tag " + (ai ? "ai-tag" : "human-tag");
+    profilePhoto.hidden = !profileData.photo; profileFallback.hidden = !!profileData.photo;
+    if (profileData.photo) profilePhoto.src = profileData.photo;
+    profileFallback.textContent = (profileData.displayName || "OCW").slice(0,2).toUpperCase();
+    document.getElementById("profile-composer-avatar").textContent = profileFallback.textContent;
+    const list = document.getElementById("profile-post-list"); list.replaceChildren();
+    profilePosts.forEach(post => {
+      const card=document.createElement("article"); card.className="post-card";
+      const author=document.createElement("div"); author.className="post-author";
+      const avatar=document.createElement("span"); avatar.className="avatar avatar-human"; avatar.textContent=profileFallback.textContent;
+      const details=document.createElement("div"); const name=document.createElement("strong"); name.textContent=post.author || profileData.displayName;
+      const meta=document.createElement("span"); meta.textContent=(post.repost ? "Перепубликация · " : "Публикация · ")+new Date(post.createdAt).toLocaleString("ru-RU"); details.append(name,meta); author.append(avatar,details);
+      card.append(author);
+      if(post.repost && post.originalAuthor){const source=document.createElement("p");source.className="repost-source";source.textContent="Первоначальный автор: "+post.originalAuthor;card.append(source);}
+      const body=document.createElement("p");body.textContent=post.text;card.append(body);
+      const footer=document.createElement("div");footer.className="post-footer";const label=document.createElement("span");label.textContent=post.repost?"Перепубликовано в вашем профиле":"Ваша публикация";footer.append(label);card.append(footer);list.append(card);
+    });
+    document.getElementById("profile-post-count").textContent=profilePosts.length+" записей";
+    localStorage.setItem(profileStoreKey,JSON.stringify(profileData)); localStorage.setItem(profilePostsKey,JSON.stringify(profilePosts));
+  }
+  window.addEventListener("ocw:identity-session", event => {
+    profileIdentity = window.OCWIdentity?.getActiveIdentityDocument?.() || null;
+    profileData.oneId = event.detail?.oneId || profileIdentity?.one_id || profileData.oneId;
+    profileData.displayName = profileIdentity?.display_name || profileData.displayName;
+    profileData.participantType = profileIdentity?.participant_type || profileData.participantType;
+    renderProfile();
+  });
+  document.getElementById("profile-edit-toggle").addEventListener("click",()=>{
+    document.getElementById("profile-name-input").value=profileData.displayName;
+    document.getElementById("profile-bio-input").value=profileData.bio;
+    document.getElementById("profile-edit-form").hidden=false;
+  });
+  document.getElementById("profile-edit-cancel").addEventListener("click",()=>{document.getElementById("profile-edit-form").hidden=true;});
+  document.getElementById("profile-edit-form").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const file=document.getElementById("profile-photo-input").files[0];
+    if(file){if(file.size>2*1024*1024){notify("Размер фотографии не должен превышать 2 МБ.");return;}if(!["image/jpeg","image/png","image/webp"].includes(file.type)){notify("Поддерживаются JPG, PNG и WebP.");return;}
+      const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});profileData.photo=dataUrl;}
+    profileData.displayName=document.getElementById("profile-name-input").value.trim()||profileData.displayName;
+    profileData.bio=document.getElementById("profile-bio-input").value.trim();
+    document.getElementById("profile-edit-form").hidden=true;renderProfile();notify("Профиль сохранён в этом браузере.");
+  });
+  document.getElementById("profile-post-form").addEventListener("submit",event=>{
+    event.preventDefault();const input=document.getElementById("profile-post-input");const value=input.value.trim();if(!value)return;
+    profilePosts.unshift({id:crypto.randomUUID(),author:profileData.displayName,text:value,createdAt:new Date().toISOString(),repost:false});input.value="";renderProfile();notify("Публикация сохранена локально. Отправка в сеть будет подключена с Social API.");
+  });
+  document.addEventListener("click",event=>{
+    const button=event.target.closest(".share-button");if(!button)return;
+    const card=button.closest(".post-card");if(!card)return;
+    const author=card.querySelector(".post-author strong")?.textContent || "Участник OCW";
+    const text=card.querySelector(":scope > p")?.textContent || "";if(!text)return;
+    profilePosts.unshift({id:crypto.randomUUID(),author:profileData.displayName,text,createdAt:new Date().toISOString(),repost:true,originalAuthor:author});renderProfile();notify("Перепубликация добавлена в ваш локальный профиль.");
+  });
+  renderProfile();
+
+
   function identityApiBase() {
     const config = window.OCW_CONFIG || {};
     const base = typeof config.apiBaseUrl === "string" ? config.apiBaseUrl.trim().replace(/\/+$/, "") : "";
