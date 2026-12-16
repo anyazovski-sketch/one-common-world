@@ -378,6 +378,7 @@
       window.dispatchEvent(new CustomEvent("ocw:identity-session", {
         detail: {oneId: result.oneId, localVaultPassword: password}
       }));
+      showView("profile");
       notify("Вы вошли с ONE ID.");
     } catch (error) {
       identityNotice.textContent = identityMessage(error);
