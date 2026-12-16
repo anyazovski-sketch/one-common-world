@@ -303,7 +303,9 @@
       loginForm.hidden = true;
       document.getElementById("identity-login-password").value = "";
       identityNotice.textContent = "Вход выполнен. Сеанс хранится только в памяти этой вкладки и завершится при закрытии или перезагрузке страницы.";
-      window.dispatchEvent(new CustomEvent("ocw:identity-session", {detail: {oneId: result.oneId}}));
+      window.dispatchEvent(new CustomEvent("ocw:identity-session", {
+        detail: {oneId: result.oneId, localVaultPassword: password}
+      }));
       notify("Вы вошли с ONE ID.");
     } catch (error) {
       identityNotice.textContent = identityMessage(error);
