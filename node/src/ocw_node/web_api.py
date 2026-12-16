@@ -377,6 +377,7 @@ class BFTSocialContentService:
         return {"identity":dict(identity),"profile":profile,
                 "source":"bft_registry_and_finalized_social_projection"}
     def upload_media(self, encoded, mime):
+        self._fresh()
         import base64
         if not isinstance(encoded,str) or len(encoded)>700000:
             raise ValueError("image upload is too large")
@@ -385,6 +386,7 @@ class BFTSocialContentService:
         replicated=self._run(self.node.replicate_media_blob(result["sha256"],raw,result["mime"],2))
         return {**result,"replicas":replicated["replicas"],"replica_nodes":replicated["replica_nodes"]}
     def media_bytes(self,digest):
+        self._fresh()
         item=self.node.media_store.get(digest)
         if item is not None: return item
         from .p2p import node_id_for_key
@@ -1143,7 +1145,7 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     )
                     result = participant_search.search(payload.get("query"))
                     self._send(200, result)
-                elif path.startswith("/v1/social/"):
+                elif path.startswith("/v1/social/") or path.startswith("/v1/communities/"):
                     if identity_auth is None or social is None:
                         self._send(503, {"error":"social_api_unavailable"})
                         return
