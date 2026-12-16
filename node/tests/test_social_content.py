@@ -175,7 +175,7 @@ def test_community_membership_requires_sequential_revisions_and_admin_governance
             return {creator["one_id"]: creator, member["one_id"]: member}.get(one_id)
     store = BFTSocialContentRegistry(tmp_path / "community-revisions.sqlite3", MultiRegistry())
 
-    created = signed_event(creator_key, b"OCW-COMMUNITY-CREATE-V1\\n", {
+    created = signed_event(creator_key, b"OCW-COMMUNITY-CREATE-V1\n", {
         "protocol": "ocw-social-event", "version": 1, "kind": "community_create",
         "community_id": "community_revision_test_01", "author_one_id": creator["one_id"],
         "created_at": 100, "name": "Governed Community", "description": "",
@@ -186,7 +186,7 @@ def test_community_membership_requires_sequential_revisions_and_admin_governance
 
     def membership(action, revision, command_id, role="member"):
         event = signed_event(member_key if action == "join" else creator_key,
-            b"OCW-COMMUNITY-MEMBER-V1\\n", {
+            b"OCW-COMMUNITY-MEMBER-V1\n", {
                 "protocol": "ocw-social-event", "version": 1, "kind": "community_member",
                 "membership_id": "membership_revision_" + command_id[-2:],
                 "community_id": created["community_id"],
