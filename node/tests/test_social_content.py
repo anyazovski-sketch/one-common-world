@@ -165,3 +165,60 @@ def test_nonmember_cannot_publish_to_community(tmp_path):
     cmd = command(outsider, post, "community.post.publish", "community_command_0012")
     with pytest.raises(SocialContentError, match="active community members"):
         store.validate_consensus_command(1, 2, cmd, value_digest(cmd))
+
+
+def test_community_membership_requires_sequential_revisions_and_admin_governance(tmp_path):
+    creator, creator_key = identity()
+    member, member_key = identity()
+    class MultiRegistry:
+        def get_current(self, one_id):
+            return {creator["one_id"]: creator, member["one_id"]: member}.get(one_id)
+    store = BFTSocialContentRegistry(tmp_path / "community-revisions.sqlite3", MultiRegistry())
+
+    created = signed_event(creator_key, b"OCW-COMMUNITY-CREATE-V1\\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_create",
+        "community_id": "community_revision_test_01", "author_one_id": creator["one_id"],
+        "created_at": 100, "name": "Governed Community", "description": "",
+        "rules": {"visibility": "public", "join_policy": "approval", "governance": "creator_admin"}})
+    store.apply_consensus_command(1, 1, command(
+        creator, created, "community.create", "community_revision_cmd_01"),
+        value_digest(command(creator, created, "community.create", "community_revision_cmd_01")))
+
+    def membership(action, revision, command_id, role="member"):
+        event = signed_event(member_key if action == "join" else creator_key,
+            b"OCW-COMMUNITY-MEMBER-V1\\n", {
+                "protocol": "ocw-social-event", "version": 1, "kind": "community_member",
+                "membership_id": "membership_revision_" + command_id[-2:],
+                "community_id": created["community_id"],
+                "author_one_id": member["one_id"] if action == "join" else creator["one_id"],
+                "target_one_id": member["one_id"], "action": action, "role": role,
+                "revision": revision, "created_at": 100 + revision})
+        document = member if action == "join" else creator
+        cmd = command(document, event, "community.membership", command_id)
+        return cmd, value_digest(cmd)
+
+    join, join_digest = membership("join", 1, "community_revision_cmd_02")
+    store.apply_consensus_command(1, 2, join, join_digest)
+    assert store.community_members(created["community_id"])[1]["status"] == "pending"
+
+    stale, stale_digest = membership("approve", 1, "community_revision_cmd_03")
+    with pytest.raises(SocialContentError, match="revision"):
+        store.validate_consensus_command(1, 3, stale, stale_digest)
+
+    approve, approve_digest = membership("approve", 2, "community_revision_cmd_04")
+    store.apply_consensus_command(1, 3, approve, approve_digest)
+    promote, promote_digest = membership("promote", 3, "community_revision_cmd_05", "moderator")
+    store.apply_consensus_command(1, 4, promote, promote_digest)
+    assert next(row for row in store.community_members(created["community_id"])
+                if row["member_one_id"] == member["one_id"])["role"] == "moderator"
+
+    remove_creator, remove_creator_digest = membership("remove", 2, "community_revision_cmd_06")
+    remove_creator["event"]["target_one_id"] = creator["one_id"]
+    # Re-signing with the creator key preserves the creator as the event author.
+    unsigned = {key: value for key, value in remove_creator["event"].items() if key != "signature"}
+    remove_creator["event"]["signature"] = b64(creator_key.sign(
+        b"OCW-COMMUNITY-MEMBER-V1\\n" + rfc8785.dumps(unsigned)))
+    remove_creator["identity_document"] = creator
+    remove_creator_digest = value_digest(remove_creator)
+    with pytest.raises(SocialContentError, match="creator membership is immutable"):
+        store.validate_consensus_command(1, 5, remove_creator, remove_creator_digest)
