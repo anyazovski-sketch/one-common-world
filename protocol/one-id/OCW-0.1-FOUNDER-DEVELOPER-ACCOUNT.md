@@ -22,6 +22,49 @@ substitute for independently verifying the Genesis trust anchor.
 - Five consecutive failed attempts trigger a 15-minute account lockout.
 - There is only one founder account slot per local database.
 
+## Founder identity provisioning (Old_doomer)
+
+The local identity vault is provisioned first, before any Genesis creator pin is
+published. Use the display name `Old_doomer` and the existing ONE ID CLI.
+The CLI creates one human ONE ID, one controller key and three distinct
+Ed25519 recovery guardian keys with a 2-of-3 recovery threshold.
+
+**Never generate these keys in a chat, CI job, GitHub Actions runner, or a
+repository checkout.** Run the command on a trusted local computer. The vault
+directory must be outside the repository and backed up to encrypted offline
+storage. Do not upload the vault to GitHub or send its files to another person
+through an unencrypted channel.
+
+Install and run from a clean checkout on the local computer:
+
+```sh
+cd node
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+ocw-one-id create --directory "$HOME/OCW-private/Old_doomer" --display-name "Old_doomer" --guardian-count 3 --recovery-threshold 2
+```
+
+On Windows PowerShell, activate with `.venv\\Scripts\\Activate.ps1` instead.
+The tool prompts separately for four passphrases (controller and each guardian)
+and confirmations. Use unique strong passphrases; do not reuse the computer
+login password. The tool prints only the public ONE ID and vault path, never
+private key bytes or passphrases.
+
+After creation, verify that `one-id.json` and `identity-vault.json` exist and
+that four encrypted key files are present under `encrypted-keys/`. Record the
+ONE ID string from the command output. Keep all three guardian keys under your
+control for the initial setup if necessary, but this is **not independent
+guardian custody**. Before relying on 2-of-3 recovery, distribute each guardian
+key and its separate passphrase to three independent trusted custodians using
+secure offline handoff. Keep an encrypted backup.
+
+Creating this local vault does **not** yet register the identity on the network,
+pin it as `original_creator_one_id`, finalize Genesis trust, or activate the
+`founder_developer` account. Those steps require the verified Genesis
+ceremony and trusted validator configuration. Do not claim founder status is
+network-confirmed until that ceremony has finalized.
+
 ## Setup
 
 After the original creator ONE ID is established and its public signed
