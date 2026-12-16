@@ -309,8 +309,35 @@ class BFTSocialContentRegistry:
                 raise SocialContentError("feed cursor height is invalid")
             query+=" AND height<?";params.append(before_height)
         query+=" ORDER BY height DESC,event_id DESC LIMIT ?";params.append(limit)
-        with self._connect() as db: rows=db.execute(query,params).fetchall()
-        return [{"event":json.loads(r["event_json"]),"commit":{"epoch":r["epoch"],"height":r["height"],"value_hash":r["value_hash"]}} for r in rows]
+        with self._connect() as db:
+            rows=db.execute(query,params).fetchall()
+            items=[]
+            for row in rows:
+                event=json.loads(row["event_json"])
+                item={"event":event,"commit":{"epoch":row["epoch"],"height":row["height"],"value_hash":row["value_hash"]}}
+                if event.get("kind")=="repost":
+                    original=db.execute(
+                        "SELECT event_json,epoch,height,value_hash FROM social_events WHERE event_id=?",
+                        (event.get("original_post_id"),)).fetchone()
+                    if original is not None:
+                        item["original"]={"event":json.loads(original["event_json"]),
+                            "commit":{"epoch":original["epoch"],"height":original["height"],
+                                      "value_hash":original["value_hash"]}}
+                        original_event=item["original"]["event"]
+                        if original_event.get("kind")=="community_post":
+                            community=db.execute("SELECT event_json FROM communities WHERE community_id=?",
+                                (original_event.get("community_id"),)).fetchone()
+                            if community is not None:
+                                item["original"]["community"]={"community_id":original_event["community_id"],
+                                    "name":json.loads(community["event_json"])["name"]}
+                if event.get("kind")=="community_post":
+                    community=db.execute("SELECT event_json FROM communities WHERE community_id=?",
+                        (event.get("community_id"),)).fetchone()
+                    if community is not None:
+                        item["community"]={"community_id":event["community_id"],
+                            "name":json.loads(community["event_json"])["name"]}
+                items.append(item)
+        return items
 
     def profile_events(self, one_id: str):
         with self._connect() as db:
