@@ -41,7 +41,7 @@ PROTOCOL_VERSION = "0.1.0"
 ENVELOPE_DOMAIN = b"OCW-P2P-ENVELOPE-V1\n"
 MAX_FRAME_BYTES = 1_048_576
 MAX_CLOCK_SKEW_SECONDS = 180
-SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.delivery.receive", "agent.delivery.streams", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.prekey.publish", "agent.prekey.get", "agent.prekey.claim", "agent.device.status", "network.discovery.get"}
+SUPPORTED_MESSAGES = {"ping", "identity.publish", "identity.get", "recovery.request", "recovery.approval", "consensus.message", "consensus.propose", "consensus.sync.request", "consensus.checkpoint.get", "consensus.epoch.get", "consensus.epoch.publish", "governance.sync", "governance.consensus.state.get", "governance.proposal.publish", "governance.finalized.get", "ruleset.history.get", "state.attestation.get", "validator.independence.get", "treasury.replica.attestation.get", "treasury.recovery.history.get", "treasury.snapshot.get", "genesis.finalized.get", "agent.admission.get", "consensus.tip.get", "agent.delivery.export", "agent.delivery.import", "agent.delivery.receive", "agent.delivery.streams", "agent.messaging-key.publish", "agent.messaging-key.get", "agent.prekey.publish", "agent.prekey.get", "agent.prekey.claim", "agent.device.status", "network.discovery.get", "media.put", "media.get"}
 
 
 class P2PError(ValueError):
@@ -183,6 +183,8 @@ class P2PNode:
         from .social_content import BFTSocialContentRegistry
         self.social_content_registry = BFTSocialContentRegistry(
             str(state_db) + ".social-content-bft.sqlite3", registry)
+        from .media_store import ContentAddressedMediaStore
+        self.media_store = ContentAddressedMediaStore(str(state_db) + ".media")
         from .agent_prekey_bft import BFTAgentPrekeyClaimRegistry
         self.agent_prekey_claims = BFTAgentPrekeyClaimRegistry(
             str(state_db) + ".agent-prekey-claims-bft.sqlite3", registry)
@@ -1549,6 +1551,24 @@ class P2PNode:
                 return self.agent_delivery.import_batch(messages)
             except Exception as exc:
                 raise P2PError("agent delivery import rejected: " + str(exc)) from exc
+        if message_type == "media.put":
+            self._require_bootstrap_ready()
+            digest, encoded, mime = payload.get("sha256"), payload.get("data"), payload.get("mime")
+            if not isinstance(encoded, str) or len(encoded) > 720000:
+                raise P2PError("media replica payload is invalid or too large")
+            try:
+                raw=base64.urlsafe_b64decode(encoded + "=" * ((4-len(encoded)%4)%4))
+                result=self.media_store.import_replica(digest,raw,mime)
+                return {"stored":True,"sha256":result["sha256"],"size":result["size"]}
+            except Exception as exc:
+                raise P2PError("media replica rejected: "+str(exc)) from exc
+        if message_type == "media.get":
+            self._require_bootstrap_ready()
+            item=self.media_store.get(payload.get("sha256"))
+            if item is None:
+                return {"found":False}
+            raw,mime=item
+            return {"found":True,"mime":mime,"data":base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")}
         if message_type == "ping":
             return {"node_id": self.node_id, "protocol_version": PROTOCOL_VERSION}
         if message_type == "network.discovery.get":
@@ -2154,6 +2174,36 @@ class P2PNode:
                 }
             await asyncio.sleep(0.1)
         raise P2PError("BFT identity session command finality was not observed before timeout")
+
+    async def replicate_media_blob(self, digest: str, data: bytes, mime: str,
+                                   required_replicas: int = 2) -> dict:
+        """Replicate an immutable image to pinned validator peers over authenticated P2P."""
+        if len(data) > 524288 or hashlib.sha256(data).hexdigest() != digest:
+            raise P2PError("media blob size or content hash is invalid")
+        if isinstance(required_replicas,bool) or not isinstance(required_replicas,int) or required_replicas<1:
+            raise P2PError("required media replica count is invalid")
+        encoded=base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+        acknowledgements=[]
+        failures=[]
+        for validator_id,(host,port) in self.consensus_peers.items():
+            public=self.consensus_engine.members.validators.get(validator_id)
+            if public is None:
+                continue
+            peer_id=node_id_for_key(public)
+            if peer_id not in self.trusted_peers:
+                continue
+            try:
+                result=await self.request(peer_id,host,port,"media.put",
+                                          {"sha256":digest,"mime":mime,"data":encoded},timeout=15)
+                if result.get("stored") is True and result.get("sha256")==digest:
+                    acknowledgements.append(peer_id)
+            except Exception as exc:
+                failures.append(type(exc).__name__)
+        if len(acknowledgements)+1 < required_replicas:
+            raise P2PError("media replication quorum not reached; local copy retained")
+        return {"sha256":digest,"replicas":1+len(acknowledgements),
+                "replica_nodes":sorted(acknowledgements),"required_replicas":required_replicas,
+                "failed_peers":len(failures)}
 
     async def submit_social_content_command(self, command: Mapping[str, Any],
                                             finality_timeout: float = 30.0) -> dict[str, Any]:
