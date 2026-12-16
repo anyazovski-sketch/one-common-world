@@ -88,29 +88,29 @@ def test_social_http_routes_require_one_id_session_and_signed_request():
                  "created_at": int(time.time()), "body": "Hello from OCW",
                  "attachments": [], "visibility": "public"}
         event["signature"] = _b64(controller.sign(
-            b"OCW-SOCIAL-POST-V1\\n" + rfc8785.dumps(event)))
+            b"OCW-SOCIAL-POST-V1\n" + rfc8785.dumps(event)))
         status, result = post("/v1/social/events/publish", {"event": event},
                               "social-publish-nonce-0001")
         assert status == 201 and result["status"] == "finalized"
         assert published == [(document["one_id"], event)]
 
-        status, feed = post("/v1/social/feed", {"limit": 25},
-                            "social-feed-nonce-0002")
-        assert status == 200
-        assert feed["source"] == "bft_finalized_social_projection"
-        assert feed["items"][0]["commit"]["height"] == 12
-
-        replay_headers = _signed_request(
-            controller, document["one_id"], "/v1/social/feed", {"limit": 25},
-            "social-feed-nonce-0003")
-        replay_headers["X-OCW-Request-Nonce"] = "social-feed-nonce-0002"
-        replay_headers["X-OCW-Request-Signature"] = _signed_request(
-            controller, document["one_id"], "/v1/social/feed", {"limit": 25},
-            "social-feed-nonce-0002")["X-OCW-Request-Signature"]
+        feed_body = {"limit": 25}
+        feed_headers = _signed_request(
+            controller, document["one_id"], "/v1/social/feed", feed_body,
+            "social-feed-nonce-0002")
         request = urllib.request.Request(
             f"http://127.0.0.1:{server.server_port}/v1/social/feed",
-            data=json.dumps({"limit": 25}).encode("utf-8"),
-            headers=replay_headers, method="POST")
+            data=json.dumps(feed_body).encode("utf-8"),
+            headers=feed_headers, method="POST")
+        with urllib.request.urlopen(request, timeout=3) as response:
+            feed = json.loads(response.read())
+            assert response.status == 200
+            assert feed["source"] == "bft_finalized_social_projection"
+            assert feed["items"][0]["commit"]["height"] == 12
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/social/feed",
+            data=json.dumps(feed_body).encode("utf-8"),
+            headers=feed_headers, method="POST")
         try:
             urllib.request.urlopen(request, timeout=3)
             assert False, "replayed social request must be rejected"
