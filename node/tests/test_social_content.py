@@ -69,6 +69,7 @@ def test_bft_social_post_and_repost_are_immutable_and_preserve_original_author(t
     feed = store.feed()
     assert [item["event"]["kind"] for item in feed] == ["repost", "post"]
     assert feed[0]["event"]["original_post_id"] == post["post_id"]
+    assert feed[0]["original"]["event"] == post
 
 
 def test_social_registry_rejects_bad_signature_and_stale_identity(tmp_path):
@@ -141,6 +142,8 @@ def test_bft_community_creation_open_membership_and_member_publication(tmp_path)
     store.apply_consensus_command(1, 3, post_cmd, value_digest(post_cmd))
     assert store.community_feed(created["community_id"])[0]["event"] == post
     assert len(store.communities_feed()) == 1
+    global_feed = store.feed()
+    assert global_feed[0]["community"]["name"] == "Open Commons"
 
 
 def test_nonmember_cannot_publish_to_community(tmp_path):
