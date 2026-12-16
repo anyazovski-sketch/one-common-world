@@ -182,8 +182,8 @@ class BFTSocialContentRegistry:
                         actor_row is not None and actor_row["status"]=="active"
                         and actor_row["role"] in {"admin","moderator"})
                     if action=="join":
-                        if target!=actor or rules["join_policy"]!="open":
-                            raise SocialContentError("self-join is only allowed for open communities")
+                        if target!=actor or rules["join_policy"] not in {"open","approval"}:
+                            raise SocialContentError("self-join is only allowed for open or approval communities")
                     elif not is_admin:
                         raise SocialContentError("community membership change requires an administrator")
                     if action in {"approve","invite","promote","demote","remove"} and actor!=group["creator_one_id"] and (
@@ -252,7 +252,10 @@ class BFTSocialContentRegistry:
     def feed(self, limit: int=50, before_height: int|None=None):
         if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=100:
             raise SocialContentError("feed limit must be between 1 and 100")
-        query="SELECT event_json,epoch,height,value_hash FROM social_events WHERE kind IN ('post','repost','community_post')"
+        query=("SELECT event_json,epoch,height,value_hash FROM social_events WHERE "
+               "kind IN ('post','repost') OR (kind='community_post' AND "
+               "json_extract(event_json,'$.community_id') IN "
+               "(SELECT community_id FROM communities WHERE json_extract(event_json,'$.rules.visibility')='public'))")
         params=[]
         if before_height is not None:
             if isinstance(before_height,bool) or not isinstance(before_height,int) or before_height<1:
@@ -300,3 +303,14 @@ class BFTSocialContentRegistry:
         return [{"event": json.loads(r["event_json"]),
                  "commit": {"epoch": r["epoch"], "height": r["height"], "value_hash": r["value_hash"]}}
                 for r in rows]
+
+
+    def community_details(self, community_id: str):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT community_id,creator_one_id,event_json,created_height FROM communities WHERE community_id=?",
+                (community_id,)).fetchone()
+        if row is None:
+            return None
+        return {"community_id": row["community_id"], "creator_one_id": row["creator_one_id"],
+                "event": json.loads(row["event_json"]), "height": row["created_height"]}
