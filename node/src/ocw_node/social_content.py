@@ -123,7 +123,7 @@ class BFTSocialContentRegistry:
                     or not isinstance(event.get("target_one_id"),str) or not 4<=len(event["target_one_id"])<=128
                     or event.get("action") not in {"join","approve","invite","remove","promote","demote"}
                     or event.get("role","member") not in {"member","moderator","admin"}
-                    or isinstance(event.get("revision"),bool) or isinstance(event.get("revision"),bool) or not isinstance(event.get("revision"),int) or event["revision"]<1):
+                    or isinstance(event.get("revision"),bool) or not isinstance(event.get("revision"),int) or event["revision"]<1):
                 raise SocialContentError("community membership fields are invalid")
         elif kind=="community_post":
             if (not isinstance(event.get("community_id"),str) or not _ID.fullmatch(event["community_id"])
