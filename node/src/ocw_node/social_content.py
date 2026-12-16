@@ -80,6 +80,8 @@ class BFTSocialContentRegistry:
         if event.get("author_one_id") != identity.get("one_id"):
             raise SocialContentError("event author does not match ONE ID")
         event_id = event.get({"post":"post_id","repost":"repost_id","profile":"author_one_id"}[kind])
+        if kind == "profile":
+            event_id = f"{event_id}:profile:{event.get('revision')}"
         if kind != "profile" and (not isinstance(event_id,str) or not _ID.fullmatch(event_id)):
             raise SocialContentError("event identifier is invalid")
         if kind=="post":
@@ -99,7 +101,7 @@ class BFTSocialContentRegistry:
                     or not 1<=len(event["display_name"])<=128
                     or not isinstance(event.get("bio"),str) or len(event["bio"])>280):
                 raise SocialContentError("profile fields are invalid")
-        domain=OPERATIONS["social."+kind+(".publish" if kind=="post" else ".repost" if kind=="repost" else ".update")][1]
+        domain={"post":POST_DOMAIN,"repost":REPOST_DOMAIN,"profile":PROFILE_DOMAIN}[kind]
         unsigned={key:value for key,value in event.items() if key!="signature"}
         try:
             public=Ed25519PublicKey.from_public_bytes(_b64d(identity["controller"]["public_key"],32))
