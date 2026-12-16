@@ -151,6 +151,17 @@
       renderNetworkFeed();
     }
   }
+  async function uploadImage(file){
+    if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>512*1024)
+      throw new Error("Для сетевого фото нужны JPG, PNG или WebP до 512 КБ.");
+    const buffer=await file.arrayBuffer();let binary="";
+    for(const byte of new Uint8Array(buffer))binary+=String.fromCharCode(byte);
+    const data=btoa(binary).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+    const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/media/upload",
+      {method:"POST",body:{data,mime:file.type}});
+    if(!result.sha256||result.replicas<2)throw new Error("Не подтверждена репликация изображения на нескольких узлах.");
+    return result;
+  }
   async function publishSocialPost(value){
     if(!profileData.oneId||!window.OCWIdentity)throw new Error("login_required");
     const unsigned={protocol:"ocw-social-event",version:1,kind:"post",post_id:crypto.randomUUID().replace(/-/g,"_"),author_one_id:profileData.oneId,created_at:Math.floor(Date.now()/1000),body:value,attachments:[],visibility:"public"};
@@ -252,16 +263,16 @@
   document.getElementById("profile-edit-form").addEventListener("submit",async event=>{
     event.preventDefault();
     const file=document.getElementById("profile-photo-input").files[0];
-    if(file){if(file.size>2*1024*1024){notify("Размер фотографии не должен превышать 2 МБ.");return;}if(!["image/jpeg","image/png","image/webp"].includes(file.type)){notify("Поддерживаются JPG, PNG и WebP.");return;}
-      const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});profileData.photo=dataUrl;}
+    if(file){try{const uploaded=await uploadImage(file);profileData.avatarHash=uploaded.sha256;profileData.photo=identityApiBase()+"/v1/media/"+uploaded.sha256;}
+      catch(error){notify("Фотография не сохранена в сети: "+error.message);return;}}
     profileData.displayName=document.getElementById("profile-name-input").value.trim()||profileData.displayName;
     profileData.bio=document.getElementById("profile-bio-input").value.trim();
     if(profileData.oneId){
-      const unsigned={protocol:"ocw-social-event",version:1,kind:"profile",author_one_id:profileData.oneId,revision:Date.now(),display_name:profileData.displayName,bio:profileData.bio,avatar:null,updated_at:Math.floor(Date.now()/1000)};
+      const unsigned={protocol:"ocw-social-event",version:1,kind:"profile",author_one_id:profileData.oneId,revision:Date.now(),display_name:profileData.displayName,bio:profileData.bio,avatar:profileData.avatarHash||null,updated_at:Math.floor(Date.now()/1000)};
       try{
         const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-PROFILE-V1\n",unsigned);
         const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/events/publish",{method:"POST",body:{event:{...unsigned,signature}}});
-        notify("Профиль подтверждён BFT на высоте "+result.height+". Фотография пока хранится локально.");
+        notify("Профиль и ссылка на распределённую фотографию подтверждены BFT на высоте "+result.height+".");
       }catch(error){notify("Изменения профиля сохранены локально; сетевое подтверждение не получено: "+error.message);}
     }
     document.getElementById("profile-edit-form").hidden=true;renderProfile();
