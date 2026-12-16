@@ -339,6 +339,45 @@ class IdentityLoginService:
 
 
 
+class BFTSocialContentService:
+    """ONE ID-authenticated social API over the node's BFT-finalized projection."""
+    def __init__(self,node,loop,freshness_provider):
+        self.node=node
+        self.loop=loop
+        self.freshness_provider=freshness_provider
+    def _fresh(self):
+        freshness=self.freshness_provider()
+        if not isinstance(freshness,Mapping) or freshness.get("fresh") is not True:
+            raise RuntimeError("fresh BFT quorum is required for social content")
+    def _run(self,coroutine,timeout=45):
+        return asyncio.run_coroutine_threadsafe(coroutine,self.loop).result(timeout=timeout)
+    def publish(self,one_id,event):
+        import secrets
+        self._fresh()
+        identity=self.node.registry.get_current(one_id)
+        if not isinstance(identity,Mapping) or event.get("author_one_id")!=one_id:
+            raise PermissionError("social event must belong to authenticated current ONE ID")
+        kind=event.get("kind")
+        operation={"post":"social.post.publish","repost":"social.post.repost","profile":"social.profile.update"}.get(kind)
+        if operation is None:
+            raise ValueError("unsupported social event kind")
+        command={"operation":operation,"command_id":secrets.token_urlsafe(24),
+                 "event":dict(event),"identity_document":dict(identity)}
+        return self._run(self.node.submit_social_content_command(command))
+    def feed(self,limit=50,before_height=None):
+        self._fresh()
+        return {"items":self.node.social_content_registry.feed(limit,before_height),
+                "source":"bft_finalized_social_projection"}
+    def profile(self,one_id):
+        self._fresh()
+        identity=self.node.registry.get_current(one_id)
+        if not isinstance(identity,Mapping):
+            raise LookupError("ONE ID not found in current BFT registry")
+        profile=self.node.social_content_registry.profile_events(one_id)
+        return {"identity":dict(identity),"profile":profile,
+                "source":"bft_registry_and_finalized_social_projection"}
+
+
 class IdentityRegistrationService:
     """Validate public ONE ID documents and delegate registration to the BFT node."""
 
@@ -897,7 +936,7 @@ class BFTPrivateMessagingService:
             recipient_one_id, stream_id, sequence, mark_processed)
 
 def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[str, Any]] | None = None, identity_auth: IdentityLoginService | None = None, identity_registration: IdentityRegistrationService | None = None, identity_transition: IdentityTransitionService | None = None, participant_search: ParticipantSearchService | None = None, messaging: BFTPrivateMessagingService | None = None,
-                  identity_email=None):
+                  identity_email=None, social=None):
     provider = status_provider or (lambda: dict(UNAVAILABLE))
 
     class Handler(BaseHTTPRequestHandler):
@@ -1040,6 +1079,31 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     )
                     result = participant_search.search(payload.get("query"))
                     self._send(200, result)
+                elif path.startswith("/v1/social/"):
+                    if identity_auth is None or social is None:
+                        self._send(503, {"error":"social_api_unavailable"})
+                        return
+                    auth_header=self.headers.get("Authorization","")
+                    token=auth_header[7:] if auth_header.startswith("Bearer ") else ""
+                    one_id=identity_auth.authenticate(token)
+                    if one_id is None:
+                        self._send(401,{"error":"authentication_required"})
+                        return
+                    identity_auth.verify_signed_request(
+                        one_id,"POST",path,payload,
+                        int(self.headers.get("X-OCW-Request-Timestamp","0")),
+                        self.headers.get("X-OCW-Request-Nonce",""),
+                        self.headers.get("X-OCW-Request-Signature",""))
+                    if path=="/v1/social/feed":
+                        self._send(200,social.feed(payload.get("limit",50),payload.get("before_height")))
+                    elif path=="/v1/social/profile/get":
+                        target=payload.get("one_id",one_id)
+                        self._send(200,social.profile(target))
+                    elif path=="/v1/social/events/publish":
+                        result=social.publish(one_id,payload.get("event"))
+                        self._send(201,result)
+                    else:
+                        self._send(404,{"error":"not_found"})
                 elif path.startswith("/v1/messaging/"):
                     if identity_auth is None or messaging is None:
                         self._send(503, {"error": "private_messaging_unavailable"})
@@ -1150,11 +1214,11 @@ def create_server(host: str = "127.0.0.1", port: int = 8765,
                   identity_transition: IdentityTransitionService | None = None,
                   participant_search: ParticipantSearchService | None = None,
                   messaging: BFTPrivateMessagingService | None = None,
-                  identity_email=None) -> ThreadingHTTPServer:
+                  identity_email=None, social=None) -> ThreadingHTTPServer:
     origins = allowed_origins or set()
     return ThreadingHTTPServer((host, port), make_handler(
         origins, status_provider, identity_auth, identity_registration, identity_transition,
-        participant_search, messaging, identity_email))
+        participant_search, messaging, identity_email, social))
 
 
 async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
@@ -1166,6 +1230,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
     identity_auth = None
     participant_search = None
     messaging = None
+    social = None
     session_store = None
     if getattr(node, "registry", None) is not None:
         session_store = getattr(node, "identity_session_registry", None)
@@ -1185,6 +1250,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
             session_store=session_store)
         participant_search = ParticipantSearchService(node.registry, identity_freshness)
         messaging = BFTPrivateMessagingService(node, loop, identity_freshness)
+        social = BFTSocialContentService(node, loop, identity_freshness)
     submit_one_id = getattr(node, "submit_one_id_genesis", None)
     identity_registration = None
     if callable(submit_one_id):
@@ -1205,7 +1271,7 @@ async def serve_node_api(node, host: str = "127.0.0.1", port: int = 8765,
     identity_email = IdentityEmailService(mailer) if mailer is not None else None
     server = create_server(host, port, allowed_origins, monitor.snapshot,
                            identity_auth, identity_registration, identity_transition,
-                           participant_search, messaging, identity_email)
+                           participant_search, messaging, identity_email, social)
     thread = threading.Thread(target=server.serve_forever, name="ocw-web-api", daemon=True)
     monitor_task = asyncio.create_task(monitor.run_forever(), name="ocw-web-status-monitor")
     thread.start()
