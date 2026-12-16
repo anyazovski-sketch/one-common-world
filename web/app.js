@@ -202,12 +202,19 @@
       communityItems=result.items||[];list.replaceChildren();
       if(!communityItems.length){const empty=document.createElement("p");empty.className="feed-empty";empty.textContent="Пока нет доступных сообществ. Создайте первое.";list.append(empty);}
       communityItems.forEach(item=>{
-        const card=document.createElement("article");card.className="post-card community-card";
+        const card=document.createElement("article");card.className="post-card community-card"+(selectedCommunity?.community_id===item.community_id?" is-selected":"");
+        const top=document.createElement("div");top.className="community-card-top";
+        const emblem=document.createElement("span");emblem.className="community-card-emblem";emblem.textContent=(item.event.name||"О").trim().charAt(0).toUpperCase();
+        const tags=document.createElement("div");tags.className="community-card-tags";
+        const visibility=document.createElement("span");visibility.className="community-tag";visibility.textContent=item.event.rules.visibility==="private"?"Закрытое":"Публичное";
+        const governance=document.createElement("span");governance.className="community-tag community-tag-muted";governance.textContent="BFT · "+item.height;
+        tags.append(visibility,governance);top.append(emblem,tags);
         const title=document.createElement("h3");title.textContent=item.event.name;
-        const desc=document.createElement("p");desc.textContent=item.event.description||"Без описания";
-        const meta=document.createElement("small");meta.textContent=item.members+" участников · "+(item.event.rules.visibility==="private"?"Закрытое":"Публичное")+" · BFT "+item.height;
-        const open=document.createElement("button");open.type="button";open.className="outline-button";open.textContent="Открыть";open.addEventListener("click",()=>selectCommunity(item));
-        card.append(title,desc,meta,open);list.append(card);
+        const desc=document.createElement("p");desc.className="community-card-description";desc.textContent=item.event.description||"Это сообщество пока не добавило описание.";
+        const footer=document.createElement("div");footer.className="community-card-footer";
+        const members=document.createElement("span");members.className="community-member-count";members.textContent="♧ "+item.members+" "+(item.members===1?"участник":"участников");
+        const open=document.createElement("button");open.type="button";open.className="community-open-button";open.textContent=selectedCommunity?.community_id===item.community_id?"Выбрано":"Посмотреть →";open.setAttribute("aria-label","Открыть сообщество "+item.event.name);open.addEventListener("click",()=>selectCommunity(item));
+        footer.append(members,open);card.append(top,title,desc,footer);list.append(card);
       });
       if(selectedCommunity){const current=communityItems.find(x=>x.community_id===selectedCommunity.community_id);if(current)await selectCommunity(current);}
     }catch(error){list.textContent="Не удалось загрузить сообщества: "+(error.message||"Social API недоступен");}
@@ -215,8 +222,17 @@
   async function selectCommunity(item){
     selectedCommunity=item;
     document.getElementById("community-title").textContent=item.event.name;
-    document.getElementById("community-description-view").textContent=item.event.description||"Без описания";
-    document.getElementById("community-rules-view").textContent="Правила: "+item.event.rules.visibility+" · вступление: "+item.event.rules.join_policy+" · управление: администраторы";
+    document.getElementById("community-description-view").textContent=item.event.description||"Это сообщество пока не добавило описание.";
+    const visibilityLabel=item.event.rules.visibility==="private"?"Закрытое сообщество":"Публичное сообщество";
+    const joinLabels={open:"Свободное вступление",approval:"Вступление по заявке",invite:"По приглашению"};
+    document.getElementById("community-rules-view").textContent=visibilityLabel+" · "+(joinLabels[item.event.rules.join_policy]||"Правила вступления заданы сообществом")+" · Управление: администраторы";
+    const detail=document.getElementById("community-detail");
+    let idLine=document.getElementById("community-id-view");
+    if(!idLine){idLine=document.createElement("p");idLine.id="community-id-view";idLine.className="community-id-view";document.getElementById("community-title").after(idLine);}
+    idLine.textContent="Идентификатор · "+item.community_id;
+    document.querySelectorAll(".community-card").forEach(card=>card.classList.remove("is-selected"));
+    const selectedCard=[...document.querySelectorAll(".community-card")].find(card=>card.querySelector("h3")?.textContent===item.event.name);
+    if(selectedCard){selectedCard.classList.add("is-selected");const action=selectedCard.querySelector(".community-open-button");if(action)action.textContent="Выбрано";}
     const join=document.getElementById("community-join");join.disabled=false;
     const [membersResult,feedResult]=await Promise.all([
       window.OCWIdentity.signedFetch(identityApiBase(),"/v1/communities/members",{method:"POST",body:{community_id:item.community_id}}),
@@ -229,10 +245,13 @@
     document.getElementById("community-post-form").hidden=!(mine&&mine.status==="active");
     const posts=document.getElementById("community-post-list");posts.replaceChildren();
     (feedResult.items||[]).forEach(item=>{
-      const card=document.createElement("article");card.className="post-card";
-      const author=document.createElement("strong");author.textContent=item.event.author_one_id;
-      const body=document.createElement("p");body.textContent=item.event.body;
-      card.append(author,body);
+      const card=document.createElement("article");card.className="post-card community-feed-card";
+      const header=document.createElement("div");header.className="community-feed-author";
+      const avatar=document.createElement("span");avatar.className="community-feed-avatar";avatar.textContent=(item.event.author_one_id||"У").charAt(0).toUpperCase();
+      const authorWrap=document.createElement("div");const author=document.createElement("strong");author.textContent=item.event.author_one_id;
+      const authorMeta=document.createElement("small");authorMeta.textContent="Участник сообщества";authorWrap.append(author,authorMeta);header.append(avatar,authorWrap);
+      const body=document.createElement("p");body.className="community-feed-body";body.textContent=item.event.body;
+      card.append(header,body);
       (item.event.attachments||[]).forEach(media=>{if(!media.sha256)return;const img=document.createElement("img");img.className="post-media";img.loading="lazy";img.alt="Изображение публикации";img.src=identityApiBase()+"/v1/media/"+media.sha256;card.append(img);});
       const proof=document.createElement("small");proof.textContent="BFT · высота "+item.commit.height;
       card.append(proof);posts.append(card);
@@ -241,7 +260,11 @@
     const canManage=!!mine&&mine.status==="active"&&mine.role==="admin";document.getElementById("community-invite-panel").hidden=!canManage;const canApprove=!!mine&&mine.status==="active"&&(mine.role==="admin"||mine.role==="moderator");
     (membersResult.items||[]).forEach(member=>{
       const row=document.createElement("div");row.className="community-member-row";
-      const label=document.createElement("span");label.textContent=member.member_one_id+" · "+member.role+" · "+member.status;row.append(label);
+      const identity=document.createElement("span");identity.className="community-member-avatar";identity.textContent=(member.member_one_id||"У").charAt(0).toUpperCase();
+      const info=document.createElement("span");info.className="community-member-info";
+      const label=document.createElement("strong");label.textContent=member.member_one_id;
+      const meta=document.createElement("small");const roles={admin:"Администратор",moderator:"Модератор",member:"Участник"};const statuses={active:"В сообществе",pending:"Ожидает одобрения",invited:"Приглашён",removed:"Исключён"};meta.textContent=(roles[member.role]||member.role)+" · "+(statuses[member.status]||member.status);
+      info.append(label,meta);row.append(identity,info);
       if(member.status==="removed")return;
       if(canApprove&&member.status==="pending"){
         const approve=document.createElement("button");approve.type="button";approve.className="outline-button";approve.textContent="Одобрить";
