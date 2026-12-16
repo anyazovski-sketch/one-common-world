@@ -516,6 +516,7 @@
       };
       activeDeviceId = created.deviceId;
       activeDeviceCredential = created.credential;
+      localStorage.setItem("ocw-messenger-device:" + activeOneId, created.deviceId);
       messengerVaultPassword = devicePassword.value;
       await window.OCWIdentity.saveMessengerSecrets(created.deviceId, devicePassword.value, messengerSecrets);
       const publication = await signed("/v1/messaging/keys/publish", {bundle: generated.bundle});
@@ -614,8 +615,24 @@
     }
   });
 
-  window.addEventListener("ocw:identity-session", () => {
-    setStatus("Вы вошли через ONE ID. Можно искать собеседника по точному ONE ID.");
+  window.addEventListener("ocw:identity-session", async event => {
+    setStatus("Вход выполнен. Автоматически подготавливаем защищённое устройство…");
+    const oneId = event.detail?.oneId || window.OCWIdentity?.getActiveOneId();
+    const localPassword = event.detail?.localVaultPassword;
+    if (!oneId || typeof localPassword !== "string" || localPassword.length < 14) {
+      setStatus("ONE ID активен. Для автоматической подготовки устройства нужен пароль локального хранилища.");
+      return;
+    }
+    const savedDeviceId = localStorage.getItem("ocw-messenger-device:" + oneId);
+    if (savedDeviceId) {
+      byId("messenger-unlock-device-id").value = savedDeviceId;
+      byId("messenger-unlock-device-password").value = localPassword;
+      unlockForm.requestSubmit();
+      return;
+    }
+    deviceLabel.value = "Мой браузер";
+    devicePassword.value = localPassword;
+    deviceForm.requestSubmit();
   });
   window.addEventListener("ocw:identity-logout", () => {
     conversations.clear();
