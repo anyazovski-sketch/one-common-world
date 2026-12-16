@@ -118,6 +118,7 @@
       if(post.communityId){const source=document.createElement("p");source.className="repost-source";source.textContent="Публикация сообщества · "+post.communityId;card.append(source);}
       if(post.repost){const source=document.createElement("p");source.className="repost-source";source.textContent="Перепубликация исходной записи: "+post.originalPostId;card.append(source);}
       const body=document.createElement("p");body.textContent=post.text;card.append(body);
+      (post.attachments||[]).forEach(media=>{if(!media.sha256)return;const img=document.createElement("img");img.className="post-media";img.loading="lazy";img.alt="Изображение публикации";img.src=identityApiBase()+"/v1/media/"+media.sha256;card.append(img);});
       const footer=document.createElement("div");footer.className="post-footer";const proof=document.createElement("span");proof.textContent="BFT · высота "+post.height;footer.append(proof);
       if(!post.repost&&profileData.oneId&&post.authorOneId!==profileData.oneId){const share=document.createElement("button");share.type="button";share.className="share-button";share.dataset.postId=post.id;share.textContent="Перепубликовать";footer.append(share);}
       card.append(footer);list.append(card);
@@ -131,6 +132,8 @@
       if(event){
         profileData.displayName=event.display_name||profileData.displayName;
         profileData.bio=event.bio||"";
+        profileData.avatarHash=event.avatar||profileData.avatarHash;
+        if(profileData.avatarHash)profileData.photo=identityApiBase()+"/v1/media/"+profileData.avatarHash;
         renderProfile();
       }
     }catch(error){
@@ -141,7 +144,7 @@
     const status=document.getElementById("social-feed-status");
     try{
       const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/feed",{method:"POST",body:{limit:50}});
-      networkPosts=(result.items||[]).map(item=>({id:item.event.post_id||item.event.repost_id,authorOneId:item.event.author_one_id,author:item.event.author_one_id,text:item.event.kind==="repost"?(item.event.commentary||"Пользователь поделился публикацией.") : item.event.body,createdAt:new Date(item.event.created_at*1000).toISOString(),repost:item.event.kind==="repost",originalPostId:item.event.original_post_id||"",communityId:item.event.community_id||"",height:item.commit?.height,network:true}));
+      networkPosts=(result.items||[]).map(item=>({id:item.event.post_id||item.event.repost_id,authorOneId:item.event.author_one_id,author:item.event.author_one_id,text:item.event.kind==="repost"?(item.event.commentary||"Пользователь поделился публикацией.") : item.event.body,createdAt:new Date(item.event.created_at*1000).toISOString(),repost:item.event.kind==="repost",originalPostId:item.event.original_post_id||"",communityId:item.event.community_id||"",attachments:item.event.attachments||[],height:item.commit?.height,network:true}));
       renderProfile();renderNetworkFeed();
       if(status)status.textContent="Показаны публикации из BFT-подтверждённой социальной ленты.";
       document.getElementById("profile-network-note").textContent="Лента загружена из BFT-подтверждённых публикаций OCW.";
@@ -211,8 +214,10 @@
       const card=document.createElement("article");card.className="post-card";
       const author=document.createElement("strong");author.textContent=item.event.author_one_id;
       const body=document.createElement("p");body.textContent=item.event.body;
+      card.append(author,body);
+      (item.event.attachments||[]).forEach(media=>{if(!media.sha256)return;const img=document.createElement("img");img.className="post-media";img.loading="lazy";img.alt="Изображение публикации";img.src=identityApiBase()+"/v1/media/"+media.sha256;card.append(img);});
       const proof=document.createElement("small");proof.textContent="BFT · высота "+item.commit.height;
-      card.append(author,body,proof);posts.append(card);
+      card.append(proof);posts.append(card);
     });
   }
   document.getElementById("community-refresh").addEventListener("click",loadCommunities);
