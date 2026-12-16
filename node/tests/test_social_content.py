@@ -221,7 +221,7 @@ def test_community_membership_requires_sequential_revisions_and_admin_governance
     # Re-signing with the creator key preserves the creator as the event author.
     unsigned = {key: value for key, value in remove_creator["event"].items() if key != "signature"}
     remove_creator["event"]["signature"] = b64(creator_key.sign(
-        b"OCW-COMMUNITY-MEMBER-V1\\n" + rfc8785.dumps(unsigned)))
+        b"OCW-COMMUNITY-MEMBER-V1\n" + rfc8785.dumps(unsigned)))
     remove_creator["identity_document"] = creator
     remove_creator_digest = value_digest(remove_creator)
     with pytest.raises(SocialContentError, match="creator membership is immutable"):
