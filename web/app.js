@@ -56,7 +56,7 @@
     notify("Публикация добавлена только в локальную демо-ленту.");
   }
   document.getElementById("post-form").addEventListener("submit", event => {event.preventDefault();addPost("post-input","feed-list");});
-  document.getElementById("feed-post-form").addEventListener("submit",async event=>{event.preventDefault();const input=document.getElementById("feed-post-input"),value=input.value.trim();if(!value)return;try{const result=await publishSocialPost(value);input.value="";notify("Публикация подтверждена BFT на высоте "+result.height+".");await loadNetworkFeed();}catch(error){notify(error.message==="login_required"?"Для публикации войдите с ONE ID.":"Не удалось опубликовать: "+error.message);}});
+  document.getElementById("feed-post-form").addEventListener("submit",async event=>{event.preventDefault();const input=document.getElementById("feed-post-input"),value=input.value.trim();if(!value)return;try{const file=document.getElementById("feed-post-file")?.files[0],attachments=file?[await uploadImage(file)]:[];const result=await publishSocialPost(value,attachments);input.value="";notify("Публикация подтверждена BFT на высоте "+result.height+".");await loadNetworkFeed();}catch(error){notify(error.message==="login_required"?"Для публикации войдите с ONE ID.":"Не удалось опубликовать: "+error.message);}});
 
   document.querySelectorAll(".filter-chip").forEach(button => button.addEventListener("click", () => {
     document.querySelectorAll(".filter-chip").forEach(item => item.classList.toggle("selected", item === button));
@@ -162,9 +162,9 @@
     if(!result.sha256||result.replicas<2)throw new Error("Не подтверждена репликация изображения на нескольких узлах.");
     return result;
   }
-  async function publishSocialPost(value){
+  async function publishSocialPost(value,attachments=[]){
     if(!profileData.oneId||!window.OCWIdentity)throw new Error("login_required");
-    const unsigned={protocol:"ocw-social-event",version:1,kind:"post",post_id:crypto.randomUUID().replace(/-/g,"_"),author_one_id:profileData.oneId,created_at:Math.floor(Date.now()/1000),body:value,attachments:[],visibility:"public"};
+    const unsigned={protocol:"ocw-social-event",version:1,kind:"post",post_id:crypto.randomUUID().replace(/-/g,"_"),author_one_id:profileData.oneId,created_at:Math.floor(Date.now()/1000),body:value,attachments,visibility:"public"};
     const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-POST-V1\n",unsigned);
     return window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/events/publish",{method:"POST",body:{event:{...unsigned,signature}}});
   }
@@ -242,7 +242,7 @@
     const unsigned={protocol:"ocw-social-event",version:1,kind:"community_post",
       post_id:crypto.randomUUID().replace(/-/g,"_"),community_id:selectedCommunity.community_id,
       author_one_id:profileData.oneId,created_at:Math.floor(Date.now()/1000),body,attachments:[]};
-    try{const result=await publishCommunityEvent(unsigned,"OCW-COMMUNITY-POST-V1\n");input.value="";notify("Публикация сообщества подтверждена BFT на высоте "+result.height+".");await selectCommunity(selectedCommunity);await loadNetworkFeed();}
+    try{const file=document.getElementById("community-post-file")?.files[0];unsigned.attachments=file?[await uploadImage(file)]:[];const result=await publishCommunityEvent(unsigned,"OCW-COMMUNITY-POST-V1\n");input.value="";notify("Публикация сообщества подтверждена BFT на высоте "+result.height+".");await selectCommunity(selectedCommunity);await loadNetworkFeed();}
     catch(error){notify("Не удалось опубликовать: "+error.message);}
   });
   window.addEventListener("ocw:identity-session", event => {
@@ -279,7 +279,7 @@
   });
   document.getElementById("profile-post-form").addEventListener("submit",async event=>{
     event.preventDefault();const input=document.getElementById("profile-post-input"),value=input.value.trim();if(!value)return;
-    try{const result=await publishSocialPost(value);input.value="";notify("Публикация подтверждена BFT на высоте "+result.height+".");await loadNetworkFeed();}
+    try{const file=document.getElementById("profile-post-file")?.files[0],attachments=file?[await uploadImage(file)]:[];const result=await publishSocialPost(value,attachments);input.value="";notify("Публикация подтверждена BFT на высоте "+result.height+".");await loadNetworkFeed();}
     catch(error){notify(error.message==="login_required"?"Сначала войдите с ONE ID.":"Не удалось опубликовать: "+error.message);}
   });
   document.addEventListener("click",async event=>{
