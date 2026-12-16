@@ -221,15 +221,20 @@
   }
   async function selectCommunity(item){
     selectedCommunity=item;
+    document.getElementById("community-directory").hidden=true;
+    document.getElementById("community-space").hidden=false;
+    document.getElementById("community-space-title").textContent=item.event.name;
+    document.getElementById("community-space-avatar").textContent=(item.event.name||"О").trim().charAt(0).toUpperCase();
+    document.getElementById("community-space-subtitle").textContent=item.event.description||"Место для общения, идей и совместных инициатив.";
     document.getElementById("community-title").textContent=item.event.name;
     document.getElementById("community-description-view").textContent=item.event.description||"Это сообщество пока не добавило описание.";
     const visibilityLabel=item.event.rules.visibility==="private"?"Закрытое сообщество":"Публичное сообщество";
     const joinLabels={open:"Свободное вступление",approval:"Вступление по заявке",invite:"По приглашению"};
     document.getElementById("community-rules-view").textContent=visibilityLabel+" · "+(joinLabels[item.event.rules.join_policy]||"Правила вступления заданы сообществом")+" · Управление: администраторы";
-    const detail=document.getElementById("community-detail");
-    let idLine=document.getElementById("community-id-view");
-    if(!idLine){idLine=document.createElement("p");idLine.id="community-id-view";idLine.className="community-id-view";document.getElementById("community-title").after(idLine);}
-    idLine.textContent="Идентификатор · "+item.community_id;
+    document.getElementById("community-id-view").textContent=item.community_id;
+    document.getElementById("community-space-visibility").textContent=visibilityLabel;
+    document.getElementById("community-space-proof").textContent="BFT · высота "+item.height;
+    document.getElementById("community-space-members").textContent=item.members+" "+(item.members===1?"участник":"участников");
     document.querySelectorAll(".community-card").forEach(card=>card.classList.remove("is-selected"));
     const selectedCard=[...document.querySelectorAll(".community-card")].find(card=>card.querySelector("h3")?.textContent===item.event.name);
     if(selectedCard){selectedCard.classList.add("is-selected");const action=selectedCard.querySelector(".community-open-button");if(action)action.textContent="Выбрано";}
@@ -240,9 +245,10 @@
     ]);
     selectedCommunity.members=membersResult.items||[];
     const mine=selectedCommunity.members.find(x=>x.member_one_id===profileData.oneId);
-    join.hidden=(!!mine&&mine.status==="active")||item.event.rules.join_policy==="invite";join.textContent=mine?.status==="pending"?"Заявка ожидает одобрения":"Вступить";
+    join.hidden=(!!mine&&mine.status==="active")||item.event.rules.join_policy==="invite";join.textContent=mine?.status==="pending"?"Заявка отправлена": "Вступить в сообщество";
     join.disabled=mine?.status==="pending";
     document.getElementById("community-post-form").hidden=!(mine&&mine.status==="active");
+    document.getElementById("community-space-members").textContent=(membersResult.items||[]).filter(member=>member.status==="active").length+" участников";
     const posts=document.getElementById("community-post-list");posts.replaceChildren();
     (feedResult.items||[]).forEach(item=>{
       const card=document.createElement("article");card.className="post-card community-feed-card";
@@ -299,6 +305,20 @@
     try{const result=await publishCommunityEvent(unsigned,"OCW-COMMUNITY-MEMBER-V1\n");notify("Изменение членства подтверждено BFT на высоте "+result.height+".");await selectCommunity(selectedCommunity);await loadCommunities();}
     catch(error){notify("Изменение членства отклонено: "+error.message);}
   }
+  document.getElementById("community-back").addEventListener("click",()=>{
+    document.getElementById("community-space").hidden=true;
+    document.getElementById("community-directory").hidden=false;
+    selectedCommunity=null;
+    loadCommunities();
+  });
+  document.querySelectorAll("[data-community-tab]").forEach(button=>button.addEventListener("click",()=>{
+    const tab=button.dataset.communityTab;
+    document.querySelectorAll("[data-community-tab]").forEach(item=>item.classList.toggle("is-active",item===button));
+    document.querySelectorAll("[data-community-panel]").forEach(panel=>{
+      const active=panel.dataset.communityPanel===tab;
+      panel.hidden=!active;panel.classList.toggle("is-active",active);
+    });
+  }));
   document.getElementById("community-refresh").addEventListener("click",loadCommunities);
   document.getElementById("community-create-form").addEventListener("submit",async event=>{
     event.preventDefault();
