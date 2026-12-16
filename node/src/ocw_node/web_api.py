@@ -358,7 +358,7 @@ class BFTSocialContentService:
         if not isinstance(identity,Mapping) or event.get("author_one_id")!=one_id:
             raise PermissionError("social event must belong to authenticated current ONE ID")
         kind=event.get("kind")
-        operation={"post":"social.post.publish","repost":"social.post.repost","profile":"social.profile.update"}.get(kind)
+        operation={"post":"social.post.publish","repost":"social.post.repost","profile":"social.profile.update","community_create":"community.create","community_member":"community.membership","community_post":"community.post.publish"}.get(kind)
         if operation is None:
             raise ValueError("unsupported social event kind")
         command={"operation":operation,"command_id":secrets.token_urlsafe(24),
@@ -376,6 +376,18 @@ class BFTSocialContentService:
         profile=self.node.social_content_registry.profile_events(one_id)
         return {"identity":dict(identity),"profile":profile,
                 "source":"bft_registry_and_finalized_social_projection"}
+    def communities(self,limit=50):
+        self._fresh()
+        return {"items":self.node.social_content_registry.communities_feed(limit),
+                "source":"bft_finalized_community_projection"}
+    def community_members(self,community_id):
+        self._fresh()
+        return {"items":self.node.social_content_registry.community_members(community_id),
+                "source":"bft_finalized_community_membership"}
+    def community_feed(self,community_id,limit=50):
+        self._fresh()
+        return {"items":self.node.social_content_registry.community_feed(community_id,limit),
+                "source":"bft_finalized_community_posts"}
 
 
 class IdentityRegistrationService:
@@ -1102,6 +1114,12 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                     elif path=="/v1/social/events/publish":
                         result=social.publish(one_id,payload.get("event"))
                         self._send(201,result)
+                    elif path=="/v1/communities/list":
+                        self._send(200,social.communities(payload.get("limit",50)))
+                    elif path=="/v1/communities/members":
+                        self._send(200,social.community_members(payload.get("community_id")))
+                    elif path=="/v1/communities/feed":
+                        self._send(200,social.community_feed(payload.get("community_id"),payload.get("limit",50)))
                     else:
                         self._send(404,{"error":"not_found"})
                 elif path.startswith("/v1/messaging/"):
