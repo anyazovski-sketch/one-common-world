@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import rfc8785
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from ocw_node.one_id import create_one_id
+from ocw_node.web_api import IdentityLoginService, create_server
+
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _signed_request(key, one_id, path, body, nonce):
+    timestamp = int(time.time())
+    body_hash = _b64(hashlib.sha256(rfc8785.dumps(body)).digest())
+    statement = {
+        "one_id": one_id, "method": "POST", "path": path,
+        "body_sha256": body_hash, "timestamp": timestamp, "nonce": nonce,
+    }
+    signature = _b64(key.sign(
+        IdentityLoginService.REQUEST_DOMAIN + rfc8785.dumps(statement)))
+    return {
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+        "X-OCW-Request-Method": "POST",
+        "X-OCW-Request-Path": path,
+        "X-OCW-Request-Timestamp": str(timestamp),
+        "X-OCW-Request-Nonce": nonce,
+        "X-OCW-Request-Signature": signature,
+    }
+
+
+def test_social_http_routes_require_one_id_session_and_signed_request():
+    global token
+    controller = Ed25519PrivateKey.generate()
+    guardians = [Ed25519PrivateKey.generate() for _ in range(3)]
+    document = create_one_id(
+        "human", controller,
+        [(f"guardian-{index}", key.public_key()) for index, key in enumerate(guardians)],
+        recovery_threshold=2, display_name="Social API tester")
+    class Registry:
+        def get_current(self, one_id):
+            return document if one_id == document["one_id"] else None
+    auth = IdentityLoginService(Registry(), freshness_provider=lambda: {"fresh": True})
+    challenge = auth.create_challenge(document["one_id"])
+    token = auth.verify_challenge(
+        challenge["challenge_id"],
+        _b64(controller.sign(
+            auth.DOMAIN + rfc8785.dumps(challenge["challenge"]))))["access_token"]
+
+    published = []
+    class Social:
+        def publish(self, one_id, event):
+            published.append((one_id, event))
+            return {"status": "finalized", "event_id": event["post_id"], "height": 12}
+        def feed(self, limit=50, before_height=None):
+            return {"items": [{"event": {"kind": "post", "post_id": "post_identifier_0001"},
+                               "commit": {"height": 12}}],
+                    "source": "bft_finalized_social_projection"}
+        def profile(self, one_id):
+            return {"identity": document, "profile": None}
+    server = create_server(port=0, identity_auth=auth, social=Social())
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        def post(path, body, nonce):
+            headers = _signed_request(controller, document["one_id"], path, body, nonce)
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}{path}",
+                data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(request, timeout=3) as response:
+                    return response.status, json.loads(response.read())
+            except urllib.error.HTTPError as error:
+                return error.code, json.loads(error.read())
+
+        event = {"protocol": "ocw-social-event", "version": 1, "kind": "post",
+                 "post_id": "post_identifier_0001", "author_one_id": document["one_id"],
+                 "created_at": int(time.time()), "body": "Hello from OCW",
+                 "attachments": [], "visibility": "public"}
+        event["signature"] = _b64(controller.sign(
+            b"OCW-SOCIAL-POST-V1\\n" + rfc8785.dumps(event)))
+        status, result = post("/v1/social/events/publish", {"event": event},
+                              "social-publish-nonce-0001")
+        assert status == 201 and result["status"] == "finalized"
+        assert published == [(document["one_id"], event)]
+
+        status, feed = post("/v1/social/feed", {"limit": 25},
+                            "social-feed-nonce-0002")
+        assert status == 200
+        assert feed["source"] == "bft_finalized_social_projection"
+        assert feed["items"][0]["commit"]["height"] == 12
+
+        replay_headers = _signed_request(
+            controller, document["one_id"], "/v1/social/feed", {"limit": 25},
+            "social-feed-nonce-0003")
+        replay_headers["X-OCW-Request-Nonce"] = "social-feed-nonce-0002"
+        replay_headers["X-OCW-Request-Signature"] = _signed_request(
+            controller, document["one_id"], "/v1/social/feed", {"limit": 25},
+            "social-feed-nonce-0002")["X-OCW-Request-Signature"]
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/v1/social/feed",
+            data=json.dumps({"limit": 25}).encode("utf-8"),
+            headers=replay_headers, method="POST")
+        try:
+            urllib.request.urlopen(request, timeout=3)
+            assert False, "replayed social request must be rejected"
+        except urllib.error.HTTPError as error:
+            assert error.code == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
