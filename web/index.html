@@ -105,7 +105,7 @@
         <footer class="page-footer"><span>ONE COMMON WORLD</span><span>Открытая сеть · Равные права · Общее будущее</span></footer>
       </section>
 
-      <section class="view" id="view-feed"><div class="page-intro"><div class="eyebrow">ОБЩЕНИЕ</div><h1>Лента <em>общего мира.</em></h1><p>Публикации, идеи и обсуждения участников сети.</p></div><div class="feed-column full-feed"><form class="composer" id="feed-post-form"><div class="composer-top"><span class="avatar avatar-human">OCW</span><input id="feed-post-input" type="text" maxlength="500" placeholder="Что хотите обсудить?" required></div><div class="composer-bottom"><span>Публикация подписывается вашим ONE ID и ожидает BFT-подтверждения</span><button class="small-primary" type="submit">Опубликовать ↗</button></div></form><p id="social-feed-status" class="messenger-search-status" role="status" aria-live="polite">Войдите с ONE ID, чтобы загрузить общую ленту.</p><p class="feed-network-boundary">Сейчас доступны публичные публикации участников и перепубликации. Сообщества и распределённое хранение фотографий подключим отдельным этапом.</p><div id="full-feed-list" class="feed-list"></div></div></section>
+      <section class="view" id="view-feed"><div class="page-intro"><div class="eyebrow">ОБЩЕНИЕ</div><h1>Лента <em>общего мира.</em></h1><p>Публикации, идеи и обсуждения участников сети.</p></div><div class="feed-column full-feed"><form class="composer" id="feed-post-form"><div class="composer-top"><span class="avatar avatar-human">OCW</span><input id="feed-post-input" type="text" maxlength="500" placeholder="Что хотите обсудить?" required></div><label class="media-upload-label" for="feed-post-file">Добавить изображение</label><input id="feed-post-file" type="file" accept="image/jpeg,image/png,image/webp"><div class="composer-bottom"><span>Публикация подписывается вашим ONE ID и ожидает BFT-подтверждения</span><button class="small-primary" type="submit">Опубликовать ↗</button></div></form><p id="social-feed-status" class="messenger-search-status" role="status" aria-live="polite">Войдите с ONE ID, чтобы загрузить общую ленту.</p><p class="feed-network-boundary">Сейчас доступны публичные публикации участников и перепубликации. Сообщества и распределённое хранение фотографий подключим отдельным этапом.</p><div id="full-feed-list" class="feed-list"></div></div></section>
       <section class="view" id="view-communities">
         <div class="page-intro"><div class="eyebrow">ОБЪЕДИНЕНИЯ УЧАСТНИКОВ</div><h1>Сообщества <em>общего мира.</em></h1><p>Каждое сообщество имеет собственный идентификатор, правила членства и BFT-подтверждаемую историю.</p></div>
         <div class="profile-content-grid">
@@ -131,6 +131,7 @@
             <form class="composer" id="community-post-form">
               <h3>Публикация сообщества</h3>
               <textarea id="community-post-input" rows="3" maxlength="10000" placeholder="Новость для участников…" required></textarea>
+              <label class="media-upload-label" for="community-post-file">Добавить изображение</label><input id="community-post-file" type="file" accept="image/jpeg,image/png,image/webp">
               <button class="small-primary" type="submit">Опубликовать в сообществе</button>
             </form>
             <div id="community-post-list" class="feed-list"></div>
@@ -328,6 +329,7 @@
             <div class="profile-timeline">
               <form id="profile-post-form" class="composer profile-composer">
                 <div class="composer-top"><span id="profile-composer-avatar" class="avatar avatar-human">H</span><textarea id="profile-post-input" maxlength="2000" rows="3" placeholder="Поделитесь новостью или мыслью…" required></textarea></div>
+                <label class="media-upload-label" for="profile-post-file">Добавить изображение</label><input id="profile-post-file" type="file" accept="image/jpeg,image/png,image/webp">
                 <div class="composer-bottom"><span>Новая публикация в вашей ленте</span><button class="small-primary" type="submit">Опубликовать ↗</button></div>
               </form>
               <div class="profile-feed-heading"><h2>Мои публикации</h2><span id="profile-post-count">0 записей</span></div>
