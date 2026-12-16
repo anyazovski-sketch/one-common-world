@@ -138,7 +138,7 @@
   async function publishSocialPost(value){
     if(!profileData.oneId||!window.OCWIdentity)throw new Error("login_required");
     const unsigned={protocol:"ocw-social-event",version:1,kind:"post",post_id:crypto.randomUUID().replace(/-/g,"_"),author_one_id:profileData.oneId,created_at:Math.floor(Date.now()/1000),body:value,attachments:[],visibility:"public"};
-    const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-POST-V1\\n",unsigned);
+    const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-POST-V1\n",unsigned);
     return window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/events/publish",{method:"POST",body:{event:{...unsigned,signature}}});
   }
   window.addEventListener("ocw:identity-session", event => {
