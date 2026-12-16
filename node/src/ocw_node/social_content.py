@@ -107,7 +107,6 @@ class BFTSocialContentRegistry:
                     or not isinstance(event.get("attachments"),list) or len(event["attachments"])>8):
                 raise SocialContentError("post fields are invalid")
             self._validate_attachments(event["attachments"])
-                raise SocialContentError("post fields are invalid")
         elif kind=="community_create":
             rules=event.get("rules")
             if (not isinstance(event.get("name"),str) or not 2<=len(event["name"])<=80
