@@ -123,7 +123,7 @@ class BFTSocialContentRegistry:
                     or not isinstance(event.get("target_one_id"),str) or not 4<=len(event["target_one_id"])<=128
                     or event.get("action") not in {"join","approve","invite","remove","promote","demote"}
                     or event.get("role","member") not in {"member","moderator","admin"}
-                    or not isinstance(event.get("revision"),int) or event["revision"]<1):
+                    or isinstance(event.get("revision"),bool) or not isinstance(event.get("revision"),int) or event["revision"]<1):
                 raise SocialContentError("community membership fields are invalid")
         elif kind=="community_post":
             if (not isinstance(event.get("community_id"),str) or not _ID.fullmatch(event["community_id"])
@@ -139,7 +139,8 @@ class BFTSocialContentRegistry:
                 raise SocialContentError("repost fields are invalid")
         else:
             if (isinstance(event.get("revision"),bool) or not isinstance(event.get("revision"),int)
-                    or event["revision"]<1 or not isinstance(event.get("display_name"),str)
+                    or event["revision"]<1 or (event.get("avatar") is not None and not re.fullmatch(r"[0-9a-f]{64}",str(event.get("avatar"))))
+                    or not isinstance(event.get("display_name"),str)
                     or not 1<=len(event["display_name"])<=128
                     or not isinstance(event.get("bio"),str) or len(event["bio"])>280):
                 raise SocialContentError("profile fields are invalid")
@@ -203,6 +204,8 @@ class BFTSocialContentRegistry:
                     if action=="join":
                         if target!=actor or rules["join_policy"] not in {"open","approval"}:
                             raise SocialContentError("self-join is only allowed for open or approval communities")
+                    if target==group["creator_one_id"] and action in {"remove","demote"}:
+                        raise SocialContentError("community creator cannot be removed or demoted")
                         if target_row is not None and target_row["status"]!="removed":
                             raise SocialContentError("participant already has a community membership")
                     else:
