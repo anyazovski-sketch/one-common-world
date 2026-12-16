@@ -213,8 +213,10 @@ def test_community_membership_requires_sequential_revisions_and_admin_governance
     store.apply_consensus_command(1, 3, approve, approve_digest)
     promote, promote_digest = membership("promote", 3, "community_revision_cmd_05", "moderator")
     store.apply_consensus_command(1, 4, promote, promote_digest)
-    assert next(row for row in store.community_members(created["community_id"])
-                if row["member_one_id"] == member["one_id"])["role"] == "moderator"
+    promoted_member = next(row for row in store.community_members(created["community_id"])
+                           if row["member_one_id"] == member["one_id"])
+    assert promoted_member["role"] == "moderator"
+    assert promoted_member["revision"] == 3
 
     remove_creator_event = signed_event(creator_key, b"OCW-COMMUNITY-MEMBER-V1\n", {
         "protocol": "ocw-social-event", "version": 1, "kind": "community_member",
