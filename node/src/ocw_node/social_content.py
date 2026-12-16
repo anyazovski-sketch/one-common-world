@@ -22,10 +22,16 @@ from .one_id import _b64d, verify_one_id
 POST_DOMAIN = b"OCW-SOCIAL-POST-V1\n"
 REPOST_DOMAIN = b"OCW-SOCIAL-REPOST-V1\n"
 PROFILE_DOMAIN = b"OCW-SOCIAL-PROFILE-V1\n"
+COMMUNITY_CREATE_DOMAIN = b"OCW-COMMUNITY-CREATE-V1\n"
+COMMUNITY_MEMBER_DOMAIN = b"OCW-COMMUNITY-MEMBER-V1\n"
+COMMUNITY_POST_DOMAIN = b"OCW-COMMUNITY-POST-V1\n"
 OPERATIONS = {
     "social.post.publish": ("post", POST_DOMAIN),
     "social.post.repost": ("repost", REPOST_DOMAIN),
     "social.profile.update": ("profile", PROFILE_DOMAIN),
+    "community.create": ("community_create", COMMUNITY_CREATE_DOMAIN),
+    "community.membership": ("community_member", COMMUNITY_MEMBER_DOMAIN),
+    "community.post.publish": ("community_post", COMMUNITY_POST_DOMAIN),
 }
 _ID = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 
@@ -51,7 +57,7 @@ class BFTSocialContentRegistry:
               value_hash TEXT NOT NULL, UNIQUE(epoch,height));
             CREATE INDEX IF NOT EXISTS social_events_feed
               ON social_events(kind, height DESC, event_id);
-            CREATE TABLE IF NOT EXISTS social_commands(
+            CREATE TABLE IF NOT EXISTS communities(community_id TEXT PRIMARY KEY, creator_one_id TEXT NOT NULL, event_json TEXT NOT NULL, created_epoch INTEGER NOT NULL, created_height INTEGER NOT NULL);\n            CREATE TABLE IF NOT EXISTS community_members(community_id TEXT NOT NULL, member_one_id TEXT NOT NULL, role TEXT NOT NULL, status TEXT NOT NULL, updated_epoch INTEGER NOT NULL, updated_height INTEGER NOT NULL, PRIMARY KEY(community_id,member_one_id));\n            CREATE TABLE IF NOT EXISTS social_commands(
               command_id TEXT PRIMARY KEY, event_id TEXT NOT NULL UNIQUE,
               epoch INTEGER NOT NULL, height INTEGER NOT NULL, value_hash TEXT NOT NULL);
             """)
@@ -77,11 +83,11 @@ class BFTSocialContentRegistry:
         if not isinstance(event,Mapping) or event.get("protocol")!="ocw-social-event" or event.get("version")!=1:
             raise SocialContentError("unsupported social event")
         kind=event.get("kind")
-        if kind not in {"post","repost","profile"}:
+        if kind not in {"post","repost","profile","community_create","community_member","community_post"}:
             raise SocialContentError("unsupported social event kind")
         if event.get("author_one_id") != identity.get("one_id"):
             raise SocialContentError("event author does not match ONE ID")
-        event_id = event.get({"post":"post_id","repost":"repost_id","profile":"author_one_id"}[kind])
+        event_id = event.get({"post":"post_id","repost":"repost_id","profile":"author_one_id","community_create":"community_id","community_member":"membership_id","community_post":"post_id"}[kind])
         if kind == "profile":
             event_id = f"{event_id}:profile:{event.get('revision')}"
         if kind != "profile" and (not isinstance(event_id,str) or not _ID.fullmatch(event_id)):
@@ -91,6 +97,26 @@ class BFTSocialContentRegistry:
                     or event.get("visibility") not in {"public","unlisted"}
                     or not isinstance(event.get("attachments"),list) or len(event["attachments"])>8):
                 raise SocialContentError("post fields are invalid")
+        elif kind=="community_create":
+            rules=event.get("rules")
+            if (not isinstance(event.get("name"),str) or not 2<=len(event["name"])<=80
+                    or not isinstance(event.get("description",""),str) or len(event.get("description",""))>500
+                    or not isinstance(rules,Mapping) or rules.get("visibility") not in {"public","private"}
+                    or rules.get("join_policy") not in {"open","approval","invite"}
+                    or rules.get("governance")!="creator_admin"):
+                raise SocialContentError("community creation fields or governance rules are invalid")
+        elif kind=="community_member":
+            if (not isinstance(event.get("community_id"),str) or not _ID.fullmatch(event["community_id"])
+                    or not isinstance(event.get("target_one_id"),str) or not 4<=len(event["target_one_id"])<=128
+                    or event.get("action") not in {"join","approve","invite","remove","promote","demote"}
+                    or event.get("role","member") not in {"member","moderator","admin"}
+                    or not isinstance(event.get("revision"),int) or event["revision"]<1):
+                raise SocialContentError("community membership fields are invalid")
+        elif kind=="community_post":
+            if (not isinstance(event.get("community_id"),str) or not _ID.fullmatch(event["community_id"])
+                    or not isinstance(event.get("body"),str) or not 1<=len(event["body"])<=10000
+                    or not isinstance(event.get("attachments"),list) or len(event["attachments"])>8):
+                raise SocialContentError("community publication fields are invalid")
         elif kind=="repost":
             if (not isinstance(event.get("original_post_id"),str)
                     or not _ID.fullmatch(event["original_post_id"])
@@ -103,7 +129,7 @@ class BFTSocialContentRegistry:
                     or not 1<=len(event["display_name"])<=128
                     or not isinstance(event.get("bio"),str) or len(event["bio"])>280):
                 raise SocialContentError("profile fields are invalid")
-        domain={"post":POST_DOMAIN,"repost":REPOST_DOMAIN,"profile":PROFILE_DOMAIN}[kind]
+        domain={"post":POST_DOMAIN,"repost":REPOST_DOMAIN,"profile":PROFILE_DOMAIN,"community_create":COMMUNITY_CREATE_DOMAIN,"community_member":COMMUNITY_MEMBER_DOMAIN,"community_post":COMMUNITY_POST_DOMAIN}[kind]
         unsigned={key:value for key,value in event.items() if key!="signature"}
         try:
             public=Ed25519PublicKey.from_public_bytes(_b64d(identity["controller"]["public_key"],32))
