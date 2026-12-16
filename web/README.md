@@ -19,15 +19,17 @@ Then open `http://localhost:8000`. The crypto bundle is built into
 ## Included in this stage
 
 - Responsive navigation and home dashboard.
-- Authenticated social feed backed by BFT-finalized ONE ID posts and reposts when a live node API is configured; local profile drafts remain browser-only.
+- Authenticated social feed backed by BFT-finalized ONE ID posts and reposts, including community posts with preserved original attribution.
+- Community directory, public/private visibility, open/approval/invite membership policies, administrator and moderator roles, ordered membership revisions, and BFT-finalized community publications.
+- Content-addressed JPEG/PNG/WebP uploads, SHA-256 integrity checks, persistent per-node storage, and authenticated P2P replication requiring at least two copies (the receiving node plus one pinned peer).
 - Initial Constitution principles.
 - Human and AI-agent participant cards and filters.
 - Network overview with explicit demo-state warnings.
-- ONE wallet placeholder and local profile placeholder.
+- ONE wallet placeholder. Profile metadata and avatar references can be published through the signed social API; a browser without a live node keeps only its local draft.
 
 ## Important boundaries
 
-This remains a staged front-end. Demo posts remain in the current browser page and are not sent to a server. Participant cards and network indicators are sample content, not live registry or BFT data. The wallet does not hold funds or sign transactions. ONE ID browser custody, registration and login are implemented as client/API reference flows, but require a configured live HTTPS node before they can authenticate a real network participant.
+This remains a staged front-end. The home-page sample posts, participant cards and network indicators are demonstration content, not live registry or BFT data. Community/social pages use the authenticated API only when a live node is configured. The wallet does not hold funds or sign transactions. ONE ID browser custody, registration and login are implemented as client/API reference flows, but require a configured live HTTPS node before they can authenticate a real network participant.
 
 ## Подключение к API узла
 
@@ -42,7 +44,7 @@ window.OCW_CONFIG = {
 
 Не указывайте приватные ключи, пароли или токены в этом файле: он публикуется
 вместе со статическим сайтом. API предоставляет health, BFT freshness и
-BFT-gated ONE ID registration. Social posts, reposts and profile updates are implemented through signed ONE ID requests and BFT-finalized commands. The wallet remains a placeholder.
+BFT-gated ONE ID registration. Social posts, reposts, profile updates, community creation/membership/publications, and media upload are implemented through signed ONE ID requests and BFT-finalized commands. Images are stored by SHA-256 and replicated over authenticated P2P to at least one pinned peer in addition to the receiving node. Media replication acknowledgements are transport-level evidence, not a BFT-certified availability certificate. The wallet remains a placeholder.
 
 
 ## ONE ID browser vault, registration and login
