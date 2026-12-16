@@ -273,14 +273,17 @@ class BFTSocialContentRegistry:
         return {"event":json.loads(r["event_json"]),"commit":{"epoch":r["epoch"],"height":r["height"],"value_hash":r["value_hash"]}}
 
 
-    def communities_feed(self, limit: int = 50):
+    def communities_feed(self, limit: int = 50, requester_one_id: str | None = None):
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise SocialContentError("community feed limit must be between 1 and 100")
         with self._connect() as db:
             rows = db.execute(
                 "SELECT c.community_id,c.creator_one_id,c.event_json,c.created_height,"
                 "(SELECT COUNT(*) FROM community_members m WHERE m.community_id=c.community_id AND m.status='active') AS members "
-                "FROM communities c ORDER BY c.created_height DESC LIMIT ?", (limit,)).fetchall()
+                "FROM communities c WHERE json_extract(c.event_json,'$.rules.visibility')='public' "
+                "OR EXISTS (SELECT 1 FROM community_members m WHERE m.community_id=c.community_id "
+                "AND m.member_one_id=? AND m.status='active') "
+                "ORDER BY c.created_height DESC LIMIT ?", (requester_one_id or "", limit)).fetchall()
         return [{"community_id": r["community_id"], "creator_one_id": r["creator_one_id"],
                  "event": json.loads(r["event_json"]), "members": r["members"],
                  "height": r["created_height"]} for r in rows]
