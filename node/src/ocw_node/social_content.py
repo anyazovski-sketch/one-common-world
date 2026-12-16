@@ -35,6 +35,8 @@ class SocialContentError(ValueError):
 
 
 class BFTSocialContentRegistry:
+    OPERATIONS = OPERATIONS
+
     def __init__(self, database: str | Path, identity_registry):
         if identity_registry is None or not callable(getattr(identity_registry, "get_current", None)):
             raise SocialContentError("current BFT ONE ID registry is required")
