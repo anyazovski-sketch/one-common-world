@@ -206,7 +206,7 @@
       window.OCWIdentity.signedFetch(identityApiBase(),"/v1/communities/feed",{method:"POST",body:{community_id:item.community_id,limit:50}})
     ]);
     const mine=(membersResult.items||[]).find(x=>x.member_one_id===profileData.oneId);
-    join.hidden=!!mine&&mine.status==="active";join.textContent=mine?.status==="pending"?"Заявка ожидает одобрения":"Вступить";
+    join.hidden=(!!mine&&mine.status==="active")||item.event.rules.join_policy==="invite";join.textContent=mine?.status==="pending"?"Заявка ожидает одобрения":"Вступить";
     join.disabled=mine?.status==="pending";
     document.getElementById("community-post-form").hidden=!(mine&&mine.status==="active");
     const posts=document.getElementById("community-post-list");posts.replaceChildren();
