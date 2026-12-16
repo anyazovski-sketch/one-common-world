@@ -173,3 +173,41 @@
 .community-card .community-member-row{font-size:11px}
 @media(max-width:900px){.community-workspace{grid-template-columns:minmax(0,1.3fr) minmax(245px,.9fr);gap:15px}.community-create-card{padding:20px}}
 @media(max-width:760px){.community-workspace{grid-template-columns:1fr;gap:16px}.community-main-column,.community-side-column{gap:15px}.community-create-card{padding:18px;border-radius:13px}.community-card-heading{gap:11px;margin-bottom:18px}.community-card-heading h2,.community-list-heading h2{font-size:18px}.community-heading-icon{width:39px;height:39px}.community-settings-grid{grid-template-columns:1fr;gap:15px}.community-create-footer{align-items:stretch;flex-direction:column;gap:13px;margin-top:18px}.community-create-submit{width:100%;justify-content:center}.community-list-heading{align-items:flex-start}.community-list-heading .outline-button{padding:9px 11px}.community-side-column .side-card,.community-post-card{padding:17px}}
+
+
+/* Community directory cards and selected community details */
+.community-card{position:relative;display:flex;flex-direction:column;gap:12px;padding:20px!important;border:1px solid #e8eee6!important;border-radius:14px!important;background:linear-gradient(145deg,#fff 0%,#fbfdf9 100%)!important;box-shadow:0 5px 18px rgba(37,76,53,.035);transition:border-color .18s,box-shadow .18s,transform .18s}
+.community-card:hover{border-color:#c8d9c8!important;box-shadow:0 10px 24px rgba(37,76,53,.075);transform:translateY(-1px)}
+.community-card.is-selected{border-color:#79a487!important;box-shadow:0 0 0 3px rgba(92,145,106,.11),0 8px 20px rgba(37,76,53,.055)}
+.community-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.community-card-emblem{display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:#edf4e9;color:#356d50;font:700 19px 'Manrope',sans-serif}
+.community-card-tags{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.community-tag{padding:5px 9px;border-radius:20px;background:#edf5ed;color:#477451;font-size:9px;font-weight:700}
+.community-tag-muted{background:#f2f4f0;color:#849087;font-weight:500}
+.community-card h3{margin:0;color:var(--ink);font:700 17px 'Manrope',sans-serif;line-height:1.35}
+.community-card .community-card-description{margin:0;color:#77847a;font-size:11px;line-height:1.65;min-height:36px}
+.community-card-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:3px;padding-top:13px;border-top:1px solid #edf1eb}
+.community-member-count{color:#879289;font-size:10px}
+.community-open-button{border:0;background:transparent;color:#356d50;font:700 11px 'DM Sans',sans-serif;cursor:pointer;padding:7px 2px}
+.community-open-button:hover{text-decoration:underline}
+.community-detail-card{border:1px solid #e8eee6}
+.community-detail-card #community-title{font-size:21px;line-height:1.3}
+.community-detail-card #community-description-view{margin:8px 0 13px;font-size:12px;line-height:1.75;color:#718075}
+.community-id-view{overflow-wrap:anywhere;margin:0 0 10px!important;padding:9px 10px;border-radius:8px;background:#f5f8f3;color:#8a968b!important;font:10px ui-monospace,monospace!important}
+#community-rules-view{padding:11px 12px;border:1px solid #edf1eb;border-radius:9px;background:#fbfcfa;font-size:10px!important;line-height:1.7!important}
+.community-member-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #f0f2ee}
+.community-member-row:last-child{border-bottom:0}
+.community-member-avatar,.community-feed-avatar{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:#edf3e9;color:#52745a;font:700 12px 'Manrope',sans-serif}
+.community-member-info{display:grid;gap:3px;min-width:0}
+.community-member-info strong{overflow-wrap:anywhere;color:#435248;font-size:10px;font-weight:700}
+.community-member-info small{color:#89958b;font-size:9px}
+.community-member-row .outline-button{margin-left:auto;flex:none;padding:6px 8px;font-size:9px}
+.community-feed-card{padding:17px;border:1px solid #e9eee7;border-radius:12px;background:#fff}
+.community-feed-author{display:flex;align-items:center;gap:10px}
+.community-feed-author>div{display:grid;gap:3px;min-width:0}
+.community-feed-author strong{overflow-wrap:anywhere;color:#435248;font-size:11px}
+.community-feed-author small{color:#8a968c;font-size:9px}
+.community-feed-body{margin:13px 0;color:#4f5c52;font-size:12px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
+.community-feed-card>small{display:block;margin-top:12px;padding-top:10px;border-top:1px solid #f0f2ee;color:#97a097;font-size:9px}
+.community-list .feed-empty{padding:25px 20px;border:1px dashed #dce6da;border-radius:12px;background:#fbfdf9;color:#839086;text-align:center;font-size:12px;line-height:1.7}
+@media(max-width:760px){.community-card{padding:17px!important}.community-card-emblem{width:38px;height:38px}.community-card h3{font-size:16px}.community-card .community-card-description{min-height:0}.community-detail-card #community-title{font-size:19px}.community-member-row{flex-wrap:wrap}.community-member-row .outline-button{margin-left:42px}}
