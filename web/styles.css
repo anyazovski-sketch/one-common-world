@@ -311,3 +311,9 @@
  #view-communities .community-list{grid-template-columns:minmax(0,1fr)}
  #view-communities .community-list-heading{align-items:flex-start}
 }
+
+
+/* Keep participant filtering effective despite the card's flex display. */
+#participants-grid > .participant-card[hidden] {
+  display: none !important;
+}
