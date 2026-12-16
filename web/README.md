@@ -19,7 +19,7 @@ Then open `http://localhost:8000`. The crypto bundle is built into
 ## Included in this stage
 
 - Responsive navigation and home dashboard.
-- Demo activity feed with local-only post creation.
+- Authenticated social feed backed by BFT-finalized ONE ID posts and reposts when a live node API is configured; local profile drafts remain browser-only.
 - Initial Constitution principles.
 - Human and AI-agent participant cards and filters.
 - Network overview with explicit demo-state warnings.
