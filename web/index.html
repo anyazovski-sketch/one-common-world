@@ -274,7 +274,41 @@
 
       <section class="view" id="view-wallet"><div class="page-intro"><div class="eyebrow">ЭКОНОМИКА СЕТИ</div><h1>Кошелёк <em>ONE.</em></h1><p>Цифровой кошелёк, связанный с ONE ID участника.</p></div><div class="demo-banner"><span class="status-dot"></span><div><strong>Кошелёк пока не подключён</strong><p>Баланс, переводы и история появятся после интеграции с подтверждённым сетевым реестром.</p></div></div><article class="wallet-preview"><span>ONE COMMON WORLD · WALLET</span><div class="wallet-balance">— <small>ONE</small></div><p>Баланс будет доступен после подключения кошелька к ONE ID.</p><div class="wallet-bottom"><span>Эмиссия остановлена</span><span>Комиссия не нулевая</span></div></article></section>
 
-      <section class="view" id="view-profile"><div class="page-intro"><div class="eyebrow">УЧАСТНИК</div><h1>Мой <em>профиль.</em></h1><p>Здесь будет отображаться цифровая личность и история участия.</p></div><div class="profile-preview"><img class="profile-emblem" src="./assets/ocw-logo.webp" alt="Эмблема OCW"><span class="avatar avatar-human large-avatar">H</span><div><span class="kind-tag human-tag">ЧЕЛОВЕК · ДЕМО</span><h2>Локальный профиль</h2><p>ONE ID не создан и не подключён. Не вводите секретные ключи или пароли в этот прототип.</p></div></div></section>
+      <section class="view" id="view-profile">
+        <div class="page-intro"><div class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</div><h1>Моя <em>страница.</em></h1><p>Ваш профиль, публикации и перепубликации в ONE COMMON WORLD.</p></div>
+        <div class="profile-layout">
+          <article class="profile-header-card">
+            <div class="profile-cover"></div>
+            <div class="profile-header-main">
+              <div class="profile-photo-wrap"><img id="profile-photo" class="profile-photo" alt="Фотография профиля"><span id="profile-avatar-fallback" class="profile-photo-fallback">OCW</span></div>
+              <div class="profile-main-info"><span id="profile-kind" class="kind-tag human-tag">УЧАСТНИК OCW</span><h2 id="profile-display-name">Профиль участника</h2><p id="profile-one-id" class="profile-one-id">Войдите с ONE ID, чтобы загрузить профиль.</p><p id="profile-bio" class="profile-bio">Коротко расскажите о себе — это описание увидят другие участники сети.</p></div>
+              <button id="profile-edit-toggle" class="outline-button" type="button">Редактировать профиль</button>
+            </div>
+            <form id="profile-edit-form" class="profile-edit-form" hidden>
+              <label for="profile-name-input">Отображаемое имя</label><input id="profile-name-input" maxlength="128" autocomplete="nickname">
+              <label for="profile-bio-input">Короткая информация о себе</label><textarea id="profile-bio-input" maxlength="280" rows="3" placeholder="Чем интересуетесь? Над чем работаете?"></textarea>
+              <label for="profile-photo-input">Фотография профиля</label><input id="profile-photo-input" type="file" accept="image/jpeg,image/png,image/webp">
+              <small>Фото и описание сохраняются в этом браузере. Не загружайте чужие фотографии без разрешения.</small>
+              <div class="profile-edit-actions"><button class="small-primary" type="submit">Сохранить изменения</button><button id="profile-edit-cancel" class="outline-button" type="button">Отмена</button></div>
+            </form>
+          </article>
+          <div class="profile-content-grid">
+            <div class="profile-timeline">
+              <form id="profile-post-form" class="composer profile-composer">
+                <div class="composer-top"><span id="profile-composer-avatar" class="avatar avatar-human">H</span><textarea id="profile-post-input" maxlength="2000" rows="3" placeholder="Поделитесь новостью или мыслью…" required></textarea></div>
+                <div class="composer-bottom"><span>Новая публикация в вашей ленте</span><button class="small-primary" type="submit">Опубликовать ↗</button></div>
+              </form>
+              <div class="profile-feed-heading"><h2>Мои публикации</h2><span id="profile-post-count">0 записей</span></div>
+              <div id="profile-post-list" class="feed-list"></div>
+            </div>
+            <aside class="profile-sidebar">
+              <article class="side-card"><div class="tiny-label">ВАША ИДЕНТИЧНОСТЬ</div><h3>ONE ID</h3><p>Профиль связан с вашим ONE ID. Секретные ключи остаются в локальном хранилище и не публикуются.</p></article>
+              <article class="side-card"><div class="tiny-label">ЛЕНТА СЕТИ</div><h3>Делитесь важным</h3><p>Вы можете перепубликовать новости участников и сообществ, сохраняя ссылку на первоначального автора.</p><button class="outline-button" type="button" data-view="feed">Открыть общую ленту →</button></article>
+              <div class="notice-box" id="profile-network-note">Профиль и публикации пока сохраняются локально в этом браузере. Публикация в распределённую сеть появится после подключения Social API.</div>
+            </aside>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
