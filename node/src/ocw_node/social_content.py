@@ -203,8 +203,6 @@ class BFTSocialContentRegistry:
                         actor_row is not None and actor_row["status"]=="active" and actor_row["role"]=="admin")
                     actor_is_moderator=(actor_row is not None and actor_row["status"]=="active"
                                         and actor_row["role"]=="moderator")
-                    if event["revision"]!=expected_revision:
-                        raise SocialContentError("community membership revision is stale or out of sequence")
                     if target==group["creator_one_id"] and action in {"remove","demote","promote"}:
                         raise SocialContentError("community creator membership is immutable")
                     if action=="join":
