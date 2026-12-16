@@ -403,16 +403,25 @@ class BFTSocialContentService:
             except Exception:
                 continue
         return None
-    def communities(self,limit=50):
+    def communities(self,requester_one_id,limit=50):
         self._fresh()
-        return {"items":self.node.social_content_registry.communities_feed(limit),
+        return {"items":self.node.social_content_registry.communities_feed(limit, requester_one_id),
                 "source":"bft_finalized_community_projection"}
-    def community_members(self,community_id):
+    def _require_community_read(self,community_id,requester_one_id):
+        details=self.node.social_content_registry.community_details(community_id)
+        if details is None: raise LookupError("community_not_found")
+        if details["event"]["rules"]["visibility"]=="private":
+            members=self.node.social_content_registry.community_members(community_id)
+            if not any(item["member_one_id"]==requester_one_id and item["status"]=="active" for item in members):
+                raise PermissionError("private_community_membership_required")
+    def community_members(self,community_id,requester_one_id):
         self._fresh()
+        self._require_community_read(community_id,requester_one_id)
         return {"items":self.node.social_content_registry.community_members(community_id),
                 "source":"bft_finalized_community_membership"}
-    def community_feed(self,community_id,limit=50):
+    def community_feed(self,community_id,limit=50,requester_one_id=None):
         self._fresh()
+        self._require_community_read(community_id,requester_one_id)
         return {"items":self.node.social_content_registry.community_feed(community_id,limit),
                 "source":"bft_finalized_community_posts"}
 
@@ -1158,11 +1167,11 @@ def make_handler(allowed_origins: set[str], status_provider: Callable[[], dict[s
                         result=social.publish(one_id,payload.get("event"))
                         self._send(201,result)
                     elif path=="/v1/communities/list":
-                        self._send(200,social.communities(payload.get("limit",50)))
+                        self._send(200,social.communities(one_id,payload.get("limit",50)))
                     elif path=="/v1/communities/members":
-                        self._send(200,social.community_members(payload.get("community_id")))
+                        self._send(200,social.community_members(payload.get("community_id"),one_id))
                     elif path=="/v1/communities/feed":
-                        self._send(200,social.community_feed(payload.get("community_id"),payload.get("limit",50)))
+                        self._send(200,social.community_feed(payload.get("community_id"),payload.get("limit",50),one_id))
                     else:
                         self._send(404,{"error":"not_found"})
                 elif path.startswith("/v1/messaging/"):
