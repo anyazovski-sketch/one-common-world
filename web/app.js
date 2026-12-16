@@ -149,7 +149,7 @@
     if(!profileData.oneId || !window.OCWIdentity) {notify("Сначала войдите с ONE ID.");return;}
     const unsigned={protocol:"ocw-social-event",version:1,kind:"post",post_id:crypto.randomUUID().replace(/-/g,"_"),author_one_id:profileData.oneId,created_at:Math.floor(Date.now()/1000),body:value,attachments:[],visibility:"public"};
     try {
-      const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-POST-V1\\n",unsigned);
+      const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-POST-V1\n",unsigned);
       const eventPayload={...unsigned,signature};
       const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/events/publish",{method:"POST",body:{event:eventPayload}});
       profilePosts.unshift({id:unsigned.post_id,author:profileData.displayName,text:value,createdAt:new Date(unsigned.created_at*1000).toISOString(),repost:false,network:true});
