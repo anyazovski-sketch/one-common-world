@@ -223,3 +223,34 @@ def test_community_membership_requires_sequential_revisions_and_admin_governance
     remove_creator_digest = value_digest(remove_creator)
     with pytest.raises(SocialContentError, match="creator membership is immutable"):
         store.validate_consensus_command(1, 5, remove_creator, remove_creator_digest)
+
+
+def test_private_community_posts_are_hidden_and_cannot_be_reposted(tmp_path):
+    creator, creator_key = identity()
+    outsider, outsider_key = identity()
+    class MultiRegistry:
+        def get_current(self, one_id):
+            return {creator["one_id"]: creator, outsider["one_id"]: outsider}.get(one_id)
+    store = BFTSocialContentRegistry(tmp_path / "private-community.sqlite3", MultiRegistry())
+    created = signed_event(creator_key, b"OCW-COMMUNITY-CREATE-V1\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_create",
+        "community_id": "private_community_identifier_01", "author_one_id": creator["one_id"],
+        "created_at": 100, "name": "Private Space", "description": "",
+        "rules": {"visibility": "private", "join_policy": "invite", "governance": "creator_admin"}})
+    create_cmd = command(creator, created, "community.create", "private_community_cmd_01")
+    store.apply_consensus_command(1, 1, create_cmd, value_digest(create_cmd))
+    post = signed_event(creator_key, b"OCW-COMMUNITY-POST-V1\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_post",
+        "post_id": "private_community_post_01", "community_id": created["community_id"],
+        "author_one_id": creator["one_id"], "created_at": 101,
+        "body": "Private message", "attachments": []})
+    post_cmd = command(creator, post, "community.post.publish", "private_community_cmd_02")
+    store.apply_consensus_command(1, 2, post_cmd, value_digest(post_cmd))
+    assert all(item["event"]["post_id"] != post["post_id"] for item in store.feed())
+    repost = signed_event(outsider_key, REPOST_DOMAIN, {
+        "protocol": "ocw-social-event", "version": 1, "kind": "repost",
+        "repost_id": "private_repost_identifier_01", "author_one_id": outsider["one_id"],
+        "original_post_id": post["post_id"], "created_at": 102, "commentary": ""})
+    repost_cmd = command(outsider, repost, "social.post.repost", "private_community_cmd_03")
+    with pytest.raises(SocialContentError, match="public community"):
+        store.validate_consensus_command(1, 3, repost_cmd, value_digest(repost_cmd))
