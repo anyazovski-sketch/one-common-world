@@ -234,7 +234,7 @@
       card.append(proof);posts.append(card);
     });
     const memberList=document.getElementById("community-member-list");memberList.replaceChildren();
-    const canManage=!!mine&&mine.status==="active"&&mine.role==="admin";const canApprove=!!mine&&mine.status==="active"&&(mine.role==="admin"||mine.role==="moderator");
+    const canManage=!!mine&&mine.status==="active"&&mine.role==="admin";document.getElementById("community-invite-panel").hidden=!canManage;const canApprove=!!mine&&mine.status==="active"&&(mine.role==="admin"||mine.role==="moderator");
     (membersResult.items||[]).forEach(member=>{
       const row=document.createElement("div");row.className="community-member-row";
       const label=document.createElement("span");label.textContent=member.member_one_id+" · "+member.role+" · "+member.status;row.append(label);
@@ -253,6 +253,15 @@
       memberList.append(row);
     });
   }
+  document.getElementById("community-invite-button").addEventListener("click",async()=>{
+    if(!selectedCommunity)return;
+    const target=document.getElementById("community-invite-one-id").value.trim();
+    if(target.length<4||target.length>128){notify("Укажите корректный ONE ID.");return;}
+    const current=(await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/communities/members",{method:"POST",body:{community_id:selectedCommunity.community_id}})).items||[];
+    const existing=current.find(item=>item.member_one_id===target);
+    await submitMembershipAction(target,"invite","member",(existing?.revision||0)+1);
+    document.getElementById("community-invite-one-id").value="";
+  });
   async function submitMembershipAction(target,action,role,revision){
     if(!selectedCommunity)return;
     const unsigned={protocol:"ocw-social-event",version:1,kind:"community_member",
