@@ -68,6 +68,20 @@ def test_social_http_routes_require_one_id_session_and_signed_request():
                     "source": "bft_finalized_social_projection"}
         def profile(self, one_id):
             return {"identity": document, "profile": None}
+        def communities(self, requester_one_id, limit=50):
+            return {"items": [{"community_id": "community_api_test_01",
+                               "event": {"name": "API Community"}, "members": 1}],
+                    "source": "bft_finalized_community_projection"}
+        def community_members(self, community_id, requester_one_id):
+            return {"items": [{"member_one_id": requester_one_id,
+                               "role": "admin", "status": "active", "revision": 1}],
+                    "source": "bft_finalized_community_membership"}
+        def community_feed(self, community_id, limit=50, requester_one_id=None):
+            return {"items": [{"event": {"kind": "community_post",
+                                         "community_id": community_id,
+                                         "post_id": "community_post_api_01"},
+                               "commit": {"height": 13}}],
+                    "source": "bft_finalized_community_posts"}
     server = create_server(port=0, identity_auth=auth, social=Social())
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -107,6 +121,18 @@ def test_social_http_routes_require_one_id_session_and_signed_request():
             assert response.status == 200
             assert feed["source"] == "bft_finalized_social_projection"
             assert feed["items"][0]["commit"]["height"] == 12
+        status, communities = post("/v1/communities/list", {"limit": 20},
+                                    "community-list-nonce-0003")
+        assert status == 200 and communities["items"][0]["community_id"] == "community_api_test_01"
+        status, members = post("/v1/communities/members",
+                               {"community_id": "community_api_test_01"},
+                               "community-members-nonce-0004")
+        assert status == 200 and members["items"][0]["revision"] == 1
+        status, community_feed = post("/v1/communities/feed",
+                                      {"community_id": "community_api_test_01", "limit": 20},
+                                      "community-feed-nonce-0005")
+        assert status == 200 and community_feed["items"][0]["commit"]["height"] == 13
+
         request = urllib.request.Request(
             f"http://127.0.0.1:{server.server_port}/v1/social/feed",
             data=json.dumps(feed_body).encode("utf-8"),
