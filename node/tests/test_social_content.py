@@ -216,16 +216,15 @@ def test_community_membership_requires_sequential_revisions_and_admin_governance
     assert next(row for row in store.community_members(created["community_id"])
                 if row["member_one_id"] == member["one_id"])["role"] == "moderator"
 
-    remove_creator, remove_creator_digest = membership("remove", 2, "community_revision_cmd_06")
-    remove_creator["event"]["target_one_id"] = creator["one_id"]
-    # Re-signing with the creator key preserves the creator as the event author.
-    unsigned = {key: value for key, value in remove_creator["event"].items() if key != "signature"}
-    remove_creator["event"]["signature"] = b64(creator_key.sign(
-        b"OCW-COMMUNITY-MEMBER-V1\n" + rfc8785.dumps(unsigned)))
-    remove_creator["identity_document"] = creator
-    remove_creator_digest = value_digest(remove_creator)
+    remove_creator_event = signed_event(creator_key, b"OCW-COMMUNITY-MEMBER-V1\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_member",
+        "membership_id": "membership_revision_06", "community_id": created["community_id"],
+        "author_one_id": creator["one_id"], "target_one_id": creator["one_id"],
+        "action": "remove", "role": "member", "revision": 2, "created_at": 102})
+    remove_creator = command(creator, remove_creator_event, "community.membership",
+                             "community_revision_cmd_06")
     with pytest.raises(SocialContentError, match="creator membership is immutable"):
-        store.validate_consensus_command(1, 5, remove_creator, remove_creator_digest)
+        store.validate_consensus_command(1, 5, remove_creator, value_digest(remove_creator))
 
 
 def test_private_community_posts_are_hidden_and_cannot_be_reposted(tmp_path):
