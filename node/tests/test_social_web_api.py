@@ -19,7 +19,7 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
-def _signed_request(key, one_id, path, body, nonce):
+def _signed_request(key, one_id, path, body, nonce, access_token):
     timestamp = int(time.time())
     body_hash = _b64(hashlib.sha256(rfc8785.dumps(body)).digest())
     statement = {
@@ -29,7 +29,7 @@ def _signed_request(key, one_id, path, body, nonce):
     signature = _b64(key.sign(
         IdentityLoginService.REQUEST_DOMAIN + rfc8785.dumps(statement)))
     return {
-        "Authorization": "Bearer " + token,
+        "Authorization": "Bearer " + access_token,
         "Content-Type": "application/json",
         "X-OCW-Request-Method": "POST",
         "X-OCW-Request-Path": path,
@@ -73,7 +73,7 @@ def test_social_http_routes_require_one_id_session_and_signed_request():
     thread.start()
     try:
         def post(path, body, nonce):
-            headers = _signed_request(controller, document["one_id"], path, body, nonce)
+            headers = _signed_request(controller, document["one_id"], path, body, nonce, token)
             request = urllib.request.Request(
                 f"http://127.0.0.1:{server.server_port}{path}",
                 data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
@@ -97,7 +97,7 @@ def test_social_http_routes_require_one_id_session_and_signed_request():
         feed_body = {"limit": 25}
         feed_headers = _signed_request(
             controller, document["one_id"], "/v1/social/feed", feed_body,
-            "social-feed-nonce-0002")
+            "social-feed-nonce-0002", token)
         request = urllib.request.Request(
             f"http://127.0.0.1:{server.server_port}/v1/social/feed",
             data=json.dumps(feed_body).encode("utf-8"),
