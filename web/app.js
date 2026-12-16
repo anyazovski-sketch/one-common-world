@@ -73,6 +73,7 @@
   let profileIdentity = null;
   let profileData = {displayName:"Участник OCW",bio:"",photo:"",oneId:"",participantType:"human"};
   let profilePosts = [];
+  let networkPosts = [];
   try { profileData = {...profileData, ...JSON.parse(localStorage.getItem(profileStoreKey) || "{}")}; } catch {}
   try { profilePosts = JSON.parse(localStorage.getItem(profilePostsKey) || "[]"); if (!Array.isArray(profilePosts)) profilePosts=[]; } catch { profilePosts=[]; }
   const profilePhoto = document.getElementById("profile-photo");
@@ -88,7 +89,7 @@
     profileFallback.textContent = (profileData.displayName || "OCW").slice(0,2).toUpperCase();
     document.getElementById("profile-composer-avatar").textContent = profileFallback.textContent;
     const list = document.getElementById("profile-post-list"); list.replaceChildren();
-    profilePosts.forEach(post => {
+    [...networkPosts, ...profilePosts].forEach(post => {
       const card=document.createElement("article"); card.className="post-card";
       const author=document.createElement("div"); author.className="post-author";
       const avatar=document.createElement("span"); avatar.className="avatar avatar-human"; avatar.textContent=profileFallback.textContent;
@@ -102,12 +103,31 @@
     document.getElementById("profile-post-count").textContent=profilePosts.length+" записей";
     localStorage.setItem(profileStoreKey,JSON.stringify(profileData)); localStorage.setItem(profilePostsKey,JSON.stringify(profilePosts));
   }
+  async function loadNetworkFeed() {
+    try {
+      const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/feed",{method:"POST",body:{limit:50}});
+      networkPosts=(result.items||[]).map(item=>({
+        id:item.event.post_id||item.event.repost_id,
+        author:item.event.author_one_id,
+        text:item.event.kind==="repost" ? "Перепубликация: "+item.event.original_post_id+(item.event.commentary?" — "+item.event.commentary:"") : item.event.body,
+        createdAt:new Date(item.event.created_at*1000).toISOString(),
+        repost:item.event.kind==="repost",
+        originalAuthor:item.event.kind==="repost" ? item.event.original_post_id : "",
+        network:true
+      }));
+      renderProfile();
+      document.getElementById("profile-network-note").textContent="Лента загружена из BFT-подтверждённых публикаций OCW.";
+    } catch(error) {
+      document.getElementById("profile-network-note").textContent="Общая лента пока недоступна: "+(error.message||"нет связи с BFT Social API")+". Локальные черновики сохранены.";
+    }
+  }
   window.addEventListener("ocw:identity-session", event => {
     profileIdentity = window.OCWIdentity?.getActiveIdentityDocument?.() || null;
     profileData.oneId = event.detail?.oneId || profileIdentity?.one_id || profileData.oneId;
     profileData.displayName = profileIdentity?.display_name || profileData.displayName;
     profileData.participantType = profileIdentity?.participant_type || profileData.participantType;
     renderProfile();
+    loadNetworkFeed();
   });
   document.getElementById("profile-edit-toggle").addEventListener("click",()=>{
     document.getElementById("profile-name-input").value=profileData.displayName;
@@ -124,9 +144,17 @@
     profileData.bio=document.getElementById("profile-bio-input").value.trim();
     document.getElementById("profile-edit-form").hidden=true;renderProfile();notify("Профиль сохранён в этом браузере.");
   });
-  document.getElementById("profile-post-form").addEventListener("submit",event=>{
+  document.getElementById("profile-post-form").addEventListener("submit",async event=>{
     event.preventDefault();const input=document.getElementById("profile-post-input");const value=input.value.trim();if(!value)return;
-    profilePosts.unshift({id:crypto.randomUUID(),author:profileData.displayName,text:value,createdAt:new Date().toISOString(),repost:false});input.value="";renderProfile();notify("Публикация сохранена локально. Отправка в сеть будет подключена с Social API.");
+    if(!profileData.oneId || !window.OCWIdentity) {notify("Сначала войдите с ONE ID.");return;}
+    const unsigned={protocol:"ocw-social-event",version:1,kind:"post",post_id:crypto.randomUUID().replace(/-/g,"_"),author_one_id:profileData.oneId,created_at:Math.floor(Date.now()/1000),body:value,attachments:[],visibility:"public"};
+    try {
+      const signature=await window.OCWIdentity.signProtocol("OCW-SOCIAL-POST-V1\\n",unsigned);
+      const eventPayload={...unsigned,signature};
+      const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/events/publish",{method:"POST",body:{event:eventPayload}});
+      profilePosts.unshift({id:unsigned.post_id,author:profileData.displayName,text:value,createdAt:new Date(unsigned.created_at*1000).toISOString(),repost:false,network:true});
+      input.value="";renderProfile();notify("Публикация подтверждена BFT на высоте "+result.height+".");loadNetworkFeed();
+    } catch(error) {notify("Не удалось опубликовать: "+(error.message||"Social API недоступен")+". Черновик не отправлен.");}
   });
   document.addEventListener("click",event=>{
     const button=event.target.closest(".share-button");if(!button)return;
