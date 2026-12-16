@@ -1,0 +1,186 @@
+"""Deterministic BFT materialized projection for public OCW social events.
+
+This registry is a projection only: callers must invoke validate_consensus_command
+before voting and apply_consensus_command only after a certified BFT commit.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any, Mapping
+
+import rfc8785
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from .bft import value_digest
+from .one_id import _b64d, verify_one_id
+
+POST_DOMAIN = b"OCW-SOCIAL-POST-V1\n"
+REPOST_DOMAIN = b"OCW-SOCIAL-REPOST-V1\n"
+PROFILE_DOMAIN = b"OCW-SOCIAL-PROFILE-V1\n"
+OPERATIONS = {
+    "social.post.publish": ("post", POST_DOMAIN),
+    "social.post.repost": ("repost", REPOST_DOMAIN),
+    "social.profile.update": ("profile", PROFILE_DOMAIN),
+}
+_ID = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+
+
+class SocialContentError(ValueError):
+    """Invalid or inconsistent BFT social-content command."""
+
+
+class BFTSocialContentRegistry:
+    def __init__(self, database: str | Path, identity_registry):
+        if identity_registry is None or not callable(getattr(identity_registry, "get_current", None)):
+            raise SocialContentError("current BFT ONE ID registry is required")
+        self.database = str(database)
+        self.identity_registry = identity_registry
+        Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS social_events(
+              event_id TEXT PRIMARY KEY, kind TEXT NOT NULL, author_one_id TEXT NOT NULL,
+              event_json TEXT NOT NULL, epoch INTEGER NOT NULL, height INTEGER NOT NULL,
+              value_hash TEXT NOT NULL, UNIQUE(epoch,height));
+            CREATE INDEX IF NOT EXISTS social_events_feed
+              ON social_events(kind, height DESC, event_id);
+            CREATE TABLE IF NOT EXISTS social_commands(
+              command_id TEXT PRIMARY KEY, event_id TEXT NOT NULL UNIQUE,
+              epoch INTEGER NOT NULL, height INTEGER NOT NULL, value_hash TEXT NOT NULL);
+            """)
+
+    def _connect(self):
+        db=sqlite3.connect(self.database,timeout=30,isolation_level=None)
+        db.row_factory=sqlite3.Row
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    @staticmethod
+    def _decode_signature(value):
+        if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_-]{86}",value):
+            raise SocialContentError("event signature must be canonical base64url Ed25519")
+        raw=base64.urlsafe_b64decode(value+"==")
+        if len(raw)!=64 or base64.urlsafe_b64encode(raw).rstrip(b"=").decode()!=value:
+            raise SocialContentError("event signature encoding is invalid")
+        return raw
+
+    def _verify_event(self, event, identity):
+        if not isinstance(event,Mapping) or event.get("protocol")!="ocw-social-event" or event.get("version")!=1:
+            raise SocialContentError("unsupported social event")
+        kind=event.get("kind")
+        if kind not in {"post","repost","profile"}:
+            raise SocialContentError("unsupported social event kind")
+        if event.get("author_one_id") != identity.get("one_id"):
+            raise SocialContentError("event author does not match ONE ID")
+        event_id = event.get({"post":"post_id","repost":"repost_id","profile":"author_one_id"}[kind])
+        if kind != "profile" and (not isinstance(event_id,str) or not _ID.fullmatch(event_id)):
+            raise SocialContentError("event identifier is invalid")
+        if kind=="post":
+            if (not isinstance(event.get("body"),str) or not 1<=len(event["body"])<=10000
+                    or event.get("visibility") not in {"public","unlisted"}
+                    or not isinstance(event.get("attachments"),list) or len(event["attachments"])>8):
+                raise SocialContentError("post fields are invalid")
+        elif kind=="repost":
+            if (not isinstance(event.get("original_post_id"),str)
+                    or not _ID.fullmatch(event["original_post_id"])
+                    or not isinstance(event.get("commentary",""),str)
+                    or len(event.get("commentary",""))>2000):
+                raise SocialContentError("repost fields are invalid")
+        else:
+            if (isinstance(event.get("revision"),bool) or not isinstance(event.get("revision"),int)
+                    or event["revision"]<1 or not isinstance(event.get("display_name"),str)
+                    or not 1<=len(event["display_name"])<=128
+                    or not isinstance(event.get("bio"),str) or len(event["bio"])>280):
+                raise SocialContentError("profile fields are invalid")
+        domain=OPERATIONS["social."+kind+(".publish" if kind=="post" else ".repost" if kind=="repost" else ".update")][1]
+        unsigned={key:value for key,value in event.items() if key!="signature"}
+        try:
+            public=Ed25519PublicKey.from_public_bytes(_b64d(identity["controller"]["public_key"],32))
+            public.verify(self._decode_signature(event.get("signature")),domain+rfc8785.dumps(unsigned))
+        except (InvalidSignature,KeyError,TypeError,ValueError) as exc:
+            raise SocialContentError("social event controller signature is invalid") from exc
+        return kind, str(event_id)
+
+    def validate_consensus_command(self, epoch: int, height: int,
+                                   command: Mapping[str,Any], digest: str):
+        if not isinstance(command,Mapping) or set(command)!={"operation","command_id","event","identity_document"}:
+            raise SocialContentError("social BFT command has missing or unknown fields")
+        operation=command["operation"]
+        if operation not in OPERATIONS:
+            raise SocialContentError("unsupported social BFT operation")
+        if not isinstance(command["command_id"],str) or not _ID.fullmatch(command["command_id"]):
+            raise SocialContentError("social command ID is invalid")
+        if value_digest(dict(command))!=digest:
+            raise SocialContentError("social command digest mismatch")
+        identity=command["identity_document"]
+        if not isinstance(identity,Mapping) or not verify_one_id(dict(identity)):
+            raise SocialContentError("social command identity document is invalid")
+        current=self.identity_registry.get_current(identity["one_id"])
+        if not isinstance(current,Mapping) or dict(current)!=dict(identity):
+            raise SocialContentError("social command must use the current BFT-finalized ONE ID")
+        kind,event_id=self._verify_event(command["event"],identity)
+        if OPERATIONS[operation][0]!=kind:
+            raise SocialContentError("social event kind does not match BFT operation")
+        if kind=="repost":
+            with self._connect() as db:
+                original=db.execute("SELECT event_json FROM social_events WHERE event_id=?",(command["event"]["original_post_id"],)).fetchone()
+            if original is None:
+                raise SocialContentError("repost target is not a finalized publication")
+            original_event=json.loads(original["event_json"])
+            if original_event.get("visibility")!="public":
+                raise SocialContentError("only public posts may be reposted")
+        with self._connect() as db:
+            if db.execute("SELECT 1 FROM social_events WHERE event_id=?",(event_id,)).fetchone():
+                raise SocialContentError("social event ID already exists")
+            if db.execute("SELECT 1 FROM social_commands WHERE command_id=?",(command["command_id"],)).fetchone():
+                raise SocialContentError("social command ID already exists")
+        return True
+
+    def apply_consensus_command(self, epoch: int, height: int,
+                                command: Mapping[str,Any], digest: str):
+        self.validate_consensus_command(epoch,height,command,digest)
+        event=command["event"]
+        kind,event_id=self._verify_event(event,command["identity_document"])
+        encoded=rfc8785.dumps(dict(event)).decode("utf-8")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO social_events VALUES(?,?,?,?,?,?,?)",
+                (event_id,kind,event["author_one_id"],encoded,epoch,height,digest))
+            db.execute("INSERT INTO social_commands VALUES(?,?,?,?,?)",
+                (command["command_id"],event_id,epoch,height,digest))
+            db.commit()
+        return {"status":"applied","event_id":event_id,"kind":kind,
+                "epoch":epoch,"height":height,"value_hash":digest}
+
+    def get_event(self,event_id: str):
+        with self._connect() as db:
+            row=db.execute("SELECT event_json,epoch,height,value_hash FROM social_events WHERE event_id=?",(event_id,)).fetchone()
+        if row is None:return None
+        return {"event":json.loads(row["event_json"]),"commit":{"epoch":row["epoch"],"height":row["height"],"value_hash":row["value_hash"]}}
+
+    def feed(self, limit: int=50, before_height: int|None=None):
+        if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=100:
+            raise SocialContentError("feed limit must be between 1 and 100")
+        query="SELECT event_json,epoch,height,value_hash FROM social_events WHERE kind IN ('post','repost')"
+        params=[]
+        if before_height is not None:
+            if isinstance(before_height,bool) or not isinstance(before_height,int) or before_height<1:
+                raise SocialContentError("feed cursor height is invalid")
+            query+=" AND height<?";params.append(before_height)
+        query+=" ORDER BY height DESC,event_id DESC LIMIT ?";params.append(limit)
+        with self._connect() as db: rows=db.execute(query,params).fetchall()
+        return [{"event":json.loads(r["event_json"]),"commit":{"epoch":r["epoch"],"height":r["height"],"value_hash":r["value_hash"]}} for r in rows]
+
+    def profile_events(self, one_id: str):
+        with self._connect() as db:
+            rows=db.execute("SELECT event_json,epoch,height,value_hash FROM social_events WHERE author_one_id=? AND kind='profile' ORDER BY height DESC LIMIT 1",(one_id,)).fetchall()
+        if not rows:return None
+        r=rows[0]
+        return {"event":json.loads(r["event_json"]),"commit":{"epoch":r["epoch"],"height":r["height"],"value_hash":r["value_hash"]}}
