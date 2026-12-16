@@ -67,8 +67,7 @@
 
   document.getElementById("proposal-button").addEventListener("click", () => notify("Подача предложений будет подключена к реестру Конституции на следующем этапе."));
 
-  // Local profile and feed experience. Network publication is intentionally disabled
-  // until the decentralized Social API and authorization rules are available.
+  // Profile, social feed, communities and media use signed ONE ID requests when a live node API is configured.
   const profileStoreKey = "ocw-social-profile-v1";
   const profilePostsKey = "ocw-social-posts-v1";
   let profileIdentity = null;
