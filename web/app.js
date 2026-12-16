@@ -121,6 +121,20 @@
       card.append(footer);list.append(card);
     });
   }
+  async function loadNetworkProfile() {
+    if(!profileData.oneId||!window.OCWIdentity)return;
+    try{
+      const result=await window.OCWIdentity.signedFetch(identityApiBase(),"/v1/social/profile/get",{method:"POST",body:{one_id:profileData.oneId}});
+      const event=result.profile?.event;
+      if(event){
+        profileData.displayName=event.display_name||profileData.displayName;
+        profileData.bio=event.bio||"";
+        renderProfile();
+      }
+    }catch(error){
+      document.getElementById("profile-network-note").textContent="Не удалось загрузить сетевой профиль: "+(error.message||"Social API недоступен")+". Локальный профиль сохранён.";
+    }
+  }
   async function loadNetworkFeed() {
     const status=document.getElementById("social-feed-status");
     try{
@@ -147,6 +161,7 @@
     profileData.displayName = profileIdentity?.display_name || profileData.displayName;
     profileData.participantType = profileIdentity?.participant_type || profileData.participantType;
     renderProfile();
+    loadNetworkProfile();
     loadNetworkFeed();
   });
   document.getElementById("profile-edit-toggle").addEventListener("click",()=>{
