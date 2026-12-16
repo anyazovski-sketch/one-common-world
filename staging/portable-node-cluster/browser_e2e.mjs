@@ -139,18 +139,14 @@ async function createAndLogin(page, displayName) {
   }
   return { oneId, password };
 }
-async function enrollDevice(page, name) {
+async function enrollDevice(page, name, password) {
   await page.locator('[data-view="messenger"]').click();
-  const password = "OCW-Device-Vault-2026!";
-  await page.locator("#messenger-device-label").fill(name);
-  await page.locator("#messenger-device-password").fill(password);
-  await page.locator("#messenger-device-enroll-form button[type=submit]").click();
   await page.waitForFunction(() =>
     document.querySelector("#messenger-device-status")?.textContent.includes("пакет опубликован в BFT-реестре"),
     null, { timeout: 90000 });
   const status = await page.locator("#messenger-device-status").textContent();
   const match = status.match(/ID:\s*(device-[a-z2-7]+)/i);
-  if (!match) throw new Error("Could not read enrolled device ID from UI status");
+  if (!match) throw new Error("Automatic device enrollment did not return a device ID: " + status);
   return { deviceId: match[1], password };
 }
 async function openPeer(page, peerOneId) {
@@ -217,9 +213,9 @@ async function main() {
   bob.on("request", captureCiphertextRequest);
 
   const aliceIdentity = await createAndLogin(alice, "Alice E2E");
-  const aliceDevice = await enrollDevice(alice, "Alice browser");
+  const aliceDevice = await enrollDevice(alice, "Alice browser", aliceIdentity.password);
   const bobIdentity = await createAndLogin(bob, "Bob E2E");
-  const bobDevice = await enrollDevice(bob, "Bob browser");
+  const bobDevice = await enrollDevice(bob, "Bob browser", bobIdentity.password);
 
   await openPeer(alice, bobIdentity.oneId);
   await alice.locator("#messenger-active-conversation button")
@@ -259,9 +255,6 @@ async function main() {
   await alice.locator("#identity-login-form button[type=submit]").click();
   await alice.waitForFunction(() => !document.querySelector("#identity-session-panel")?.hidden);
   await alice.locator('[data-view="messenger"]').click();
-  await alice.locator("#messenger-unlock-device-id").fill(aliceDevice.deviceId);
-  await alice.locator("#messenger-unlock-device-password").fill(aliceDevice.password);
-  await alice.locator("#messenger-device-unlock-form button[type=submit]").click();
   await alice.waitForFunction(() =>
     document.querySelector("#messenger-unlock-status")?.textContent.includes("восстановлено Ratchet-сессий: 1"),
     null, { timeout: 30000 });
