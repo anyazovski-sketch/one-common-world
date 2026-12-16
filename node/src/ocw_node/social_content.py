@@ -158,13 +158,46 @@ class BFTSocialContentRegistry:
         kind,event_id=self._verify_event(command["event"],identity)
         if OPERATIONS[operation][0]!=kind:
             raise SocialContentError("social event kind does not match BFT operation")
+        if kind=="community_create":
+            with self._connect() as db:
+                if db.execute("SELECT 1 FROM communities WHERE community_id=?",
+                              (event["community_id"],)).fetchone():
+                    raise SocialContentError("community ID already exists")
+        elif kind in {"community_member","community_post"}:
+            with self._connect() as db:
+                group=db.execute("SELECT creator_one_id,event_json FROM communities WHERE community_id=?",
+                                 (event["community_id"],)).fetchone()
+                if group is None:
+                    raise SocialContentError("community does not exist")
+                actor=event["author_one_id"]
+                actor_row=db.execute("SELECT role,status FROM community_members WHERE community_id=? AND member_one_id=?",
+                                     (event["community_id"],actor)).fetchone()
+                if kind=="community_post":
+                    if actor_row is None or actor_row["status"]!="active":
+                        raise SocialContentError("only active community members may publish")
+                else:
+                    action=event["action"];target=event["target_one_id"]
+                    rules=json.loads(group["event_json"])["rules"]
+                    is_admin=actor==group["creator_one_id"] or (
+                        actor_row is not None and actor_row["status"]=="active"
+                        and actor_row["role"] in {"admin","moderator"})
+                    if action=="join":
+                        if target!=actor or rules["join_policy"]!="open":
+                            raise SocialContentError("self-join is only allowed for open communities")
+                    elif not is_admin:
+                        raise SocialContentError("community membership change requires an administrator")
+                    if action in {"approve","invite","promote","demote","remove"} and actor!=group["creator_one_id"] and (
+                        actor_row is None or actor_row["role"]!="admin"):
+                        raise SocialContentError("only community admins may manage member roles")
+                    if self.identity_registry.get_current(target) is None:
+                        raise SocialContentError("community member target is not a current ONE ID")
         if kind=="repost":
             with self._connect() as db:
                 original=db.execute("SELECT event_json FROM social_events WHERE event_id=?",(command["event"]["original_post_id"],)).fetchone()
             if original is None:
                 raise SocialContentError("repost target is not a finalized publication")
             original_event=json.loads(original["event_json"])
-            if original_event.get("visibility")!="public":
+            if original_event.get("visibility")!="public" and original_event.get("kind")!="community_post":
                 raise SocialContentError("only public posts may be reposted")
         with self._connect() as db:
             if db.execute("SELECT 1 FROM social_events WHERE event_id=?",(event_id,)).fetchone():
@@ -183,6 +216,27 @@ class BFTSocialContentRegistry:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT INTO social_events VALUES(?,?,?,?,?,?,?)",
                 (event_id,kind,event["author_one_id"],encoded,epoch,height,digest))
+            if kind=="community_create":
+                db.execute("INSERT INTO communities VALUES(?,?,?,?,?)",
+                    (event["community_id"],event["author_one_id"],encoded,epoch,height))
+                db.execute("INSERT INTO community_members VALUES(?,?,?,?,?,?)",
+                    (event["community_id"],event["author_one_id"],"admin","active",epoch,height))
+            elif kind=="community_member":
+                action=event["action"];target=event["target_one_id"]
+                if action=="remove":
+                    db.execute("DELETE FROM community_members WHERE community_id=? AND member_one_id=?",
+                               (event["community_id"],target))
+                else:
+                    group=db.execute("SELECT event_json FROM communities WHERE community_id=?",
+                                     (event["community_id"],)).fetchone()
+                    policy=json.loads(group["event_json"])["rules"]["join_policy"]
+                    status="pending" if action=="join" and policy=="approval" else "active"
+                    role=event.get("role","member")
+                    if action=="demote": role="member"
+                    db.execute("INSERT INTO community_members VALUES(?,?,?,?,?,?) "
+                               "ON CONFLICT(community_id,member_one_id) DO UPDATE SET "
+                               "role=excluded.role,status=excluded.status,updated_epoch=excluded.updated_epoch,updated_height=excluded.updated_height",
+                               (event["community_id"],target,role,status,epoch,height))
             db.execute("INSERT INTO social_commands VALUES(?,?,?,?,?)",
                 (command["command_id"],event_id,epoch,height,digest))
             db.commit()
