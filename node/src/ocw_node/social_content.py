@@ -169,6 +169,7 @@ class BFTSocialContentRegistry:
         kind,event_id=self._verify_event(command["event"],identity)
         if OPERATIONS[operation][0]!=kind:
             raise SocialContentError("social event kind does not match BFT operation")
+        event=command["event"]
         if kind=="community_create":
             with self._connect() as db:
                 if db.execute("SELECT 1 FROM communities WHERE community_id=?",
@@ -269,10 +270,10 @@ class BFTSocialContentRegistry:
     def feed(self, limit: int=50, before_height: int|None=None):
         if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=100:
             raise SocialContentError("feed limit must be between 1 and 100")
-        query=("SELECT event_json,epoch,height,value_hash FROM social_events WHERE "
+        query=("SELECT event_json,epoch,height,value_hash FROM social_events WHERE ("
                "kind IN ('post','repost') OR (kind='community_post' AND "
                "json_extract(event_json,'$.community_id') IN "
-               "(SELECT community_id FROM communities WHERE json_extract(event_json,'$.rules.visibility')='public'))")
+               "(SELECT community_id FROM communities WHERE json_extract(event_json,'$.rules.visibility')='public')))")
         params=[]
         if before_height is not None:
             if isinstance(before_height,bool) or not isinstance(before_height,int) or before_height<1:
