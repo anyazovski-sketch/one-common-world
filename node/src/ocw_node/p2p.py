@@ -180,6 +180,9 @@ class P2PNode:
         self.identity_session_registry = BFTIdentitySessionRegistry(
             registry.database, registry,
             submitter=self.submit_identity_session_command)
+        from .social_content import BFTSocialContentRegistry
+        self.social_content_registry = BFTSocialContentRegistry(
+            str(state_db) + ".social-content-bft.sqlite3", registry)
         from .agent_prekey_bft import BFTAgentPrekeyClaimRegistry
         self.agent_prekey_claims = BFTAgentPrekeyClaimRegistry(
             str(state_db) + ".agent-prekey-claims-bft.sqlite3", registry)
@@ -399,6 +402,12 @@ class P2PNode:
                             self.consensus_engine.members.epoch, height, value, value_digest(value))
                     except Exception as exc:
                         raise P2PError("ONE Messenger prekey command rejected before BFT voting: " + str(exc)) from exc
+                if isinstance(value, Mapping) and value.get("operation") in self.social_content_registry.OPERATIONS:
+                    try:
+                        self.social_content_registry.validate_consensus_command(
+                            self.consensus_engine.members.epoch, height, value, value_digest(value))
+                    except Exception as exc:
+                        raise P2PError("social content command rejected before BFT voting: " + str(exc)) from exc
                 if isinstance(value, Mapping) and value.get("operation") in {
                     "governance.proposal.submit", "governance.ballot.submit",
                     "governance.lifecycle.transition"
@@ -457,6 +466,9 @@ class P2PNode:
                     result = self.identity_session_registry.apply_consensus_command(epoch, height, value, digest)
                 elif operation in self.agent_prekey_claims.OPERATIONS:
                     result = self.agent_prekey_claims.apply_consensus_command(epoch, height, value, digest)
+                elif operation in self.social_content_registry.OPERATIONS:
+                    result = self.social_content_registry.apply_consensus_command(
+                        epoch, height, value, digest)
                 elif operation == "network.genesis":
                     if self.genesis_finalization_store is None:
                         raise P2PError("Genesis finalization store is not configured")
@@ -2142,6 +2154,59 @@ class P2PNode:
                 }
             await asyncio.sleep(0.1)
         raise P2PError("BFT identity session command finality was not observed before timeout")
+
+    async def submit_social_content_command(self, command: Mapping[str, Any],
+                                            finality_timeout: float = 30.0) -> dict[str, Any]:
+        """Submit a signed social event and return only after its exact BFT commit is applied."""
+        if self.consensus_engine is None or self.certificate_store is None:
+            raise P2PError("BFT social content is not available")
+        if not isinstance(command, Mapping) or command.get("operation") not in self.social_content_registry.OPERATIONS:
+            raise P2PError("unsupported BFT social content command")
+        if (isinstance(finality_timeout, bool) or not isinstance(finality_timeout, (int,float))
+                or not 1 <= finality_timeout <= 120):
+            raise P2PError("finality_timeout must be between 1 and 120 seconds")
+        self._require_bootstrap_ready()
+        freshness=await self.require_fresh_bft_state()
+        if not isinstance(freshness,Mapping) or freshness.get("fresh") is not True:
+            raise P2PError("social mutation requires a fresh authenticated BFT quorum")
+        height=self.certificate_store.next_missing_height()
+        digest=value_digest(dict(command))
+        self.social_content_registry.validate_consensus_command(
+            self.consensus_engine.members.epoch,height,command,digest)
+        leader_id=self.consensus_engine.leader(self.consensus_engine._state(height)["view"])
+        if not self.validator_retired and leader_id==self.consensus_engine.validator_id:
+            outbound=self.consensus_engine.propose(height,dict(command))
+            for item in outbound:
+                if self.consensus_peers:
+                    await self.broadcast(self.consensus_peers,"consensus.message",{"message":item})
+        else:
+            if leader_id not in self.consensus_peers:
+                raise P2PError("current BFT leader is not configured as a consensus peer")
+            peer_id=node_id_for_key(self.consensus_engine.members.validators[leader_id])
+            if peer_id not in self.trusted_peers:
+                raise P2PError("current BFT leader P2P identity is not pinned")
+            host,port=self.consensus_peers[leader_id]
+            await self.request(peer_id,host,port,"consensus.propose",
+                               {"height":height,"value":dict(command)})
+        deadline=asyncio.get_running_loop().time()+float(finality_timeout)
+        event=command["event"]
+        event_id=event.get({"post":"post_id","repost":"repost_id","profile":"author_one_id"}[
+            self.social_content_registry.OPERATIONS[command["operation"]][0]])
+        if self.social_content_registry.OPERATIONS[command["operation"]][0]=="profile":
+            event_id=f"{event_id}:profile:{event['revision']}"
+        while asyncio.get_running_loop().time()<deadline:
+            stored=self.social_content_registry.get_event(event_id)
+            if stored is not None and stored["commit"]["height"]==height:
+                certs=self.certificate_store.export_range(height,1)
+                certificate=next((item for item in certs if item.get("height")==height
+                                  and item.get("value")==dict(command)),None)
+                if certificate is None:
+                    raise P2PError("social projection changed without its matching BFT commit certificate")
+                return {"status":"finalized","event_id":event_id,"epoch":certificate["epoch"],
+                        "height":height,"value_hash":certificate["value_hash"],
+                        "certificate":certificate}
+            await asyncio.sleep(0.1)
+        raise P2PError("social event was proposed but BFT finality was not observed")
 
     async def submit_agent_prekey_claim(self, command: Mapping[str, Any],
                                          finality_timeout: float = 30.0) -> dict[str, Any]:
