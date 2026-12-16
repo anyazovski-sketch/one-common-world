@@ -97,8 +97,12 @@
       const details=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("span");
       name.textContent=post.author||profileData.displayName;meta.textContent=(post.repost?"Перепубликация · ":"Публикация · ")+new Date(post.createdAt).toLocaleString("ru-RU");
       details.append(name,meta);author.append(avatar,details);card.append(author);
-      if(post.repost){const source=document.createElement("p");source.className="repost-source";source.textContent="Исходная публикация: "+(post.originalPostId||"недоступна");card.append(source);}
-      const body=document.createElement("p");body.textContent=post.text;card.append(body);
+      if(post.repost){
+        const source=document.createElement("p");source.className="repost-source";source.textContent="Перепубликация · исходный автор: "+(post.originalCommunityName||post.originalAuthorOneId||post.originalPostId||"недоступно");card.append(source);
+        if(post.text){const commentary=document.createElement("p");commentary.textContent=post.text;card.append(commentary);}
+        if(post.originalText){const original=document.createElement("blockquote");original.className="repost-original";original.textContent=post.originalText;card.append(original);}
+      }else{const body=document.createElement("p");body.textContent=post.text;card.append(body);}
+      (post.repost?(post.originalAttachments||[]):(post.attachments||[])).forEach(media=>{if(!media.sha256)return;const img=document.createElement("img");img.className="post-media";img.loading="lazy";img.alt="Изображение публикации";img.src=identityApiBase()+"/v1/media/"+media.sha256;card.append(img);});
       const footer=document.createElement("div");footer.className="post-footer";const label=document.createElement("span");label.textContent=post.network?"Подтверждено BFT":"Локальный черновик";footer.append(label);card.append(footer);list.append(card);
     });
     document.getElementById("profile-post-count").textContent=(ownNetwork.length+profilePosts.filter(post=>!post.network).length)+" записей";
