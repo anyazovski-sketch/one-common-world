@@ -104,3 +104,64 @@ def test_social_profile_revisions_are_distinct(tmp_path):
         cmd=command(document,event,"social.profile.update",f"command_identifier_000{revision+4}")
         store.apply_consensus_command(1,revision,cmd,value_digest(cmd))
     assert store.profile_events(document["one_id"])["event"]["display_name"] == "Second"
+
+
+def test_bft_community_creation_open_membership_and_member_publication(tmp_path):
+    creator, creator_key = identity()
+    member, member_key = identity()
+    class MultiRegistry:
+        def get_current(self, one_id):
+            return {creator["one_id"]: creator, member["one_id"]: member}.get(one_id)
+    store = BFTSocialContentRegistry(tmp_path / "communities.sqlite3", MultiRegistry())
+
+    created = signed_event(creator_key, b"OCW-COMMUNITY-CREATE-V1\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_create",
+        "community_id": "community_identifier_001", "author_one_id": creator["one_id"],
+        "created_at": 100, "name": "Open Commons", "description": "A public community",
+        "rules": {"visibility": "public", "join_policy": "open", "governance": "creator_admin"}})
+    create_cmd = command(creator, created, "community.create", "community_command_0001")
+    store.apply_consensus_command(1, 1, create_cmd, value_digest(create_cmd))
+
+    joined = signed_event(member_key, b"OCW-COMMUNITY-MEMBER-V1\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_member",
+        "membership_id": "membership_identifier_001", "community_id": created["community_id"],
+        "author_one_id": member["one_id"], "target_one_id": member["one_id"],
+        "action": "join", "role": "member", "revision": 1, "created_at": 101})
+    join_cmd = command(member, joined, "community.membership", "community_command_0002")
+    store.apply_consensus_command(1, 2, join_cmd, value_digest(join_cmd))
+    assert {row["member_one_id"] for row in store.community_members(created["community_id"])} == {
+        creator["one_id"], member["one_id"]}
+
+    post = signed_event(member_key, b"OCW-COMMUNITY-POST-V1\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_post",
+        "post_id": "community_post_identifier_1", "community_id": created["community_id"],
+        "author_one_id": member["one_id"], "created_at": 102,
+        "body": "Hello community", "attachments": []})
+    post_cmd = command(member, post, "community.post.publish", "community_command_0003")
+    store.apply_consensus_command(1, 3, post_cmd, value_digest(post_cmd))
+    assert store.community_feed(created["community_id"])[0]["event"] == post
+    assert len(store.communities_feed()) == 1
+
+
+def test_nonmember_cannot_publish_to_community(tmp_path):
+    creator, creator_key = identity()
+    outsider, outsider_key = identity()
+    class MultiRegistry:
+        def get_current(self, one_id):
+            return {creator["one_id"]: creator, outsider["one_id"]: outsider}.get(one_id)
+    store = BFTSocialContentRegistry(tmp_path / "communities.sqlite3", MultiRegistry())
+    created = signed_event(creator_key, b"OCW-COMMUNITY-CREATE-V1\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_create",
+        "community_id": "community_identifier_002", "author_one_id": creator["one_id"],
+        "created_at": 100, "name": "Members Only", "description": "",
+        "rules": {"visibility": "public", "join_policy": "invite", "governance": "creator_admin"}})
+    cmd = command(creator, created, "community.create", "community_command_0011")
+    store.apply_consensus_command(1, 1, cmd, value_digest(cmd))
+    post = signed_event(outsider_key, b"OCW-COMMUNITY-POST-V1\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_post",
+        "post_id": "community_post_identifier_2", "community_id": created["community_id"],
+        "author_one_id": outsider["one_id"], "created_at": 101,
+        "body": "Unauthorized", "attachments": []})
+    cmd = command(outsider, post, "community.post.publish", "community_command_0012")
+    with pytest.raises(SocialContentError, match="active community members"):
+        store.validate_consensus_command(1, 2, cmd, value_digest(cmd))
