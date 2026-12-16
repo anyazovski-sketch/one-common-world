@@ -42,7 +42,7 @@ window.OCW_CONFIG = {
 
 Не указывайте приватные ключи, пароли или токены в этом файле: он публикуется
 вместе со статическим сайтом. API предоставляет health, BFT freshness и
-BFT-gated ONE ID registration. Социальные публикации и кошелёк пока не подключены.
+BFT-gated ONE ID registration. Social posts, reposts and profile updates are implemented through signed ONE ID requests and BFT-finalized commands. The wallet remains a placeholder.
 
 
 ## ONE ID browser vault, registration and login
@@ -63,7 +63,7 @@ The browser vault format is currently separate from the local CLI's encrypted PE
 
 Login requests a one-time challenge from `POST /v1/identity/login/challenge`, signs the RFC 8785 canonical challenge bytes with the locally unlocked non-extractable key, and submits the signature to `POST /v1/identity/login/verify`. The returned bearer token stays in JavaScript memory only; it is not written to localStorage, sessionStorage, cookies, or IndexedDB. A reload requires a new login. The node stores only the token hash in its local materialized view after `identity.session.create` reaches BFT finality. Every validator applies the same certified command; a second node can validate the token after synchronizing that commit and confirming a fresh quorum. Browser logout submits `identity.session.revoke` through BFT, so revocation propagates with the certified commit stream.
 
-Authenticated requests are signed over ONE ID, HTTP method, exact API path, SHA-256 digest of the canonical JSON body, timestamp and a random nonce. The node verifies the signature against the current BFT registry document, requires fresh BFT state, enforces a 60-second timestamp window and rejects replayed nonces. The browser runs a signed proof request after login. One-use request nonces are committed as `identity.session.nonce.consume` commands and materialized on every validator. A duplicate nonce produces the same deterministic replay rejection on all replicas. The local SQLite database is a materialized view of the BFT log, not an independently authoritative session store. Future state-changing API handlers must call the same signed-request verifier before applying side effects; this stage does not yet add social-post or wallet endpoints.
+Authenticated requests are signed over ONE ID, HTTP method, exact API path, SHA-256 digest of the canonical JSON body, timestamp and a random nonce. The node verifies the signature against the current BFT registry document, requires fresh BFT state, enforces a 60-second timestamp window and rejects replayed nonces. The browser runs a signed proof request after login. One-use request nonces are committed as `identity.session.nonce.consume` commands and materialized on every validator. A duplicate nonce produces the same deterministic replay rejection on all replicas. The local SQLite database is a materialized view of the BFT log, not an independently authoritative session store. Social post, repost and profile-update handlers use the same signed-request verifier before submitting BFT commands. Each event is signed by the current ONE ID controller key, validated against the current BFT identity document, committed through consensus, and exposed from a deterministic local projection. The projection is not authoritative without a fresh BFT quorum.
 
 ### 2-of-3 ONE ID recovery
 
