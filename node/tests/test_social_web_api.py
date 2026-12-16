@@ -58,6 +58,8 @@ def test_social_http_routes_require_one_id_session_and_signed_request():
             auth.DOMAIN + rfc8785.dumps(challenge["challenge"]))))["access_token"]
 
     published = []
+    media_bytes = b"\\xff\\xd8\\xff" + b"api-media-fixture"
+    media_digest = hashlib.sha256(media_bytes).hexdigest()
     class Social:
         def publish(self, one_id, event):
             published.append((one_id, event))
@@ -82,6 +84,14 @@ def test_social_http_routes_require_one_id_session_and_signed_request():
                                          "post_id": "community_post_api_01"},
                                "commit": {"height": 13}}],
                     "source": "bft_finalized_community_posts"}
+        def upload_media(self, encoded, mime):
+            raw = base64.urlsafe_b64decode(encoded + "=" * ((4 - len(encoded) % 4) % 4))
+            assert raw == media_bytes and mime == "image/jpeg"
+            return {"sha256": media_digest, "mime": mime, "size": len(raw),
+                    "uri": "ocw-media://sha256/" + media_digest,
+                    "replicas": 2, "replica_nodes": ["validator-b"]}
+        def media_bytes(self, digest):
+            return (media_bytes, "image/jpeg") if digest == media_digest else None
     server = create_server(port=0, identity_auth=auth, social=Social())
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -132,6 +142,14 @@ def test_social_http_routes_require_one_id_session_and_signed_request():
                                       {"community_id": "community_api_test_01", "limit": 20},
                                       "community-feed-nonce-0005")
         assert status == 200 and community_feed["items"][0]["commit"]["height"] == 13
+        media_payload = {"data": _b64(media_bytes), "mime": "image/jpeg"}
+        status, uploaded = post("/v1/media/upload", media_payload, "media-upload-nonce-0006")
+        assert status == 201 and uploaded["sha256"] == media_digest and uploaded["replicas"] == 2
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{server.server_port}/v1/media/{media_digest}", timeout=3) as response:
+            assert response.status == 200
+            assert response.headers["Content-Type"] == "image/jpeg"
+            assert response.read() == media_bytes
 
         request = urllib.request.Request(
             f"http://127.0.0.1:{server.server_port}/v1/social/feed",
