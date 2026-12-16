@@ -1,4 +1,5 @@
 import asyncio
+import asyncio
 import hashlib
 from types import SimpleNamespace
 
@@ -43,8 +44,7 @@ def test_replica_import_checks_content_address(tmp_path):
     assert result["size"] == len(PNG)
 
 
-@pytest.mark.asyncio
-async def test_media_blob_replication_requires_two_verified_peer_copies():
+def test_media_blob_replication_requires_two_verified_peer_copies():
     from types import SimpleNamespace
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from ocw_node.p2p import P2PNode, node_id_for_key
@@ -69,15 +69,14 @@ async def test_media_blob_replication_requires_two_verified_peer_copies():
                        peer_ids[1]: keys[1].public_key()},
         request=request,
     )
-    result = await P2PNode.replicate_media_blob(
-        fake_node, digest, data, "image/png", required_replicas=3)
+    result = asyncio.run(P2PNode.replicate_media_blob(
+        fake_node, digest, data, "image/png", required_replicas=3))
     assert result["replicas"] == 3
     assert len(calls) == 2
     assert all(call[1] == "media.put" and call[2] == digest for call in calls)
 
 
-@pytest.mark.asyncio
-async def test_media_blob_replication_fails_closed_without_required_replicas():
+def test_media_blob_replication_fails_closed_without_required_replicas():
     from types import SimpleNamespace
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from ocw_node.p2p import P2PError, P2PNode, node_id_for_key
@@ -98,8 +97,8 @@ async def test_media_blob_replication_fails_closed_without_required_replicas():
         request=request,
     )
     with pytest.raises(P2PError, match="replication quorum"):
-        await P2PNode.replicate_media_blob(
-            fake_node, digest, data, "image/png", required_replicas=2)
+        asyncio.run(P2PNode.replicate_media_blob(
+            fake_node, digest, data, "image/png", required_replicas=2))
 
 
 def test_p2p_media_replication_requires_a_pinned_peer_ack(tmp_path):
