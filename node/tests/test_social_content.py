@@ -7,6 +7,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ocw_node.one_id import create_one_id
 from ocw_node.bft import value_digest
+from ocw_node.media_store import ContentAddressedMediaStore
 from ocw_node.social_content import (
     BFTSocialContentRegistry, POST_DOMAIN, REPOST_DOMAIN, PROFILE_DOMAIN,
     SocialContentError,
@@ -258,3 +259,71 @@ def test_private_community_posts_are_hidden_and_cannot_be_reposted(tmp_path):
     repost_cmd = command(outsider, repost, "social.post.repost", "private_community_cmd_03")
     with pytest.raises(SocialContentError, match="public community"):
         store.validate_consensus_command(1, 3, repost_cmd, value_digest(repost_cmd))
+
+
+
+def test_end_to_end_alice_community_bob_photo_post_alice_repost_second_node_fetch(tmp_path):
+    """Cross-component social scenario with two independent media-node stores."""
+    alice, alice_key = identity()
+    bob, bob_key = identity()
+
+    class MultiRegistry:
+        def get_current(self, one_id):
+            return {alice["one_id"]: alice, bob["one_id"]: bob}.get(one_id)
+
+    social = BFTSocialContentRegistry(tmp_path / "social-e2e.sqlite3", MultiRegistry())
+    node_a_media = ContentAddressedMediaStore(tmp_path / "node-a-media")
+    node_b_media = ContentAddressedMediaStore(tmp_path / "node-b-media")
+
+    # Alice uploads an image to node A; the BFT community post references its digest.
+    photo = b"\\xff\\xd8\\xff" + b"OCW-E2E-JPEG-FIXTURE"
+    uploaded = node_a_media.put(photo, "image/jpeg")
+    digest = uploaded["sha256"]
+    assert node_a_media.get(digest) == (photo, "image/jpeg")
+
+    community = signed_event(alice_key, b"OCW-COMMUNITY-CREATE-V1\\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_create",
+        "community_id": "alice_community_e2e_0001", "author_one_id": alice["one_id"],
+        "created_at": 1000, "name": "Alice's OCW Community", "description": "E2E test",
+        "rules": {"visibility": "public", "join_policy": "open", "governance": "creator_admin"}})
+    create_cmd = command(alice, community, "community.create", "alice_e2e_create_0001")
+    social.apply_consensus_command(1, 1, create_cmd, value_digest(create_cmd))
+
+    joined = signed_event(bob_key, b"OCW-COMMUNITY-MEMBER-V1\\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_member",
+        "membership_id": "bob_community_e2e_join_01", "community_id": community["community_id"],
+        "author_one_id": bob["one_id"], "target_one_id": bob["one_id"],
+        "action": "join", "role": "member", "revision": 1, "created_at": 1001})
+    join_cmd = command(bob, joined, "community.membership", "bob_e2e_join_0001")
+    social.apply_consensus_command(1, 2, join_cmd, value_digest(join_cmd))
+
+    attachment = {"sha256": digest, "mime": "image/jpeg", "size": len(photo)}
+    bob_post = signed_event(bob_key, b"OCW-COMMUNITY-POST-V1\\n", {
+        "protocol": "ocw-social-event", "version": 1, "kind": "community_post",
+        "post_id": "bob_photo_news_e2e_0001", "community_id": community["community_id"],
+        "author_one_id": bob["one_id"], "created_at": 1002,
+        "body": "Bob's first photo news in Alice's community", "attachments": [attachment]})
+    post_cmd = command(bob, bob_post, "community.post.publish", "bob_e2e_post_0001")
+    social.apply_consensus_command(1, 3, post_cmd, value_digest(post_cmd))
+
+    repost = signed_event(alice_key, REPOST_DOMAIN, {
+        "protocol": "ocw-social-event", "version": 1, "kind": "repost",
+        "repost_id": "alice_repost_bob_photo_e2e_01", "author_one_id": alice["one_id"],
+        "original_post_id": bob_post["post_id"], "created_at": 1003,
+        "commentary": "Sharing Bob's news"})
+    repost_cmd = command(alice, repost, "social.post.repost", "alice_e2e_repost_0001")
+    social.apply_consensus_command(1, 4, repost_cmd, value_digest(repost_cmd))
+
+    feed = social.feed()
+    assert [item["event"]["kind"] for item in feed[:2]] == ["repost", "community_post"]
+    assert feed[0]["original"]["event"] == bob_post
+    assert feed[0]["original"]["event"]["attachments"][0]["sha256"] == digest
+    assert feed[0]["original"]["community"]["name"] == "Alice's OCW Community"
+
+    # Simulate the authenticated media.put transfer into a genuinely separate node store.
+    raw, mime = node_a_media.get(digest)
+    replica = node_b_media.import_replica(digest, raw, mime)
+    assert replica["sha256"] == digest
+    fetched, fetched_mime = node_b_media.get(digest)
+    assert hashlib.sha256(fetched).hexdigest() == digest
+    assert fetched == photo and fetched_mime == "image/jpeg"
