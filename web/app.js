@@ -1,4 +1,32 @@
 (() => {
+  const themeStorageKey = "ocw-theme";
+  const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    const button = document.getElementById("theme-toggle");
+    if (button) {
+      const dark = theme === "dark";
+      button.textContent = dark ? "☀ Светлая тема" : "◐ Тёмная тема";
+      button.setAttribute("aria-pressed", String(dark));
+      button.setAttribute("aria-label", dark ? "Переключить на светлую тему" : "Переключить на тёмную тему");
+    }
+  }
+  let savedTheme = null;
+  try { savedTheme = localStorage.getItem(themeStorageKey); } catch {}
+  applyTheme(savedTheme === "light" || savedTheme === "dark" ? savedTheme : (systemTheme.matches ? "dark" : "light"));
+  systemTheme.addEventListener?.("change", event => {
+    let preference = null;
+    try { preference = localStorage.getItem(themeStorageKey); } catch {}
+    if (preference !== "light" && preference !== "dark") applyTheme(event.matches ? "dark" : "light");
+  });
+  document.addEventListener("click", event => {
+    const button = event.target.closest("#theme-toggle");
+    if (!button) return;
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    try { localStorage.setItem(themeStorageKey, next); } catch {}
+    applyTheme(next);
+  });
+
   const views = [...document.querySelectorAll(".view")];
   const navButtons = [...document.querySelectorAll("[data-view]")];
   const sectionName = document.getElementById("current-section");
