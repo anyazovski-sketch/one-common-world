@@ -81,7 +81,9 @@
   const profileFallback = document.getElementById("profile-avatar-fallback");
   function renderProfile() {
     const privateIdentityCard = document.getElementById("profile-identity-card");
+    const privateWalletCard = document.getElementById("profile-wallet-card");
     if (privateIdentityCard) privateIdentityCard.hidden = !identityAuthenticated;
+    if (privateWalletCard) privateWalletCard.hidden = !identityAuthenticated;
     document.getElementById("profile-display-name").textContent=profileData.displayName||"Участник OCW";
     document.getElementById("profile-one-id").textContent=profileData.oneId||"ONE ID не подключён";
     document.getElementById("profile-bio").textContent=profileData.bio||"Коротко расскажите о себе — это описание увидят другие участники сети.";
@@ -711,6 +713,7 @@
     sessionPanel.hidden = true;
     identityAuthenticated = false;
     document.getElementById("profile-identity-card").hidden = true;
+    document.getElementById("profile-wallet-card").hidden = true;
     loginForm.hidden = false;
     document.getElementById("identity-login-password").value = "";
     identityNotice.textContent = revocationConfirmed
