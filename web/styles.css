@@ -321,3 +321,10 @@
 
 /* The ONE ID management card is private and must remain absent before login. */
 #profile-identity-card[hidden] { display: none !important; }
+
+
+/* Private ONE ID and wallet panels stay hidden until an authenticated session exists. */
+#profile-identity-card[hidden], #profile-wallet-card[hidden] { display: none !important; }
+.profile-wallet-preview { margin: 14px 0; padding: 18px; border-radius: 10px; }
+.profile-wallet-preview .wallet-balance { margin: 22px 0 10px; }
+.profile-wallet-card .demo-banner { margin-top: 12px; }
