@@ -409,6 +409,111 @@
 :root[data-theme="dark"] .mobile-nav .nav-link.active, :root[data-theme="dark"] .bottom-nav .nav-link.active { color: #a3d2b4; background: #263b30; }
 :root[data-theme="dark"] .primary-button, :root[data-theme="dark"] .join-button, :root[data-theme="dark"] .small-primary { background: #347454; color: #fff; }
 
+
+/* Dark theme parity: ONE ID and ONE Messenger nested panels */
+:root[data-theme="dark"] .identity-registration-form,
+:root[data-theme="dark"] .identity-form,
+:root[data-theme="dark"] .guardian-setup,
+:root[data-theme="dark"] .identity-session,
+:root[data-theme="dark"] .messenger-status,
+:root[data-theme="dark"] .messenger-device-enroll,
+:root[data-theme="dark"] .messenger-search,
+:root[data-theme="dark"] .messenger-layout,
+:root[data-theme="dark"] .messenger-sidebar,
+:root[data-theme="dark"] .messenger-result-card,
+:root[data-theme="dark"] .messenger-composer {
+  background: #1b2821 !important;
+  border-color: var(--line) !important;
+  color: var(--ink) !important;
+}
+:root[data-theme="dark"] .identity-form h2,
+:root[data-theme="dark"] .identity-session h2,
+:root[data-theme="dark"] .identity-form label,
+:root[data-theme="dark"] .identity-registration-form label,
+:root[data-theme="dark"] .messenger-status strong,
+:root[data-theme="dark"] .messenger-device-enroll strong,
+:root[data-theme="dark"] .messenger-device-enroll label,
+:root[data-theme="dark"] .messenger-search>label,
+:root[data-theme="dark"] .messenger-sidebar-head h2,
+:root[data-theme="dark"] .messenger-active-conversation h2,
+:root[data-theme="dark"] .messenger-empty strong,
+:root[data-theme="dark"] .messenger-empty h2 {
+  color: var(--ink) !important;
+}
+:root[data-theme="dark"] .identity-form small,
+:root[data-theme="dark"] .identity-session p,
+:root[data-theme="dark"] .guardian-setup p,
+:root[data-theme="dark"] .messenger-status p,
+:root[data-theme="dark"] .messenger-device-enroll p,
+:root[data-theme="dark"] .messenger-search-status,
+:root[data-theme="dark"] .messenger-sidebar-head span,
+:root[data-theme="dark"] .messenger-empty,
+:root[data-theme="dark"] .messenger-empty p,
+:root[data-theme="dark"] .messenger-list-empty,
+:root[data-theme="dark"] .messenger-conversation-item small,
+:root[data-theme="dark"] .messenger-active-conversation p {
+  color: #a8b6ac !important;
+}
+:root[data-theme="dark"] .guardian-setup,
+:root[data-theme="dark"] .identity-registration-form,
+:root[data-theme="dark"] .messenger-sidebar {
+  background: #17241c !important;
+}
+:root[data-theme="dark"] .messenger-conversation-item {
+  color: var(--ink);
+}
+:root[data-theme="dark"] .messenger-conversation-item.active,
+:root[data-theme="dark"] .messenger-conversation-item:hover {
+  background: #263b30;
+}
+:root[data-theme="dark"] .messenger-empty-icon {
+  background: #2b4435;
+  color: #b8ddc3;
+}
+:root[data-theme="dark"] .messenger-message {
+  background: #263b30;
+  color: var(--ink);
+}
+:root[data-theme="dark"] .messenger-message.outgoing {
+  background: #304d3a;
+}
+:root[data-theme="dark"] .messenger-composer input {
+  background: #142019 !important;
+  border-color: #3a4b40 !important;
+  color: var(--ink) !important;
+}
+:root[data-theme="dark"] .messenger-composer input::placeholder {
+  color: #87968b;
+}
+:root[data-theme="dark"] .messenger-result-card code,
+:root[data-theme="dark"] .messenger-active-conversation code {
+  color: #b4c1b7;
+}
+:root[data-theme="dark"] .identity-form .outline-button,
+:root[data-theme="dark"] .identity-actions .outline-button {
+  background: transparent;
+  color: #a8d5b6;
+  border-color: #506b59;
+}
+:root[data-theme="dark"] .identity-form .outline-button:hover,
+:root[data-theme="dark"] .identity-actions .outline-button:hover {
+  background: #263b30;
+}
+:root[data-theme="dark"] .messenger-search-status[data-state="error"],
+:root[data-theme="dark"] .messenger-device-enroll .messenger-search-status[data-state="error"] {
+  color: #f0a39b !important;
+}
+:root[data-theme="dark"] .messenger-search-status[data-state="success"],
+:root[data-theme="dark"] .messenger-device-enroll .messenger-search-status[data-state="success"] {
+  color: #9bd5ad !important;
+}
+:root[data-theme="dark"] .identity-form,
+:root[data-theme="dark"] .identity-registration-form,
+:root[data-theme="dark"] .guardian-setup,
+:root[data-theme="dark"] .messenger-device-settings {
+  color-scheme: dark;
+}
+
 /* Classic sliding OCW theme switch in the top bar */
 .theme-switch {
   display: inline-flex;
