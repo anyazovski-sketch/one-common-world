@@ -328,3 +328,9 @@
 .profile-wallet-preview { margin: 14px 0; padding: 18px; border-radius: 10px; }
 .profile-wallet-preview .wallet-balance { margin: 22px 0 10px; }
 .profile-wallet-card .demo-banner { margin-top: 12px; }
+
+
+/* Keep Constitution in the desktop sidebar and homepage, but remove it from the mobile bottom bar. */
+@media (max-width: 760px) {
+  .main-nav > .nav-link[data-view="constitution"] { display: none !important; }
+}
