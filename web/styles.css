@@ -346,9 +346,7 @@
 }
 
 
-/* OCW dark appearance follows the browser / operating-system color preference. */
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
     color-scheme: dark;
     --ink: #e7eee8;
     --muted: #a4b1a7;
@@ -425,4 +423,29 @@
   .mobile-nav .nav-link, .bottom-nav .nav-link { color: #a5b2a8; }
   .mobile-nav .nav-link.active, .bottom-nav .nav-link.active { color: #a3d2b4; background: #263b30; }
   .primary-button, .join-button, .small-primary { background: #347454; color: #fff; }
+
+
+
+/* Homepage theme switch */
+.theme-toggle-button {
+  min-height: 40px;
+  padding: 10px 15px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .2s ease, border-color .2s ease, color .2s ease;
+}
+.theme-toggle-button:hover {
+  background: var(--green2);
+  border-color: var(--green);
+  color: var(--green);
+}
+:root[data-theme="dark"] .theme-toggle-button {
+  border-color: #506b59;
+  color: #b8ddc3;
 }
