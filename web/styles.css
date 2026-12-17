@@ -317,3 +317,7 @@
 #participants-grid > .participant-card[hidden] {
   display: none !important;
 }
+
+
+/* The ONE ID management card is private and must remain absent before login. */
+#profile-identity-card[hidden] { display: none !important; }
