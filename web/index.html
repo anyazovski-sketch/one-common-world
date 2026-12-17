@@ -318,8 +318,6 @@
         <div class="notice-box messenger-security-note" id="messenger-security-status"><strong>Принцип безопасности:</strong> узлы-посредники получают только зашифрованные конверты. X3DH и Double Ratchet работают в браузере на libsodium; приватные ключи и состояние Ratchet хранятся в зашифрованном локальном сейфе. Для работы нужен доступный API узла.</div>
       </section>
 
-      <section class="view" id="view-wallet"><div class="page-intro"><div class="eyebrow">ЭКОНОМИКА СЕТИ</div><h1>Кошелёк <em>ONE.</em></h1><p>Цифровой кошелёк, связанный с ONE ID участника.</p></div><div class="demo-banner"><span class="status-dot"></span><div><strong>Кошелёк пока не подключён</strong><p>Баланс, переводы и история появятся после интеграции с подтверждённым сетевым реестром.</p></div></div><article class="wallet-preview"><span>ONE COMMON WORLD · WALLET</span><div class="wallet-balance">— <small>ONE</small></div><p>Баланс будет доступен после подключения кошелька к ONE ID.</p><div class="wallet-bottom"><span>Эмиссия остановлена</span><span>Комиссия не нулевая</span></div></article></section>
-
       <section class="view" id="view-profile">
         <div class="page-intro"><div class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</div><h1>Моя <em>страница.</em></h1><p>Ваш профиль, публикации и перепубликации в ONE COMMON WORLD.</p></div>
         <div class="profile-layout">
@@ -360,6 +358,12 @@
                   <button class="outline-button" id="identity-sign-test" type="button">Подписать проверочный запрос</button>
                   <button class="text-button" id="identity-logout" type="button">Выйти</button>
                 </div>
+              </article>
+<article class="side-card profile-wallet-card" id="profile-wallet-card" hidden>
+                <div class="tiny-label">ПРИВАТНАЯ ЭКОНОМИКА</div><h3>Кошелёк ONE</h3>
+                <p>Кошелёк связан с вашим ONE ID. Баланс, переводы и история станут доступны после подключения к подтверждённому сетевому реестру.</p>
+                <div class="wallet-preview profile-wallet-preview"><span>ONE COMMON WORLD · WALLET</span><div class="wallet-balance">— <small>ONE</small></div><p>Баланс пока недоступен.</p><div class="wallet-bottom"><span>Эмиссия остановлена</span><span>Комиссия не нулевая</span></div></div>
+                <div class="demo-banner"><span class="status-dot"></span><div><strong>Кошелёк пока не подключён</strong><p>Операции появятся после интеграции с подтверждённым сетевым реестром.</p></div></div>
               </article>
               <article class="side-card"><div class="tiny-label">ЛЕНТА СЕТИ</div><h3>Делитесь важным</h3><p>Вы можете перепубликовать новости участников и сообществ, сохраняя ссылку на первоначального автора.</p><button class="outline-button" type="button" data-view="feed">Открыть общую ленту →</button></article>
               <div class="notice-box" id="profile-network-note">Профиль, членство и публикации подтверждаются BFT. Фотографии доступны по неизменяемому SHA-256 адресу и реплицируются между доверенными узлами.</div>
