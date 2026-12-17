@@ -409,26 +409,59 @@
 :root[data-theme="dark"] .mobile-nav .nav-link.active, :root[data-theme="dark"] .bottom-nav .nav-link.active { color: #a3d2b4; background: #263b30; }
 :root[data-theme="dark"] .primary-button, :root[data-theme="dark"] .join-button, :root[data-theme="dark"] .small-primary { background: #347454; color: #fff; }
 
-/* Homepage theme switch */
-.theme-toggle-button {
-  min-height: 40px;
-  padding: 10px 15px;
+/* Compact OCW theme switch in the top bar */
+.theme-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  min-width: 76px;
+  height: 38px;
+  padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--muted);
   cursor: pointer;
-  transition: background .2s ease, border-color .2s ease, color .2s ease;
+  transition: border-color .2s ease, background .2s ease;
 }
-.theme-toggle-button:hover {
-  background: var(--green2);
-  border-color: var(--green);
-  color: var(--green);
+.theme-switch:hover { border-color: var(--green); }
+.theme-switch-icon { font-size: 14px; line-height: 1; }
+.theme-switch-track {
+  position: relative;
+  display: block;
+  width: 31px;
+  height: 18px;
+  border-radius: 999px;
+  background: #cbd4ca;
+  transition: background .2s ease;
 }
-:root[data-theme="dark"] .theme-toggle-button {
-  border-color: #506b59;
-  color: #b8ddc3;
+.theme-switch-track i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px #0002;
+  transition: transform .2s ease;
+}
+.theme-switch[aria-checked="true"] .theme-switch-track { background: var(--green); }
+.theme-switch[aria-checked="true"] .theme-switch-track i { transform: translateX(13px); }
+:root[data-theme="dark"] .theme-switch {
+  background: #1b2821;
+  border-color: #405447;
+  color: #c1d2c5;
+}
+:root[data-theme="dark"] .theme-switch-track { background: #536259; }
+:root[data-theme="dark"] .theme-switch[aria-checked="true"] .theme-switch-track { background: #4d986d; }
+@media(max-width:760px) {
+  .top-actions { gap: 7px; }
+  .theme-switch { min-width: 65px; height: 34px; padding: 0 6px; gap: 5px; }
+  .theme-switch-icon { font-size: 12px; }
+  .theme-switch-track { width: 27px; height: 16px; }
+  .theme-switch-track i { width: 10px; height: 10px; top: 3px; left: 3px; }
+  .theme-switch[aria-checked="true"] .theme-switch-track i { transform: translateX(11px); }
 }
