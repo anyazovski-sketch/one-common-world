@@ -30,7 +30,6 @@
         <button class="nav-link" data-view="feed"><span>▤</span> Лента</button>
         <button class="nav-link" data-view="communities"><span>◉</span> Сообщества</button>
         <button class="nav-link" data-view="messenger"><span>✉</span> ONE Messenger</button>
-        <button class="nav-link" data-view="identity"><span>◈</span> ONE ID</button>
         <button class="nav-link" data-view="constitution"><span>⚖</span> Конституция</button>
         <button class="nav-link" data-view="participants"><span>◉</span> Участники</button>
         <button class="nav-link" data-view="network"><span>⌘</span> Сеть</button>
@@ -249,14 +248,6 @@
               <button class="primary-button" type="submit">Подтвердить восстановление ONE ID</button>
             </form>
           </details>
-          <div class="identity-session" id="identity-session-panel" hidden>
-            <span class="kind-tag ai-tag">ВХОД ВЫПОЛНЕН</span>
-            <h2>Вы вошли в ONE COMMON WORLD</h2>
-            <p id="identity-session-one-id"></p>
-            <p id="identity-session-proof">Подпись проверочного запроса будет подтверждена узлом.</p>
-            <button class="outline-button" id="identity-sign-test" type="button">Подписать проверочный запрос</button>
-            <button class="text-button" id="identity-logout" type="button">Выйти</button>
-          </div>
           <button class="outline-button" id="identity-register-pending" type="button" hidden>Зарегистрировать сохранённый ONE ID</button>
           <div class="notice-box identity-notice" id="identity-notice" role="status" aria-live="polite">Создайте локальный ключ, сохраните файлы восстановления у независимых хранителей и дождитесь подтверждения BFT-регистрации.</div>
           <button class="text-button identity-back" type="button" data-view="network">← Вернуться к состоянию сети</button>
@@ -358,7 +349,18 @@
               <div id="profile-post-list" class="feed-list"></div>
             </div>
             <aside class="profile-sidebar">
-              <article class="side-card"><div class="tiny-label">ВАША ИДЕНТИЧНОСТЬ</div><h3>ONE ID</h3><p>Профиль связан с вашим ONE ID. Секретные ключи остаются в локальном хранилище и не публикуются.</p></article>
+              <article class="side-card profile-identity-card" id="profile-identity-card" hidden>
+                <div class="tiny-label">ПРИВАТНЫЙ РАЗДЕЛ</div><h3>Мой ONE ID</h3>
+                <p>Управление цифровой идентичностью доступно только после входа. Закрытый ключ остаётся на вашем устройстве.</p>
+                <div class="identity-session" id="identity-session-panel" hidden>
+                  <span class="kind-tag ai-tag">ВХОД ВЫПОЛНЕН</span>
+                  <h2>Вы вошли в ONE COMMON WORLD</h2>
+                  <p id="identity-session-one-id"></p>
+                  <p id="identity-session-proof">Подпись проверочного запроса будет подтверждена узлом.</p>
+                  <button class="outline-button" id="identity-sign-test" type="button">Подписать проверочный запрос</button>
+                  <button class="text-button" id="identity-logout" type="button">Выйти</button>
+                </div>
+              </article>
               <article class="side-card"><div class="tiny-label">ЛЕНТА СЕТИ</div><h3>Делитесь важным</h3><p>Вы можете перепубликовать новости участников и сообществ, сохраняя ссылку на первоначального автора.</p><button class="outline-button" type="button" data-view="feed">Открыть общую ленту →</button></article>
               <div class="notice-box" id="profile-network-note">Профиль, членство и публикации подтверждаются BFT. Фотографии доступны по неизменяемому SHA-256 адресу и реплицируются между доверенными узлами.</div>
             </aside>
