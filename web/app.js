@@ -6,9 +6,9 @@
     const button = document.getElementById("theme-toggle");
     if (button) {
       const dark = theme === "dark";
-      button.textContent = dark ? "☀ Светлая тема" : "◐ Тёмная тема";
-      button.setAttribute("aria-pressed", String(dark));
-      button.setAttribute("aria-label", dark ? "Переключить на светлую тему" : "Переключить на тёмную тему");
+      button.setAttribute("aria-checked", String(dark));
+      button.setAttribute("aria-label", dark ? "Тёмная тема включена. Переключить на светлую" : "Светлая тема включена. Переключить на тёмную");
+      button.setAttribute("title", dark ? "Светлая тема" : "Тёмная тема");
     }
   }
   let savedTheme = null;
