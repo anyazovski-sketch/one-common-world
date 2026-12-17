@@ -334,3 +334,13 @@
 @media (max-width: 760px) {
   .main-nav > .nav-link[data-view="constitution"] { display: none !important; }
 }
+
+
+/* Constitution is a homepage destination, not a persistent mobile/tablet navigation item. */
+@media screen and (max-width: 1100px) {
+  .sidebar .main-nav .nav-link[data-view="constitution"] {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+}
