@@ -410,6 +410,34 @@
 :root[data-theme="dark"] .primary-button, :root[data-theme="dark"] .join-button, :root[data-theme="dark"] .small-primary { background: #347454; color: #fff; }
 
 
+/* Keep the official dark-blue OCW logo legible on dark surfaces */
+:root[data-theme="dark"] .brand-mark-image,
+:root[data-theme="dark"] .hero-emblem,
+:root[data-theme="dark"] .section-emblem,
+:root[data-theme="dark"] .identity-emblem,
+:root[data-theme="dark"] .profile-emblem {
+  mix-blend-mode: normal !important;
+  background: #f3f6ee !important;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid rgba(255,255,255,.16);
+  border-radius: 18px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.22);
+}
+:root[data-theme="dark"] .brand-mark-image {
+  padding: 7px;
+  border-radius: 13px;
+  box-shadow: 0 3px 12px rgba(0,0,0,.18);
+}
+:root[data-theme="dark"] .hero-emblem {
+  padding: 16px;
+  border-radius: 22px;
+}
+:root[data-theme="dark"] .profile-emblem {
+  padding: 9px;
+  border-radius: 16px;
+}
+
 /* Dark theme parity: ONE ID and ONE Messenger nested panels */
 :root[data-theme="dark"] .identity-registration-form,
 :root[data-theme="dark"] .identity-form,
