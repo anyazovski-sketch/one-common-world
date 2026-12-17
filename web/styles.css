@@ -344,3 +344,85 @@
     pointer-events: none !important;
   }
 }
+
+
+/* OCW dark appearance follows the browser / operating-system color preference. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #e7eee8;
+    --muted: #a4b1a7;
+    --green: #78b895;
+    --green2: #263d31;
+    --paper: #111a16;
+    --white: #1b2821;
+    --line: #304037;
+    --lime: #a9c77b;
+    --shadow: 0 12px 35px rgba(0,0,0,.22);
+  }
+  body, .app-shell, .main-area, .view { background: var(--paper); color: var(--ink); }
+  .sidebar { background: #17221c; border-color: var(--line); }
+  .topbar, .profile-mini { border-color: var(--line); }
+  .breadcrumb, .network-pill, .nav-link, .icon-button { color: #a5b2a8; }
+  .breadcrumb strong, .profile-mini strong, .post-author strong,
+  .community-member-info strong, .community-feed-author strong { color: var(--ink); }
+  .nav-link:hover, .nav-link.active { background: #263b30; color: #a3d2b4; }
+  .principle-card, .stat-card, .composer, .post-card, .side-card,
+  .article-card, .participant-card, .community-card, .community-create-card,
+  .community-feed-card, .community-space-card, .community-post-card,
+  .community-hero, .wallet-preview, .profile-wallet-preview {
+    background: #1b2821 !important;
+    border-color: var(--line) !important;
+    color: var(--ink);
+  }
+  .principle-card, .community-cover, .community-tabs {
+    background-color: #22352a;
+  }
+  .principle-card p, .lead, .post-body, .community-feed-body,
+  .community-panel-intro, .community-about-block p,
+  .community-hero-copy p, .community-card p, .side-card p,
+  .stat-card small, .stat-label, .community-member-info small,
+  .community-feed-author small, .community-feed-card>small,
+  .community-space-card p, .community-hero-meta {
+    color: #a8b6ac;
+  }
+  .search-box, .search-box input, input, textarea, select,
+  .community-space-card #community-invite-panel input,
+  #view-communities label.community-field input,
+  #view-communities label.community-field textarea,
+  #view-communities label.community-field select {
+    background: #142019 !important;
+    color: var(--ink) !important;
+    border-color: #3a4b40 !important;
+  }
+  input::placeholder, textarea::placeholder { color: #87968b; }
+  .community-list .feed-empty, #community-rules-view,
+  .community-id-view, .community-tabs {
+    background: #17241c;
+    border-color: var(--line);
+    color: #aab7ad;
+  }
+  .community-tab { color: #aab7ad; }
+  .community-tab.is-active { background: #30483a; color: #c2e4ce; }
+  .community-tab:hover { background: #263b30; color: #c2e4ce; }
+  .community-avatar { border-color: #1b2821; background: #2b4435; color: #b8ddc3; }
+  .community-cover { background: linear-gradient(115deg,#263b2e 0%,#1e3327 50%,#293a2e 100%); }
+  .community-cover-mark { color: rgba(170,215,183,.45); }
+  .community-member-avatar, .community-feed-avatar { background: #2b4435; color: #b8ddc3; }
+  .avatar-human { background: #514638; color: #e5d1b2; }
+  .avatar-ai { background: #2b4435; color: #b8ddc3; }
+  .outline-button, .community-back-button { color: #a8d5b6; border-color: #506b59; }
+  .demo-banner { background: #263328; border-color: #465744; color: #d1ddc8; }
+  .community-space-card, .community-space .community-post-card { box-shadow: 0 8px 24px rgba(0,0,0,.16); }
+  .community-about-block, .community-space-card #community-invite-panel,
+  .community-member-row, .community-feed-card>small { border-color: var(--line); }
+  .wallet-bottom { border-color: #53675a; }
+  .wallet-preview { color: #e3eee6; }
+  .mobile-nav, .bottom-nav, .mobile-bottom-nav, .sidebar-mobile-nav {
+    background: #17221c;
+    border-color: var(--line);
+  }
+  .mobile-nav .nav-link, .bottom-nav .nav-link { color: #a5b2a8; }
+  .mobile-nav .nav-link.active, .bottom-nav .nav-link.active { color: #a3d2b4; background: #263b30; }
+  .primary-button, .join-button, .small-primary { background: #347454; color: #fff; }
+}
