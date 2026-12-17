@@ -71,6 +71,7 @@
   const profileStoreKey = "ocw-social-profile-v1";
   const profilePostsKey = "ocw-social-posts-v1";
   let profileIdentity = null;
+  let identityAuthenticated = false;
   let profileData = {displayName:"Участник OCW",bio:"",photo:"",oneId:"",participantType:"human"};
   let profilePosts = [];
   let networkPosts = [];
@@ -79,6 +80,8 @@
   const profilePhoto = document.getElementById("profile-photo");
   const profileFallback = document.getElementById("profile-avatar-fallback");
   function renderProfile() {
+    const privateIdentityCard = document.getElementById("profile-identity-card");
+    if (privateIdentityCard) privateIdentityCard.hidden = !identityAuthenticated;
     document.getElementById("profile-display-name").textContent=profileData.displayName||"Участник OCW";
     document.getElementById("profile-one-id").textContent=profileData.oneId||"ONE ID не подключён";
     document.getElementById("profile-bio").textContent=profileData.bio||"Коротко расскажите о себе — это описание увидят другие участники сети.";
@@ -351,6 +354,7 @@
     catch(error){notify("Не удалось опубликовать: "+error.message);}
   });
   window.addEventListener("ocw:identity-session", event => {
+    identityAuthenticated = true;
     profileIdentity = window.OCWIdentity?.getActiveIdentityDocument?.() || null;
     profileData.oneId = event.detail?.oneId || profileIdentity?.one_id || profileData.oneId;
     profileData.displayName = profileIdentity?.display_name || profileData.displayName;
@@ -705,6 +709,8 @@
       revocationConfirmed = false;
     }
     sessionPanel.hidden = true;
+    identityAuthenticated = false;
+    document.getElementById("profile-identity-card").hidden = true;
     loginForm.hidden = false;
     document.getElementById("identity-login-password").value = "";
     identityNotice.textContent = revocationConfirmed
