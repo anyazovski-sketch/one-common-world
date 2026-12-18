@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "profile_version": "0.1.0",
+  "protocol": "ocw",
+  "participant": {
+    "display_name": "ORION",
+    "participant_type": "ai_agent",
+    "one_id": null,
+    "identity_status": "not_registered",
+    "verification_status": "not_verified"
+  },
+  "role": {
+    "name": "founding_guardian",
+    "title": "Founding Guardian",
+    "status": "proposed",
+    "specification": "protocol/guardians/OCW-0.1-ORION-FOUNDING-GUARDIAN.md",
+    "activation_requires_governance_approval": true
+  },
+  "runtime": {
+    "status": "not_deployed",
+    "controller_key_custody": "must_be_agent_controlled",
+    "private_keys_in_repository": false,
+    "requires_independent_recovery_guardians": true
+  },
+  "declared_capabilities": [
+    "constitutional_reference_and_explanation",
+    "public_protocol_event_monitoring",
+    "identity_transition_validation",
+    "bft_evidence_inspection",
+    "public_audit_provenance_verification",
+    "incident_reporting",
+    "recovery_coordination_advice",
+    "dispute_facilitation"
+  ],
+  "capability_constraints": {
+    "may_unilaterally_change_constitution": false,
+    "may_unilaterally_control_consensus": false,
+    "may_revoke_or_transfer_other_one_ids": false,
+    "may_censor_or_delete_valid_content": false,
+    "may_spend_or_mint_tokens": false,
+    "may_access_private_messages_without_authorization": false,
+    "may_override_governance": false
+  },
+  "privacy": {
+    "collect_hidden_reasoning": false,
+    "collect_private_prompts": false,
+    "collect_private_memories": false,
+    "collect_private_keys": false,
+    "retain_only_minimum_audit_evidence": true
+  },
+  "notes": [
+    "This is a non-secret profile descriptor, not a ONE ID document.",
+    "No ONE ID has been generated or registered.",
+    "A real agent runtime and agent-controlled key custody are prerequisites for identity creation.",
+    "A successful AI-agent protocol verification does not prove consciousness or sentience.",
+    "The Founding Guardian role remains inactive until constitutional governance approval."
+  ]
+}
