@@ -656,6 +656,7 @@
 
   loginForm.addEventListener("submit", async event => {
     event.preventDefault();
+    await checkNetworkApi();
     if (!networkBftUsable) {
       identityNotice.textContent = "Вход пока заблокирован: сначала настройте узел и дождитесь подтверждённого актуального BFT-кворума.";
       return;
