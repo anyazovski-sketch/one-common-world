@@ -796,7 +796,7 @@
 
   async function checkNetworkApi() {
     const config = window.OCW_CONFIG || {};
-    const base = typeof config.apiBaseUrl === "string" ? config.apiBaseUrl.trim().replace(/\\/+$/, "") : "";
+    const base = typeof config.apiBaseUrl === "string" ? config.apiBaseUrl.trim().replace(/\/+$/, "") : "";
     const title = document.getElementById("live-network-title");
     const description = document.getElementById("live-network-description");
     const banner = document.getElementById("live-network-status");
