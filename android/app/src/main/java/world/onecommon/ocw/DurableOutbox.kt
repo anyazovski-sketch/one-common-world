@@ -54,5 +54,24 @@ class DurableOutbox(context: Context) : SQLiteOpenHelper(context.applicationCont
         val v = ContentValues().apply { put("status", "finalized"); put("peer_receipt", certificateId) }
         return writableDatabase.update("outbox", v, "operation_id=? AND payload_sha256=? AND status IN ('queued','peer_accepted')", arrayOf(id, hash)) == 1
     }
+    /** Items awaiting network send; peer-accepted items are not resent blindly. */
+    @Synchronized fun awaitingFinality(limit: Int = 100): List<Item> {
+        require(limit in 1..500)
+        return readableDatabase.rawQuery(
+            "SELECT sequence,operation_id,payload,payload_sha256,status FROM outbox " +
+                "WHERE status IN ('queued','peer_accepted') ORDER BY sequence LIMIT ?",
+            arrayOf(limit.toString())).use { c ->
+            buildList { while (c.moveToNext()) add(Item(c.getLong(0), c.getString(1), c.getBlob(2), c.getString(3), c.getString(4))) }
+        }
+    }
+
+    @Synchronized fun find(operationId: String): Item? {
+        return readableDatabase.rawQuery(
+            "SELECT sequence,operation_id,payload,payload_sha256,status FROM outbox WHERE operation_id=?",
+            arrayOf(operationId)).use { c ->
+            if (!c.moveToFirst()) null else Item(c.getLong(0), c.getString(1), c.getBlob(2), c.getString(3), c.getString(4))
+        }
+    }
+
     private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 }
