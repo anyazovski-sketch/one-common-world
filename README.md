@@ -15,3 +15,7 @@ The TLS-only node onboarding gateway, durable request/replay store, validator ap
 ## Official visual identity
 
 The approved OCW emblem, application icon, usage rules and asset locations are documented in [OCW Brand Identity](docs/OCW-BRAND-IDENTITY.md).
+
+## Mobile-first, device-equal architecture
+
+OCW treats phones, tablets, laptops, desktops, and dedicated servers as first-class network devices. Mobile devices are not merely clients; participant identity and rights are independent of device type. See [OCW-0.1 Mobile-First, Device-Equal Network Architecture](protocol/OCW-0.1-MOBILE-FIRST-DEVICE-EQUAL-ARCHITECTURE.md). This is an accepted architectural direction with incremental implementation; it does not claim that native mobile node runtimes or mobile validator qualification are already complete.
