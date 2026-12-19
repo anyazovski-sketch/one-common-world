@@ -3,6 +3,17 @@ set -u
 
 mkdir -p android/app/build/reports/ci
 
+echo "Emulator preflight:"
+adb devices -l || true
+adb shell getprop ro.build.version.release || true
+adb shell getprop ro.build.version.sdk || true
+
+# OCW's current instrumentation tests do not exercise Bluetooth. Disable the
+# emulator Bluetooth service to avoid an unrelated AOSP virtual-controller crash.
+adb shell svc bluetooth disable || true
+sleep 5
+adb shell dumpsys bluetooth_manager > android/app/build/reports/ci/bluetooth-preflight.txt 2>&1 || true
+
 set +e
 gradle -p android :app:connectedDebugAndroidTest --stacktrace --info
 status=$?
