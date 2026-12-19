@@ -35,6 +35,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         vault = DeviceKeyVault(this)
+        // Create the device identity once, locally, on first app launch. Existing keys are reused.
+        val deviceKeyInitialization = runCatching { vault.getOrCreate() }
         window.statusBarColor = Color.rgb(245, 247, 242)
         window.navigationBarColor = Color.rgb(245, 247, 242)
         @Suppress("DEPRECATION")
@@ -112,7 +114,7 @@ class MainActivity : Activity() {
     inner class NativeOcwBridge {
         @JavascriptInterface
         fun getDeviceStatus(): String = try {
-            val descriptor = vault.publicDescriptor()
+            val descriptor = vault.getOrCreate()
             JSONObject().put("ready", true)
                 .put("device_id", descriptor.deviceId)
                 .put("public_key", descriptor.publicKeyBase64Url)
@@ -183,12 +185,11 @@ class MainActivity : Activity() {
             '<div class="tiny-label">ANDROID · ЛОКАЛЬНАЯ ЗАЩИТА</div>' +
             '<h2 style="margin:10px 0">Ключ устройства</h2>' +
             '<p>Криптографические операции выполняются на смартфоне. Приватный ключ не передаётся веб-интерфейсу или серверу.</p>' +
-            '<div id="ocw-android-device-status" class="notice-box" role="status">Проверяем локальное хранилище…</div>' +
+            '<div id="ocw-android-device-status" class="notice-box" role="status">Ключ устройства создаётся автоматически…</div>' +
             '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:12px">' +
-            '<button class="outline-button" type="button" id="ocw-android-create-key">Создать локальный ключ</button>' +
             '<button class="outline-button" type="button" id="ocw-android-sign-test">Проверить подпись</button>' +
             '<button class="primary-button" type="button" id="ocw-android-enrollment">Подготовить заявку устройства</button></div>' +
-            '<pre id="ocw-android-result" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;color:var(--muted);margin-top:12px"></pre>';
+            '<p id="ocw-android-result" role="status" aria-live="polite" style="font-size:12px;color:var(--muted);margin-top:10px"></p>';
           host.appendChild(panel);
           var status = panel.querySelector('#ocw-android-device-status');
           var result = panel.querySelector('#ocw-android-result');
@@ -199,11 +200,6 @@ class MainActivity : Activity() {
               : (d.message || d.error || 'Ключ пока не создан.');
           }
           showDevice(window.OCWAndroid.getDeviceStatus());
-          panel.querySelector('#ocw-android-create-key').addEventListener('click', function () {
-            var value = window.OCWAndroid.createDeviceKey();
-            showDevice(value);
-            result.textContent = value;
-          });
           panel.querySelector('#ocw-android-sign-test').addEventListener('click', function () {
             var value = JSON.parse(window.OCWAndroid.verifySignature());
             result.textContent = value.ok
