@@ -29,6 +29,13 @@ class NetworkConnectorTest {
         NetworkConnector.normalizeBaseUrl("https://user:pass@node.example")
     }
 
+    @Test fun rejectsQuorumWithoutCompleteCheckpoint() {
+        val missingHash = NetworkConnector.NetworkStatus("quorum_verified", true, 3, 3, 1, 42, null)
+        val missingHeight = NetworkConnector.NetworkStatus("quorum_verified", true, 3, 3, 1, null, "abc123")
+        assertFalse(missingHash.usable)
+        assertFalse(missingHeight.usable)
+    }
+
     @Test fun onlyFreshMatchingQuorumIsUsable() {
         val verified = NetworkConnector.NetworkStatus("quorum_verified", true, 3, 3, 1, 42, "abc123")
         val insufficient = NetworkConnector.NetworkStatus("quorum_verified", true, 2, 3, 1, 42, "abc123")
