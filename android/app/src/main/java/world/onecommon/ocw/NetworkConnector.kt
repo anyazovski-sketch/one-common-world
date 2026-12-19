@@ -20,12 +20,14 @@ class NetworkConnector(baseUrl: String) {
         val matchingValidators: Int,
         val requiredQuorum: Int,
         val epoch: Long?,
-        val height: Long?
+        val height: Long?,
+        val valueHash: String?
     ) {
         /** A healthy process or a stale snapshot alone can never authorize network actions. */
         val usable: Boolean
             get() = state == "quorum_verified" && networkConnected &&
-                requiredQuorum > 0 && matchingValidators >= requiredQuorum
+                requiredQuorum > 0 && matchingValidators >= requiredQuorum &&
+                epoch != null && height != null && !valueHash.isNullOrBlank()
     }
 
     fun health(): Health {
@@ -46,7 +48,8 @@ class NetworkConnector(baseUrl: String) {
             matchingValidators = json.optJSONArray("matching_validators")?.length() ?: 0,
             requiredQuorum = json.optInt("quorum", 0),
             epoch = bft?.optLong("epoch")?.takeIf { bft.has("epoch") && !bft.isNull("epoch") },
-            height = bft?.optLong("height")?.takeIf { bft.has("height") && !bft.isNull("height") }
+            height = bft?.optLong("height")?.takeIf { bft.has("height") && !bft.isNull("height") },
+            valueHash = bft?.optString("value_hash")?.takeIf { !it.isNullOrBlank() && it != "null" }
         )
     }
 
