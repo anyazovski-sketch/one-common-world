@@ -23,13 +23,13 @@ The device key and the ONE ID controller key are separate roles. The device key 
 - Rejects plain HTTP, embedded credentials, URL query/fragment and path-based origins.
 - Uses bounded connect/read timeouts, disables redirects, requests JSON and rejects non-2xx or non-JSON responses.
 - Reads `GET /health` as a process-health signal and `GET /v1/network/status` as a separate consensus-freshness signal.
-- Exposes `NetworkStatus.usable` only when the node explicitly reports `state=quorum_verified` and `quorum_verified=true`. A healthy HTTP process alone is not network finality.
+- Exposes `NetworkStatus.usable` only when the node reports `state=quorum_verified`, a connected network, sufficient matching validators, and a complete BFT checkpoint (`epoch`, `height`, `value_hash`). A healthy HTTP process alone is not network finality.
 
 Call the synchronous methods from a background thread (never the Android UI thread). No production endpoint is configured and this connector is not yet wired to the visible UI or ONE ID login. The node login API requires the ONE ID controller key; the Android device key is not a substitute. Login integration must use the existing controller-key vault/proof flow and must never upload private keys or passphrases.
 
 ## Current limitations
 
 - The web UI and native Android cryptography are integrated, but there is no configured live node API endpoint.
-- The connector currently performs read-only health and network-status requests; it does not register identities, submit BFT commands, send messages or transfer ONE. The emulator test suite validates HTTPS endpoint policy and rejects network states that do not demonstrate the configured validator quorum.
+- The connector currently performs read-only health and network-status requests. `TrustedNodeConsensus` can cross-check observations from an explicitly configured set of HTTPS origins and accepts a checkpoint only when the configured minimum number of distinct trusted nodes report the same epoch, height and BFT value hash, with each node independently reporting its validator quorum. This is a client-side consistency gate, not cryptographic node-identity pinning or a replacement for BFT verification. It does not register identities, submit BFT commands, send messages or transfer ONE. Trusted origins still need secure out-of-band provisioning.
 - Social/network features that require a node remain unavailable until trusted HTTPS node endpoints are configured and independently qualified.
 - The app needs the hosted site to load. Offline asset packaging and an explicit offline fallback are future work.
