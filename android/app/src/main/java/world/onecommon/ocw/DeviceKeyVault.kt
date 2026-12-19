@@ -15,6 +15,7 @@ import java.security.MessageDigest
 import java.security.Provider
 import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -61,6 +62,16 @@ class DeviceKeyVault(context: Context) {
         } finally { pkcs8.fill(0) }
     }
 
+    fun verify(message: ByteArray, signature: ByteArray): Boolean {
+        require(message.isNotEmpty())
+        val rawPublicKey = unb64(JSONObject(file.readText(StandardCharsets.UTF_8)).getString("public_key"))
+        val publicKey = KeyFactory.getInstance("Ed25519", ed25519Provider)
+            .generatePublic(X509EncodedKeySpec(ED25519_SPKI_PREFIX + rawPublicKey))
+        return Signature.getInstance("Ed25519", ed25519Provider).run {
+            initVerify(publicKey); update(message); verify(signature)
+        }
+    }
+
     fun publicDescriptor(): Descriptor {
         check(file.exists()) { "Device key has not been created." }
         return readDescriptor()
@@ -90,4 +101,10 @@ class DeviceKeyVault(context: Context) {
 
     private fun b64url(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     private fun unb64(s: String) = Base64.decode(s, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+    companion object {
+        private val ED25519_SPKI_PREFIX = byteArrayOf(
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
+        )
+    }
 }
