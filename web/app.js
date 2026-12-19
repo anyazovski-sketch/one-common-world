@@ -656,6 +656,11 @@
 
   loginForm.addEventListener("submit", async event => {
     event.preventDefault();
+    await checkNetworkApi();
+    if (!networkBftUsable) {
+      identityNotice.textContent = "Вход пока заблокирован: сначала настройте узел и дождитесь подтверждённого актуального BFT-кворума.";
+      return;
+    }
     try {
       const base = identityApiBase();
       const oneId = document.getElementById("identity-login-one-id").value.trim();
@@ -753,40 +758,121 @@
   document.querySelectorAll(".reaction-button,.comment-button,.share-button").forEach(button => button.addEventListener("click", () => notify("Действие доступно после подключения пользовательских данных к сети.")));
 
 
+  let networkBftUsable = false;
+
+  function renderNetworkSnapshot(data) {
+    const title = document.getElementById("live-network-title");
+    const description = document.getElementById("live-network-description");
+    const banner = document.getElementById("live-network-status");
+    const healthy = data.healthy === true;
+    const matches = Number.isInteger(data.matching_validators)
+      ? data.matching_validators
+      : Array.isArray(data.matching_validators) ? data.matching_validators.length : 0;
+    const quorum = Number.isInteger(data.quorum) ? data.quorum : 0;
+    const bft = data.bft || data;
+    const completeCheckpoint = Number.isInteger(bft.epoch) && Number.isInteger(bft.height) &&
+      typeof (bft.value_hash || data.value_hash) === "string" &&
+      (bft.value_hash || data.value_hash).length > 0;
+    const usable = data.usable === true || (
+      data.network_connected === true && data.state === "quorum_verified" &&
+      quorum > 0 && matches >= quorum && completeCheckpoint
+    );
+    document.getElementById("network-node-health").textContent = healthy ? "Доступен" : "Нет ответа";
+    document.getElementById("network-node-id").textContent = data.node_id
+      ? "Узел: " + data.node_id : (data.configured ? "HTTPS API отвечает" : "Адрес API не задан");
+    document.getElementById("network-quorum-value").textContent = quorum > 0 ? matches + " / " + quorum : "—";
+    document.getElementById("network-validator-value").textContent = quorum > 0
+      ? "Совпадающие валидаторы / кворум" : "Кворум пока не известен";
+    document.getElementById("network-checkpoint-value").textContent = completeCheckpoint
+      ? "Эпоха " + bft.epoch + " · высота " + bft.height : "Нет контрольной точки";
+    document.getElementById("network-hash-value").textContent = completeCheckpoint
+      ? "Хеш: " + (bft.value_hash || data.value_hash).slice(0, 20) + "…" : "Хеш не подтверждён";
+    networkBftUsable = usable;
+    banner.dataset.state = usable ? "connected" : "disconnected";
+    if (usable) {
+      title.textContent = "Узел сообщает: BFT-кворум подтверждён";
+      description.textContent = "Совпадающие валидаторы: " + matches + " · необходимый кворум: " +
+        quorum + " · эпоха: " + bft.epoch + " · высота: " + bft.height +
+        ". Это статус настроенного узла, а не доказательство независимости его оператора.";
+    } else {
+      title.textContent = healthy
+        ? "API доступен, но актуальный BFT-кворум не подтверждён"
+        : "Нет подтверждённого подключения к узлу";
+      description.textContent = data.reason || "Проверьте HTTPS-адрес и доступность BFT-кворума.";
+    }
+  }
+
   async function checkNetworkApi() {
     const config = window.OCW_CONFIG || {};
     const base = typeof config.apiBaseUrl === "string" ? config.apiBaseUrl.trim().replace(/\/+$/, "") : "";
     const title = document.getElementById("live-network-title");
     const description = document.getElementById("live-network-description");
     const banner = document.getElementById("live-network-status");
-    if (!base) return;
-    title.textContent = "Проверяем подключение к API узла…";
-    description.textContent = "Запрашиваем только публичные данные о состоянии сервиса и сети.";
-    try {
-      const response = await fetch(base + "/v1/network/status", {
-        method: "GET",
-        headers: { "Accept": "application/json" },
-        cache: "no-store",
-        signal: AbortSignal.timeout(5000)
-      });
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const data = await response.json();
-      if (data.network_connected === true && data.state === "quorum_verified") {
-        banner.dataset.state = "connected";
-        title.textContent = "Подтверждён BFT-кворум · API подключён";
-        const bft = data.bft || {};
-        description.textContent = "Совпадающие валидаторы: " + (data.matching_validators || []).length + " из " + data.validator_count + " · кворум: " + data.quorum + " · эпоха: " + bft.epoch + " · высота: " + bft.height + ". Это проверка актуальности BFT-состояния настроенного набора валидаторов.";
-      } else {
-        banner.dataset.state = "disconnected";
-        title.textContent = "API доступен, но живое состояние сети не подтверждено";
-        description.textContent = data.reason || "Узел пока не предоставил подтверждённое состояние BFT.";
-      }
-    } catch (error) {
+    if (!base) {
       banner.dataset.state = "disconnected";
-      title.textContent = "Не удалось подключиться к API узла";
-      description.textContent = "Проверьте адрес API, HTTPS и разрешённый CORS origin. Сайт продолжает работать в режиме чтения без сетевых данных.";
+      title.textContent = "API узла не настроен";
+      description.textContent = "Укажите HTTPS-адрес действующего узла. Показатели сети пока не получены.";
+      renderNetworkSnapshot({configured:false,healthy:false,usable:false,reason:"Адрес API узла не настроен."});
+      return;
+    }
+    title.textContent = "Проверяем подключение к API узла…";
+    description.textContent = "Получаем состояние сервиса и свежесть BFT-кворума.";
+    try {
+      if (window.OCWAndroid && typeof window.OCWAndroid.getNetworkSnapshot === "function") {
+        const snapshot = JSON.parse(window.OCWAndroid.getNetworkSnapshot());
+        renderNetworkSnapshot(snapshot);
+        return;
+      }
+      const [healthResponse, statusResponse] = await Promise.all([
+        fetch(base + "/health", {headers:{Accept:"application/json"},cache:"no-store",signal:AbortSignal.timeout(5000)}),
+        fetch(base + "/v1/network/status", {headers:{Accept:"application/json"},cache:"no-store",signal:AbortSignal.timeout(8000)})
+      ]);
+      if (!healthResponse.ok || !statusResponse.ok) throw new Error("HTTP " + (!statusResponse.ok ? statusResponse.status : healthResponse.status));
+      const health = await healthResponse.json();
+      const status = await statusResponse.json();
+      renderNetworkSnapshot({...status,healthy:health.ok===true,node_id:health.node_id||null});
+    } catch (error) {
+      renderNetworkSnapshot({configured:true,healthy:false,usable:false,state:"unavailable",
+        reason:"Не удалось получить безопасный ответ API. Проверьте адрес, HTTPS, CORS и доступность узла."});
     }
   }
+
+  const networkApiForm = document.getElementById("network-api-form");
+  const networkApiInput = document.getElementById("network-api-url");
+  const networkApiConfigStatus = document.getElementById("network-api-config-status");
+  if (networkApiInput) networkApiInput.value = window.OCW_CONFIG?.apiBaseUrl || "";
+  networkApiForm?.addEventListener("submit", event => {
+    event.preventDefault();
+    const raw = networkApiInput.value.trim();
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== "https:" || !parsed.hostname || parsed.username || parsed.password ||
+          parsed.search || parsed.hash || (parsed.pathname && parsed.pathname !== "/")) {
+        throw new Error("Укажите только HTTPS-адрес узла без пути, логина и параметров.");
+      }
+      const base = parsed.origin;
+      if (window.OCWAndroid && typeof window.OCWAndroid.setApiBaseUrl === "function") {
+        const saved = JSON.parse(window.OCWAndroid.setApiBaseUrl(base));
+        if (!saved.ok) throw new Error(saved.error || "Не удалось сохранить адрес.");
+      }
+      try { localStorage.setItem("ocw-api-base-v1", base); } catch {}
+      window.OCW_CONFIG = {...(window.OCW_CONFIG||{}),apiBaseUrl:base};
+      networkApiConfigStatus.textContent = "Адрес сохранён локально. Проверяем узел…";
+      checkNetworkApi();
+    } catch (error) {
+      networkApiConfigStatus.textContent = error.message || "Некорректный HTTPS-адрес.";
+    }
+  });
+  document.getElementById("network-api-clear")?.addEventListener("click", () => {
+    try { localStorage.removeItem("ocw-api-base-v1"); } catch {}
+    try { window.OCWAndroid?.clearApiBaseUrl?.(); } catch {}
+    window.OCW_CONFIG = {...(window.OCW_CONFIG||{}),apiBaseUrl:""};
+    networkApiInput.value = "";
+    networkApiConfigStatus.textContent = "Адрес API удалён с этого устройства.";
+    checkNetworkApi();
+  });
+  document.getElementById("network-api-refresh")?.addEventListener("click", checkNetworkApi);
+
   checkNetworkApi();
 
   const search = document.getElementById("search-input");

@@ -1,6 +1,13 @@
 // Public browser configuration. Never put secrets in this file.
-window.OCW_CONFIG = {
-  // Set this to the HTTPS origin of a running OCW node API for ONE ID and network status.
-  // Leave empty until a real API endpoint with valid TLS and CORS is available.
-  apiBaseUrl: ""
-};
+(() => {
+  const localKey = "ocw-api-base-v1";
+  let localBase = "";
+  try { localBase = localStorage.getItem(localKey) || ""; } catch {}
+  let nativeBase = "";
+  try {
+    if (window.OCWAndroid && typeof window.OCWAndroid.getApiBaseUrl === "function") {
+      nativeBase = window.OCWAndroid.getApiBaseUrl() || "";
+    }
+  } catch {}
+  window.OCW_CONFIG = { apiBaseUrl: nativeBase || localBase };
+})();

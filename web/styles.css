@@ -634,3 +634,10 @@
 :root[data-theme="dark"] .brand-mark-image {
   border-radius: 10px;
 }
+
+.network-api-form{display:grid;gap:10px;padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff);margin:0 0 20px}
+.network-api-form>label{font-size:11px;font-weight:700;color:var(--ink)}
+.network-api-form input{width:100%;min-height:42px;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--paper,#fff);color:var(--ink);font:12px 'DM Sans',sans-serif}
+.network-api-form .identity-actions{margin-top:0}
+#live-network-status[data-state="connected"]{border-color:#b8d5be;background:#eef7ef;color:#37664a}
+#live-network-status[data-state="disconnected"]{border-color:#e4d8c8}
