@@ -656,6 +656,10 @@
 
   loginForm.addEventListener("submit", async event => {
     event.preventDefault();
+    if (!networkBftUsable) {
+      identityNotice.textContent = "Вход пока заблокирован: сначала настройте узел и дождитесь подтверждённого актуального BFT-кворума.";
+      return;
+    }
     try {
       const base = identityApiBase();
       const oneId = document.getElementById("identity-login-one-id").value.trim();
@@ -753,6 +757,8 @@
   document.querySelectorAll(".reaction-button,.comment-button,.share-button").forEach(button => button.addEventListener("click", () => notify("Действие доступно после подключения пользовательских данных к сети.")));
 
 
+  let networkBftUsable = false;
+
   function renderNetworkSnapshot(data) {
     const title = document.getElementById("live-network-title");
     const description = document.getElementById("live-network-description");
@@ -780,9 +786,10 @@
       ? "Эпоха " + bft.epoch + " · высота " + bft.height : "Нет контрольной точки";
     document.getElementById("network-hash-value").textContent = completeCheckpoint
       ? "Хеш: " + (bft.value_hash || data.value_hash).slice(0, 20) + "…" : "Хеш не подтверждён";
+    networkBftUsable = usable;
     banner.dataset.state = usable ? "connected" : "disconnected";
     if (usable) {
-      title.textContent = "BFT-кворум подтверждён · узел доступен";
+      title.textContent = "Узел сообщает: BFT-кворум подтверждён";
       description.textContent = "Совпадающие валидаторы: " + matches + " · необходимый кворум: " +
         quorum + " · эпоха: " + bft.epoch + " · высота: " + bft.height +
         ". Это статус настроенного узла, а не доказательство независимости его оператора.";
