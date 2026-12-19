@@ -28,6 +28,8 @@ jobs:
         with:
           gradle-version: "8.9"
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Assemble debug APK
         run: gradle -p android :app:assembleDebug
       - name: Run Android 15 emulator instrumentation tests
