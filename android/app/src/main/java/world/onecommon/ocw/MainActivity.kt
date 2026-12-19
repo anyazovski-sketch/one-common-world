@@ -49,12 +49,30 @@ class MainActivity : Activity() {
             text = "Проверить цифровую подпись"
             setOnClickListener { runSignatureCheck() }
         })
+        root.addView(Button(this).apply {
+            text = "Подготовить подписанную заявку ONE ID"
+            setOnClickListener { createEnrollmentIntent() }
+        })
         setContentView(root)
         try { showDevice(vault.publicDescriptor()) } catch (_: Exception) { }
     }
 
     private fun showDevice(d: DeviceKeyVault.Descriptor) {
         status.text = "Локальный ключ готов\n\nID: ${d.deviceId}\nSHA-256: ${d.fingerprintSha256}\n\nПриватный ключ хранится локально. Сетевой регистрации пока нет."
+    }
+
+    private fun createEnrollmentIntent() {
+        status.text = try {
+            val request = DeviceEnrollmentRequest(vault).create()
+            "Подписанная заявка устройства подготовлена\\n\\n" +
+                "Device ID: ${request.deviceId}\\n" +
+                "Публичный ключ: ${request.deviceSigningPublicKey}\\n" +
+                "Nonce: ${request.nonce}\\n" +
+                "Подпись Ed25519: ${request.signature}\\n\\n" +
+                "Локальная проверка подписи пройдена. Это ещё не регистрация в сети OCW."
+        } catch (e: Exception) {
+            "Не удалось подготовить заявку: ${e.message}"
+        }
     }
 
     private fun runSignatureCheck() {
