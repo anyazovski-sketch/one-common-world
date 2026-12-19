@@ -1,0 +1,47 @@
+name: OCW Android Mobile Node
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-mobile-node.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-mobile-node.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-build-and-device-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: android-actions/setup-android@v3
+      - name: Assemble debug APK
+        run: gradle -p android :app:assembleDebug
+      - name: Run Android 15 emulator instrumentation tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          script: gradle -p android :app:connectedDebugAndroidTest
+      - name: Upload installable debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ocw-android-mobile-node-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
