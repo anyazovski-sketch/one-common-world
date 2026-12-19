@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.json.JSONObject
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -11,6 +12,7 @@ import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.Provider
 import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
 import javax.crypto.Cipher
@@ -23,12 +25,13 @@ class DeviceKeyVault(context: Context) {
     private val app = context.applicationContext
     private val alias = "ocw.device.vault.aes.v1"
     private val file = File(app.noBackupFilesDir, "ocw-device-key-v1.json")
+    private val ed25519Provider: Provider by lazy { BouncyCastleProvider() }
     data class Descriptor(val deviceId: String, val publicKeyBase64Url: String, val fingerprintSha256: String)
 
     @Synchronized fun getOrCreate(): Descriptor {
-        check(android.os.Build.VERSION.SDK_INT >= 33) { "Android 13+ is required for platform Ed25519." }
+        check(android.os.Build.VERSION.SDK_INT >= 33) { "Android 13+ is required for the Android Keystore AES wrapper." }
         if (file.exists()) return readDescriptor()
-        val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val pair = KeyPairGenerator.getInstance("Ed25519", ed25519Provider).generateKeyPair()
         val deviceId = "android-" + b64url(ByteArray(16).also { java.security.SecureRandom().nextBytes(it) })
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, aesKey())
@@ -50,8 +53,11 @@ class DeviceKeyVault(context: Context) {
         cipher.init(Cipher.DECRYPT_MODE, aesKey(), GCMParameterSpec(128, unb64(record.getString("iv"))))
         val pkcs8 = cipher.doFinal(unb64(record.getString("ciphertext")))
         try {
-            val privateKey = KeyFactory.getInstance("Ed25519").generatePrivate(PKCS8EncodedKeySpec(pkcs8))
-            return Signature.getInstance("Ed25519").run { initSign(privateKey); update(message); sign() }
+            val privateKey = KeyFactory.getInstance("Ed25519", ed25519Provider)
+                .generatePrivate(PKCS8EncodedKeySpec(pkcs8))
+            return Signature.getInstance("Ed25519", ed25519Provider).run {
+                initSign(privateKey); update(message); sign()
+            }
         } finally { pkcs8.fill(0) }
     }
 
