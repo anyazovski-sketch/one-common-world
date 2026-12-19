@@ -36,7 +36,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         vault = DeviceKeyVault(this)
         // Create the device identity once, locally, on first app launch. Existing keys are reused.
-        val deviceKeyInitialization = runCatching { vault.getOrCreate() }
+        try { vault.getOrCreate() } catch (_: Exception) { /* The ONE ID panel reports local storage errors. */ }
         window.statusBarColor = Color.rgb(245, 247, 242)
         window.navigationBarColor = Color.rgb(245, 247, 242)
         @Suppress("DEPRECATION")
