@@ -1,23 +1,31 @@
-# OCW Android Mobile Node Core (prototype)
+# OCW Android mobile node
 
-## Included
-- Android 13+ Ed25519 device key generated locally after explicit user action.
-- PKCS#8 private key encrypted at rest with AES-256-GCM; wrapping key held by Android Keystore.
-- Public device ID, public key and SHA-256 fingerprint; no private-key export API.
-- Durable SQLite outbox with stable operation IDs and distinct queued, peer-accepted and finalized states.
-- Signed local device-enrollment intent binding device ID, public key, random nonce and issue time to an Ed25519 proof-of-possession signature.
+The Android app is the mobile shell for the shared ONE COMMON WORLD interface.
 
-## Enrollment boundary
-The enrollment intent is **not** a ONE ID credential, BFT command, or proof of network registration. It is the device's signed proof-of-possession for a future authenticated gateway challenge. The existing network registry requires a current valid ONE ID document and a controller-signed device credential before a BFT-finalized `identity.device.enroll` command can become active.
+## Shared interface
 
-The app has no configured network gateway and does not possess a ONE ID controller key. It therefore does not claim network registration. Next steps are an authenticated challenge endpoint and a separate controller/guardian authorization flow. Recovery policy is 2-of-3 guardians; no guardian may unilaterally replace the controller.
+- The app opens the published OCW web interface in an Android WebView.
+- It uses the same navigation, feed, communities, ONE Messenger, ONE ID, participant and network screens, plus the same responsive CSS and logo as the web version.
+- The app currently requires an internet connection and the published GitHub Pages site. This is not yet an offline-bundled web application.
+- Navigation is restricted to the HTTPS GitHub Pages origin and the OCW project path.
 
-## Security limits
-The Ed25519 private key is decrypted briefly in app process memory for signing. Android Keystore protects the AES wrapping key; this prototype does not claim hardware-backed Ed25519 custody. Android 13+ is required. No independent security audit has been performed. Never copy private keys, passwords, recovery files or tokens into GitHub, screenshots or chat.
+## Native Android device security
 
-## Build and tests
-```sh
-gradle -p android :app:assembleDebug
-gradle -p android :app:connectedDebugAndroidTest
-```
-Instrumentation tests cover local key persistence/signing, enrollment proof-of-possession, and durable outbox idempotency.
+The Android shell exposes a deliberately narrow JavaScript bridge to the trusted OCW page:
+
+- Read the public device descriptor.
+- Create or reuse the local device key.
+- Run a fixed Ed25519 signature self-test.
+- Create a signed device-enrollment intent.
+
+Only public descriptors, signatures and test results cross the bridge. The private key is never exported through JavaScript. Arbitrary message signing is not exposed.
+
+The Ed25519 private key is AES-256-GCM encrypted at rest. The AES wrapping key is held by Android Keystore. This does not claim that the Ed25519 key itself is hardware-backed.
+
+A signed enrollment intent is proof of possession only. It is not a ONE ID credential, controller authorization, BFT command or completed network registration. Actual enrollment still requires the network's authenticated challenge and controller-signed device credential flow. ONE ID recovery policy is 2-of-3 Guardian Nodes.
+
+## Current limitations
+
+- The web UI and native Android cryptography are integrated, but the web identity controller key and native device key remain distinct roles.
+- No live node API endpoint is configured by default. Social/network features that require a node remain unavailable until a trusted HTTPS API is configured.
+- The app needs the hosted site to load. Offline asset packaging and an explicit offline fallback are future work.
