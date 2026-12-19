@@ -30,6 +30,6 @@ Call the synchronous methods from a background thread (never the Android UI thre
 ## Current limitations
 
 - The web UI and native Android cryptography are integrated, but there is no configured live node API endpoint.
-- The connector currently performs read-only health and network-status requests; it does not register identities, submit BFT commands, send messages or transfer ONE.
+- The connector currently performs read-only health and network-status requests; it does not register identities, submit BFT commands, send messages or transfer ONE. The emulator test suite validates HTTPS endpoint policy and rejects network states that do not demonstrate the configured validator quorum.
 - Social/network features that require a node remain unavailable until trusted HTTPS node endpoints are configured and independently qualified.
 - The app needs the hosted site to load. Offline asset packaging and an explicit offline fallback are future work.
