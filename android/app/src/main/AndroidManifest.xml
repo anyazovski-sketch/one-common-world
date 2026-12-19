@@ -4,6 +4,8 @@
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="ONE COMMON WORLD"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
