@@ -28,12 +28,14 @@ class NetworkConnectorTest {
         NetworkConnector.normalizeBaseUrl("https://user:pass@node.example")
     }
 
-    @Test fun onlyFreshQuorumStatusIsUsable() {
-        val verified = NetworkConnector.NetworkStatus("quorum_verified", true, 1, 42)
-        val unavailable = NetworkConnector.NetworkStatus("unavailable", false, null, null)
-        val stale = NetworkConnector.NetworkStatus("quorum_verified", false, 1, 42)
+    @Test fun onlyFreshMatchingQuorumIsUsable() {
+        val verified = NetworkConnector.NetworkStatus("quorum_verified", true, 3, 3, 1, 42)
+        val insufficient = NetworkConnector.NetworkStatus("quorum_verified", true, 2, 3, 1, 42)
+        val unavailable = NetworkConnector.NetworkStatus("unavailable", false, 0, 0, null, null)
+        val disconnected = NetworkConnector.NetworkStatus("quorum_verified", false, 3, 3, 1, 42)
         assertTrue(verified.usable)
+        assertFalse(insufficient.usable)
         assertFalse(unavailable.usable)
-        assertFalse(stale.usable)
+        assertFalse(disconnected.usable)
     }
 }
