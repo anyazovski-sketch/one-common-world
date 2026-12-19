@@ -23,5 +23,5 @@ Open android/ in Android Studio and build the app debug variant. With Android SD
     gradle -p android :app:assembleDebug
     gradle -p android :app:connectedDebugAndroidTest
 
-Instrumentation tests cover local key persistence/signing and durable outbox idempotency. They require a device or emulator running API 33+.
+Instrumentation tests cover local key persistence/signing and durable outbox idempotency. They require a device or emulator running API 33+. GitHub Actions uses Android 15 (API 35); on hosted Linux runners without KVM it enables the emulator's software CPU fallback (`ANDROID_I_WANT_MY_TCG=yes`).
 The app intentionally does not claim network registration.
