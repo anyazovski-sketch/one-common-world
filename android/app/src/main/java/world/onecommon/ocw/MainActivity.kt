@@ -9,6 +9,10 @@ import android.webkit.SafeBrowsingResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 
 /**
@@ -19,6 +23,7 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private lateinit var vault: DeviceKeyVault
     private lateinit var webView: WebView
+    private lateinit var rootView: FrameLayout
 
     companion object {
         private const val OCW_HOST = "anyazovski-sketch.github.io"
@@ -32,8 +37,12 @@ class MainActivity : Activity() {
         vault = DeviceKeyVault(this)
         window.statusBarColor = Color.rgb(245, 247, 242)
         window.navigationBarColor = Color.rgb(245, 247, 242)
+        @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
             android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        // Explicitly manage edge-to-edge insets on the root container. On targetSdk 35,
+        // the app draws behind system bars unless their insets are applied by the app.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         webView = WebView(this).apply {
             setBackgroundColor(Color.rgb(245, 247, 242))
@@ -56,15 +65,32 @@ class MainActivity : Activity() {
                 }
             }
         }
-        // Android 15+ enforces edge-to-edge for targetSdk 35. Keep the web UI
-        // below the system status bar so its header and controls are not obscured.
-        webView.setOnApplyWindowInsetsListener { view, insets ->
-            val topInset = insets.getInsets(android.view.WindowInsets.Type.statusBars()).top
-            view.setPadding(0, topInset, 0, 0)
-            insets
+        // Apply system-bar and display-cutout insets to a dedicated root container,
+        // not to WebView itself. This keeps the complete web viewport below the status
+        // bar on Android 15/16 devices that enforce edge-to-edge for targetSdk 35.
+        rootView = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(245, 247, 242))
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
         }
-        setContentView(webView)
-        webView.requestApplyInsets()
+        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, windowInsets ->
+            val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(
+                0,
+                maxOf(bars.top, cutout.top),
+                0,
+                bars.bottom
+            )
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(rootView)
+        ViewCompat.requestApplyInsets(rootView)
         if (savedInstanceState == null) webView.loadUrl(HOME_URL) else webView.restoreState(savedInstanceState)
     }
 
