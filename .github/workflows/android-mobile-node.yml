@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   android-build-and-device-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -34,11 +34,14 @@ jobs:
         run: gradle -p android :app:assembleDebug
       - name: Run Android 15 emulator instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 900
           script: gradle -p android :app:connectedDebugAndroidTest
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
