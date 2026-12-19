@@ -11,12 +11,11 @@ import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import org.json.JSONObject
 
 /**
  * Android shell for the shared OCW web interface.
- * Native cryptographic operations remain in DeviceKeyVault; only public
- * descriptors, signed requests and verification results cross the JS bridge.
+ * The device key is generated and retained locally; no key controls are exposed
+ * in the shared web interface.
  */
 class MainActivity : Activity() {
     private lateinit var vault: DeviceKeyVault
@@ -34,7 +33,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         vault = DeviceKeyVault(this)
         // Create the device identity once, locally, on first app launch. Existing keys are reused.
-        try { vault.getOrCreate() } catch (_: Exception) { /* The ONE ID panel reports local storage errors. */ }
+        try { vault.getOrCreate() } catch (_: Exception) { /* Key creation is retried on the next app launch. */ }
         window.statusBarColor = Color.rgb(245, 247, 242)
         window.navigationBarColor = Color.rgb(245, 247, 242)
         @Suppress("DEPRECATION")
@@ -56,11 +55,6 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     return !isAllowedOcwUrl(request.url.toString())
-                }
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-                    if (isAllowedOcwUrl(url)) view.evaluateJavascript(INJECT_NATIVE_IDENTITY_PANEL, null)
                 }
             }
         }
