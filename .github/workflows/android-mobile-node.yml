@@ -17,7 +17,7 @@ permissions:
 jobs:
   android-build-and-device-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -52,7 +52,17 @@ jobs:
           arch: x86_64
           profile: pixel_2
           emulator-boot-timeout: 900
-          script: bash android/ci/retry-gradle.sh :app:connectedDebugAndroidTest
+          script: bash android/ci/run-instrumentation-tests.sh
+      - name: Upload emulator diagnostics and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ocw-android-emulator-diagnostics
+          path: |
+            android/app/build/reports/androidTests/
+            android/app/build/reports/ci/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
         with:
