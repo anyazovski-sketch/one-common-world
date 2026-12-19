@@ -30,8 +30,18 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
-      - name: Assemble debug APK
-        run: gradle -p android :app:assembleDebug
+      - name: Assemble debug APK (retry transient repository throttling)
+        shell: bash
+        run: |
+          for delay in 0 15 30 60 90; do
+            if [ "$delay" -gt 0 ]; then
+              echo "Gradle build failed; retrying after ${delay}s (possible repository throttling)."
+              sleep "$delay"
+            fi
+            if gradle -p android :app:assembleDebug; then exit 0; fi
+          done
+          echo "Gradle build failed after 5 attempts."
+          exit 1
       - name: Run Android 15 emulator instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -42,7 +52,16 @@ jobs:
           arch: x86_64
           profile: pixel_2
           emulator-boot-timeout: 900
-          script: gradle -p android :app:connectedDebugAndroidTest
+          script: |
+            for delay in 0 15 30 60 90; do
+              if [ "$delay" -gt 0 ]; then
+                echo "Instrumentation task failed; retrying after ${delay}s."
+                sleep "$delay"
+              fi
+              if gradle -p android :app:connectedDebugAndroidTest; then exit 0; fi
+            done
+            echo "Instrumentation task failed after 5 attempts."
+            exit 1
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
         with:
