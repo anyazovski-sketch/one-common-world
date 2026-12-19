@@ -56,7 +56,15 @@ class MainActivity : Activity() {
                 }
             }
         }
+        // Android 15+ enforces edge-to-edge for targetSdk 35. Keep the web UI
+        // below the system status bar so its header and controls are not obscured.
+        webView.setOnApplyWindowInsetsListener { view, insets ->
+            val topInset = insets.getInsets(android.view.WindowInsets.Type.statusBars()).top
+            view.setPadding(0, topInset, 0, 0)
+            insets
+        }
         setContentView(webView)
+        webView.requestApplyInsets()
         if (savedInstanceState == null) webView.loadUrl(HOME_URL) else webView.restoreState(savedInstanceState)
     }
 
