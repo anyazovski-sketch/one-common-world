@@ -27,6 +27,11 @@ class DurableOutboxTest {
         val c = ApplicationProvider.getApplicationContext<Context>(); c.deleteDatabase("ocw-mobile-outbox.db")
         val q = DurableOutbox(c); val item = q.enqueue("op-1", "signed".toByteArray())
         assertTrue(q.markPeerAccepted(item.operationId, item.payloadSha256, "peer-ack"))
+        assertEquals("peer_accepted", q.find(item.operationId)?.status)
+        assertEquals("peer_accepted", q.awaitingFinality().single().status)
+        assertTrue(q.pending().isEmpty())
         assertTrue(q.markFinalized(item.operationId, item.payloadSha256, "commit-certificate-1"))
+        assertEquals("finalized", q.find(item.operationId)?.status)
+        assertTrue(q.awaitingFinality().isEmpty())
     }
 }
