@@ -53,8 +53,9 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_2
-          emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
+          emulator-boot-timeout: 1200
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -wipe-data -no-audio -no-boot-anim
           script: gradle -p android :app:connectedDebugAndroidTest --stacktrace --info
       - name: Upload emulator diagnostics and test reports
         if: always()
