@@ -9,7 +9,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.runners.AndroidJUnit4
+import androidx.test.ext.junit.runners.AndroidJUnit4
 
 @RunWith(AndroidJUnit4::class)
 class LauncherIconTest {
@@ -27,19 +27,33 @@ class LauncherIconTest {
         foreground!!.setBounds(0, 0, 256, 256)
         foreground.draw(Canvas(bitmap))
 
-        // The inset foreground must preserve the supplied green AI figure and blue globe artwork.
+        // The whole foreground image must be inset into the adaptive-icon safe zone.
+        var minX = bitmap.width
+        var minY = bitmap.height
+        var maxX = -1
+        var maxY = -1
         var greenArtworkPixels = 0
-        for (y in 20 until 236) {
-            for (x in 20 until 236) {
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until bitmap.width) {
                 val pixel = bitmap.getPixel(x, y)
+                if (Color.alpha(pixel) > 0) {
+                    minX = minOf(minX, x)
+                    minY = minOf(minY, y)
+                    maxX = maxOf(maxX, x)
+                    maxY = maxOf(maxY, y)
+                }
                 if (Color.green(pixel) > 155 &&
                     Color.red(pixel) > 100 &&
                     Color.blue(pixel) > 100
                 ) greenArtworkPixels++
             }
         }
+        assertTrue("Foreground must be inset from the left edge", minX >= 32)
+        assertTrue("Foreground must be inset from the top edge", minY >= 32)
+        assertTrue("Foreground must be inset from the right edge", maxX <= 223)
+        assertTrue("Foreground must be inset from the bottom edge", maxY <= 223)
         assertTrue(
-            "The supplied OCW green figure must remain visible after safe-area inset",
+            "The supplied OCW green AI figure must remain visible",
             greenArtworkPixels > 250
         )
     }
