@@ -1,96 +1,70 @@
 package world.onecommon.ocw
-
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.graphics.Color
 import android.os.Bundle
-import android.view.Gravity
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
 
+/** Shared OCW web UI with locally held device keys and pinned node connectivity. */
 class MainActivity : Activity() {
-    private lateinit var status: TextView
-    private lateinit var vault: DeviceKeyVault
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        vault = DeviceKeyVault(this)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
-            setBackgroundColor(0xFF10221B.toInt())
-        }
-        root.addView(TextView(this).apply {
-            text = "ONE COMMON WORLD"
-            textSize = 25f
-            setTextColor(0xFFEAF2EC.toInt())
-        })
-        root.addView(TextView(this).apply {
-            text = "Мобильный узел OCW · предварительная сборка"
-            textSize = 16f
-            setTextColor(0xFF9FB4A8.toInt())
-            setPadding(0, 20, 0, 24)
-        })
-        status = TextView(this).apply {
-            text = "Ключ устройства ещё не создан."
-            textSize = 15f
-            setTextColor(0xFFEAF2EC.toInt())
-            setPadding(0, 12, 0, 28)
-        }
-        root.addView(status)
-        root.addView(Button(this).apply {
-            text = "Создать локальный ключ устройства"
-            setOnClickListener {
-                try { showDevice(vault.getOrCreate()) }
-                catch (e: Exception) { status.text = "Ошибка: ${e.message}" }
-            }
-        })
-        root.addView(Button(this).apply {
-            text = "Проверить цифровую подпись"
-            setOnClickListener { runSignatureCheck() }
-        })
-        root.addView(Button(this).apply {
-            text = "Подготовить подписанную заявку ONE ID"
-            setOnClickListener { createEnrollmentIntent() }
-        })
-        setContentView(root)
-        try { showDevice(vault.publicDescriptor()) } catch (_: Exception) { }
+ private lateinit var vault:DeviceKeyVault
+ private lateinit var webView:WebView
+ private lateinit var rootView:FrameLayout
+ @Volatile private var networkProbeStarted=false
+ companion object {
+  private const val OCW_HOST="anyazovski-sketch.github.io"
+  private const val OCW_PATH="/one-common-world/"
+  private const val HOME_URL="https://anyazovski-sketch.github.io/one-common-world/"
+ }
+ @SuppressLint("SetJavaScriptEnabled")
+ override fun onCreate(savedInstanceState:Bundle?) {
+  super.onCreate(savedInstanceState); vault=DeviceKeyVault(this)
+  try{vault.getOrCreate()}catch(_:Exception){}
+  window.statusBarColor=Color.rgb(245,247,242);window.navigationBarColor=Color.rgb(245,247,242)
+  @Suppress("DEPRECATION")
+  window.decorView.systemUiVisibility=android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+  WindowCompat.setDecorFitsSystemWindows(window,false)
+  webView=WebView(this).apply {
+   setBackgroundColor(Color.rgb(245,247,242));settings.javaScriptEnabled=true;settings.domStorageEnabled=true
+   settings.allowFileAccess=false;settings.allowContentAccess=false;settings.javaScriptCanOpenWindowsAutomatically=false
+   settings.setSupportMultipleWindows(false);settings.mixedContentMode=android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+   webViewClient=object:WebViewClient(){
+    override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest)=!isAllowedOcwUrl(request.url.toString())
+    override fun onPageFinished(view:WebView,url:String){super.onPageFinished(view,url);if(isAllowedOcwUrl(url))startNetworkProbe()}
+   }
+  }
+  rootView=FrameLayout(this).apply{setBackgroundColor(Color.rgb(245,247,242));addView(webView,FrameLayout.LayoutParams(-1,-1))}
+  ViewCompat.setOnApplyWindowInsetsListener(rootView){v,i->val bars=i.getInsets(WindowInsetsCompat.Type.systemBars());val cut=i.getInsets(WindowInsetsCompat.Type.displayCutout());v.setPadding(0,maxOf(bars.top,cut.top),0,bars.bottom);WindowInsetsCompat.CONSUMED}
+  setContentView(rootView);ViewCompat.requestApplyInsets(rootView)
+  if(savedInstanceState==null)webView.loadUrl(HOME_URL) else webView.restoreState(savedInstanceState)
+ }
+ private fun startNetworkProbe(){
+  if(networkProbeStarted)return;networkProbeStarted=true
+  Thread({
+   val result=try{val json=assets.open("ocw-nodes.json").bufferedReader(Charsets.UTF_8).use{it.readText()};NetworkNodeClient(NetworkNodeClient.parseEndpoints(json)).probeAny()}
+    catch(_:Exception){NetworkNodeClient.ProbeResult(null,listOf("node_configuration_unavailable"))}
+   runOnUiThread{
+    if(isFinishing||isDestroyed)return@runOnUiThread
+    val script=if(result.connected){
+     val s=result.snapshot!!
+     "(function(){var b=document.getElementById('live-network-status'),t=document.getElementById('live-network-title'),d=document.getElementById('live-network-description');if(b&&t&&d){b.dataset.state='connected';t.textContent='Подтверждён BFT-кворум · Android подключён';d.textContent='Совпадающие валидаторы: "+s.matchingValidators.size+" из "+s.validatorCount+" · кворум: "+s.quorum+" · эпоха: "+s.epoch+" · высота: "+s.height+".';}})();"
+    }else{
+     val message=if(result.failures.isEmpty())"Адреса узлов и доверенные TLS-отпечатки пока не настроены." else "Не удалось подтвердить BFT-кворум ни на одном настроенном узле."
+     "(function(){var b=document.getElementById('live-network-status'),t=document.getElementById('live-network-title'),d=document.getElementById('live-network-description');if(b&&t&&d){b.dataset.state='disconnected';t.textContent='Сеть OCW не подключена';d.textContent="+JSONObject.quote(message)+";}})();"
     }
-
-    private fun showDevice(d: DeviceKeyVault.Descriptor) {
-        status.text = "Локальный ключ готов\n\nID: ${d.deviceId}\nSHA-256: ${d.fingerprintSha256}\n\nПриватный ключ хранится локально. Сетевой регистрации пока нет."
-    }
-
-    private fun createEnrollmentIntent() {
-        status.text = try {
-            val request = DeviceEnrollmentRequest(vault).create()
-            "Подписанная заявка устройства подготовлена\\n\\n" +
-                "Device ID: ${request.deviceId}\\n" +
-                "Публичный ключ: ${request.deviceSigningPublicKey}\\n" +
-                "Nonce: ${request.nonce}\\n" +
-                "Подпись Ed25519: ${request.signature}\\n\\n" +
-                "Локальная проверка подписи пройдена. Это ещё не регистрация в сети OCW."
-        } catch (e: Exception) {
-            "Не удалось подготовить заявку: ${e.message}"
-        }
-    }
-
-    private fun runSignatureCheck() {
-        val message = "OCW local signature self-test v1".toByteArray(Charsets.UTF_8)
-        status.text = try {
-            val signature = vault.sign(message)
-            val valid = vault.verify(message, signature)
-            val tamperedMessageRejected = !vault.verify(
-                "OCW local signature self-test v1 (изменено)".toByteArray(Charsets.UTF_8),
-                signature
-            )
-            if (valid && tamperedMessageRejected) {
-                "Проверка цифровой подписи пройдена\n\nEd25519: подпись создана локальным приватным ключом и подтверждена публичным ключом.\nИзменённое сообщение отклонено.\nПриватный ключ не передавался по сети."
-            } else {
-                "Проверка цифровой подписи не пройдена.\nПодпись действительна: $valid\nИзменённое сообщение отклонено: $tamperedMessageRejected"
-            }
-        } catch (e: Exception) {
-            "Ошибка проверки подписи: ${e.message}"
-        }
-    }
+    webView.evaluateJavascript(script,null)
+   }
+  },"ocw-node-probe").start()
+ }
+ private fun isAllowedOcwUrl(value:String):Boolean=try{val u=android.net.Uri.parse(value);u.scheme=="https"&&u.host==OCW_HOST&&u.path.orEmpty().startsWith(OCW_PATH)}catch(_:Exception){false}
+ override fun onSaveInstanceState(outState:Bundle){webView.saveState(outState);super.onSaveInstanceState(outState)}
+ @Deprecated("Deprecated in Android API; retained for compatibility with the current Activity base.")
+ override fun onBackPressed(){if(::webView.isInitialized&&webView.canGoBack())webView.goBack()else super.onBackPressed()}
 }
