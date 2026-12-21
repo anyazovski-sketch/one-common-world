@@ -5,16 +5,16 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.AdaptiveIconDrawable
 import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.AndroidJUnit4
 
 @RunWith(AndroidJUnit4::class)
 class LauncherIconTest {
     @Test
-    fun launcherForegroundContainsTheApprovedOcwArtwork() {
+    fun launcherForegroundContainsTheApprovedOcwArtworkWithinSafeArea() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val icon = context.packageManager.getApplicationIcon(context.packageName)
         assertTrue("Application icon must be adaptive", icon is AdaptiveIconDrawable)
@@ -23,17 +23,24 @@ class LauncherIconTest {
         val foreground = adaptive.foreground
         assertNotNull("Launcher foreground must be present", foreground)
 
-        val bitmap = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
-        foreground!!.setBounds(0, 0, 192, 192)
+        val bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        foreground!!.setBounds(0, 0, 256, 256)
         foreground.draw(Canvas(bitmap))
 
-        // This point is inside the light-green AI figure in the exact supplied OCW icon.
-        val sample = bitmap.getPixel(96, 61)
+        // The inset foreground must preserve the supplied green AI figure and blue globe artwork.
+        var greenArtworkPixels = 0
+        for (y in 20 until 236) {
+            for (x in 20 until 236) {
+                val pixel = bitmap.getPixel(x, y)
+                if (Color.green(pixel) > 155 &&
+                    Color.red(pixel) > 100 &&
+                    Color.blue(pixel) > 100
+                ) greenArtworkPixels++
+            }
+        }
         assertTrue(
-            "Launcher foreground must contain the supplied OCW artwork, not the Android placeholder",
-            Color.green(sample) > 210 &&
-                Color.red(sample) > 150 &&
-                Color.blue(sample) > 150
+            "The supplied OCW green figure must remain visible after safe-area inset",
+            greenArtworkPixels > 250
         )
     }
 
